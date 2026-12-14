@@ -101,7 +101,7 @@ fn an_agent_can_model_look_and_export() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["eval", "export", "view"]);
+    assert_eq!(names, ["eval", "export", "history", "inspect", "view"]);
 
     let (error, text, _) = client.call("view", json!({}));
     assert!(error && text.contains("the scene is empty"), "{text}");
@@ -155,6 +155,55 @@ fn an_agent_can_model_look_and_export() {
     assert!(text.contains("x 50.0 mm"), "{text}");
     assert!(dir.join("___escape.stl").is_file(), "{text}");
     assert!(!dir.parent().unwrap().join("escape.stl").exists());
+
+    // Measuring: two round balls do not sit on the bed, and say so.
+    let (error, text, _) = client.call("inspect", json!({"height_mm": 50}));
+    assert!(!error && text.starts_with("1 thing to fix:"), "{text}");
+    assert!(text.contains("flat_base"), "{text}");
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    assert_eq!(report["size_mm"][1], 50.0);
+    assert_eq!(report["pieces"].as_array().unwrap().len(), 1);
+
+    let (error, text, images) = client.call("view", json!({"mode": "parts", "size": 128}));
+    assert!(
+        !error && images == 1 && text.contains("a = orange, b = blue"),
+        "{text}"
+    );
+    let (error, text, _) = client.call("view", json!({"mode": "xray"}));
+    assert!(error && text.contains("\"silhouette\""), "{text}");
+
+    // History: a change, its diff, and the way back.
+    let (error, text, _) = client.call("eval", json!({"script": "b = sphere(at: a.top, r: 0.9)"}));
+    assert!(!error && text.contains("revision 2"), "{text}");
+    let (error, text, _) = client.call("history", json!({}));
+    assert!(
+        !error && text.contains("2 (current)") && text.contains("changed: b"),
+        "{text}"
+    );
+    let (error, text, images) = client.call("history", json!({"action": "diff"}));
+    assert!(!error && images == 1, "{text}");
+    assert!(
+        text.contains("from revision 1 to revision 2") && text.contains("redefined: b"),
+        "{text}"
+    );
+    assert!(text.contains("volume:") && text.contains("(+"), "{text}");
+    let (error, text, _) = client.call("history", json!({"action": "revert", "revision": 1}));
+    assert!(
+        !error && text.contains("revision 3: model `both`"),
+        "{text}"
+    );
+    let (error, text, _) = client.call("history", json!({"action": "revert", "revision": 9}));
+    assert!(error && text.contains("revisions go from 1 to 3"), "{text}");
+
+    // Every call is in the session log, which the agent evaluation reads.
+    let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
+    let entries: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let evals: Vec<&Value> = entries.iter().filter(|e| e["tool"] == "eval").collect();
+    assert_eq!(evals.len(), 3);
+    assert_eq!(evals.iter().filter(|e| e["ok"] == true).count(), 2);
 
     let (error, text, _) = client.call("export", json!({"format": "step", "height_mm": 50}));
     assert!(error && text.contains("\"3mf\""), "{text}");

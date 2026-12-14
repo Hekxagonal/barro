@@ -1,5 +1,6 @@
 // Barro viewer: read-only. Listens to the engine over a WebSocket, shows the
-// newest revision in 3D and the log of every eval.
+// newest revision in 3D, the checks of the model and the log of every eval.
+// Older revisions are asked for over HTTP when the timeline is used.
 
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
@@ -37,10 +38,13 @@ scene.add(grid, axes);
 const CLAY = new THREE.Color(0xcda88f);
 const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
 const wireMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, wireframe: true, transparent: true, opacity: 0.22 });
+const inkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
 const model = new THREE.Mesh(new THREE.BufferGeometry(), material);
 const wire = new THREE.Mesh(model.geometry, wireMaterial);
-model.visible = wire.visible = false;
-scene.add(model, wire);
+// The revision being compared with, standing to the left of the model.
+const other = new THREE.Mesh(new THREE.BufferGeometry(), material);
+model.visible = wire.visible = other.visible = false;
+scene.add(model, wire, other);
 
 const controls = new OrbitControls(camera, canvas);
 controls.addEventListener('change', draw);
@@ -66,8 +70,14 @@ new ResizeObserver(() => {
 
 let framed = false;
 function frame() {
-  const sphere = model.geometry.boundingSphere;
-  if (!sphere || !(sphere.radius > 0)) return;
+  const sphere = new THREE.Sphere();
+  const box = new THREE.Box3();
+  for (const mesh of [model, other]) {
+    if (mesh.visible) box.union(new THREE.Box3().setFromObject(mesh));
+  }
+  if (box.isEmpty()) return;
+  box.getBoundingSphere(sphere);
+  if (!(sphere.radius > 0)) return;
   // Three-quarter view from the front (+Z), a bit to the right and above.
   const dir = new THREE.Vector3(0.5, 0.36, 1).normalize();
   const distance = (sphere.radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2))) * 1.12;
@@ -86,21 +96,19 @@ const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 });
 
-// Frame layout: see crates/barro-viewer/src/frame.rs.
-function showMesh(buffer) {
-  const view = new DataView(buffer);
-  if (buffer.byteLength < 16 || view.getUint32(0, true) !== 0x52524142) return;
-  const vertices = view.getUint32(8, true);
-  const indices = view.getUint32(12, true);
-  let offset = 16;
-  const positions = new Float32Array(buffer, offset, vertices * 3);
-  offset += vertices * 12;
-  const normals = new Float32Array(buffer, offset, vertices * 3);
-  offset += vertices * 12;
-  const rgba = new Uint8Array(buffer, offset, vertices * 4);
-  offset += vertices * 4;
-  const index = new Uint32Array(buffer, offset, indices);
+// What is on screen: `shown` is the revision in the viewport (null follows
+// the newest), `compared` the one standing next to it (null for none).
+let live = 0;
+let shown = null;
+let compared = null;
+const frames = new Map(); // revision -> ArrayBuffer
+const reports = new Map(); // revision -> report of the checks, or null
+const legends = new Map(); // revision -> parts of the legend
+const KEPT = 16;
 
+const revisionOf = (buffer) => new DataView(buffer).getUint32(4, true);
+
+function linear(rgba, vertices) {
   // The palette is sRGB; the renderer works in linear light.
   const colors = new Float32Array(vertices * 3);
   for (let i = 0; i < vertices; i++) {
@@ -108,50 +116,232 @@ function showMesh(buffer) {
     colors[i * 3 + 1] = SRGB_TO_LINEAR[rgba[i * 4 + 1]];
     colors[i * 3 + 2] = SRGB_TO_LINEAR[rgba[i * 4 + 2]];
   }
+  return new THREE.BufferAttribute(colors, 3);
+}
+
+// Frame layout: see crates/barro-viewer/src/frame.rs.
+function geometryOf(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 16 || view.getUint32(0, true) !== 0x52524142) return null;
+  const vertices = view.getUint32(8, true);
+  const indices = view.getUint32(12, true);
+  let offset = 16;
+  const positions = new Float32Array(buffer, offset, vertices * 3);
+  offset += vertices * 12;
+  const normals = new Float32Array(buffer, offset, vertices * 3);
+  offset += vertices * 12;
+  const parts = new Uint8Array(buffer, offset, vertices * 4);
+  offset += vertices * 4;
+  const curvature = new Uint8Array(buffer, offset, vertices * 4);
+  offset += vertices * 4;
+  const index = new Uint32Array(buffer, offset, indices);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.userData = { parts: linear(parts, vertices), curvature: linear(curvature, vertices), empty: indices === 0 };
+  geometry.setAttribute('color', geometry.userData[mode() === 'curvature' ? 'curvature' : 'parts']);
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
+  return geometry;
+}
 
-  model.geometry.dispose();
-  model.geometry = wire.geometry = geometry;
-  const empty = indices === 0;
-  model.visible = !empty;
-  wire.visible = !empty && $('opt-wire').checked;
-  $('hint').hidden = !empty;
-  $('hint').textContent = 'The scene is empty.';
+const mode = () => $('opt-mode').value;
 
-  if (!empty) {
-    // The grid sits on y = 0 and grows with the model, in round steps.
-    const box = geometry.boundingBox;
-    const reach = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z), 0.5);
-    const size = Math.ceil(reach * 2.4);
-    grid.scale.setScalar(size);
-    axes.scale.setScalar(Math.max(geometry.boundingSphere.radius * 0.35, 0.1));
-    if (!framed) frame();
+function applyMode() {
+  const m = mode();
+  const flat = m === 'silhouette';
+  model.material = other.material = flat ? inkMaterial : material;
+  material.vertexColors = m === 'parts' || m === 'curvature';
+  material.color.copy(material.vertexColors ? new THREE.Color(0xffffff) : CLAY);
+  material.needsUpdate = true;
+  for (const mesh of [model, other]) {
+    const data = mesh.geometry.userData;
+    if (data.parts) mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : data.parts);
   }
+  viewport.classList.toggle('light', flat);
+  grid.visible = axes.visible = !flat;
+  wire.visible = !flat && $('opt-wire').checked && model.visible;
+  $('legend').hidden = m !== 'parts';
   draw();
 }
 
-$('opt-parts').addEventListener('change', (e) => {
-  material.vertexColors = e.target.checked;
-  material.color.copy(e.target.checked ? new THREE.Color(0xffffff) : CLAY);
-  material.needsUpdate = true;
-  $('legend').hidden = !e.target.checked;
+async function frameOf(rev) {
+  if (frames.has(rev)) return frames.get(rev);
+  const response = await fetch(`/mesh/${rev}`);
+  if (!response.ok) return null;
+  const buffer = await response.arrayBuffer();
+  keep(rev, buffer);
+  return buffer;
+}
+
+function keep(rev, buffer) {
+  frames.set(rev, buffer);
+  for (const old of frames.keys()) {
+    if (frames.size <= KEPT) break;
+    if (old !== rev && old !== (shown ?? live) && old !== compared) frames.delete(old);
+  }
+}
+
+let showing = 0; // guards against an older request finishing last
+async function show() {
+  const turn = ++showing;
+  const rev = shown ?? live;
+  const [main, side] = await Promise.all([frameOf(rev), compared ? frameOf(compared) : null]);
+  if (turn !== showing) return;
+  const geometry = main && geometryOf(main);
+  if (!geometry) {
+    if (rev) $('hint').textContent = `Revision ${rev} is no longer kept by the viewer.`;
+    $('hint').hidden = !rev;
+    return;
+  }
+  model.geometry.dispose();
+  model.geometry = wire.geometry = geometry;
+  const empty = geometry.userData.empty;
+  model.visible = !empty;
+  $('hint').hidden = !empty;
+  $('hint').textContent = 'The scene is empty.';
+
+  const sideGeometry = side && geometryOf(side);
+  other.geometry.dispose();
+  other.geometry = sideGeometry ?? new THREE.BufferGeometry();
+  other.visible = Boolean(sideGeometry) && !sideGeometry.userData.empty;
+  if (other.visible && !empty) {
+    // Side by side on X, feet on the same floor, a gap of a fifth between.
+    const a = sideGeometry.boundingBox;
+    const b = geometry.boundingBox;
+    const gap = Math.max(a.max.x - a.min.x, b.max.x - b.min.x) * 0.2;
+    other.position.x = b.min.x - gap - a.max.x;
+  }
+  const caption = $('caption');
+  caption.hidden = !other.visible;
+  caption.textContent = `left: revision ${compared} · right: revision ${rev}`;
+
+  if (!empty) {
+    // The grid sits on y = 0 and grows with what is shown, in round steps.
+    const box = new THREE.Box3().setFromObject(model);
+    if (other.visible) box.union(new THREE.Box3().setFromObject(other));
+    const reach = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z), 0.5);
+    grid.scale.setScalar(Math.ceil(reach * 2.4));
+    axes.scale.setScalar(Math.max(geometry.boundingSphere.radius * 0.35, 0.1));
+  }
+  applyMode();
+  showLegend(rev);
+  showChecks(rev);
+  showTimeline();
+  const layout = `${other.visible ? compared : ''}`;
+  if (!empty && (!framed || layout !== show.layout)) frame();
+  show.layout = layout;
   draw();
-});
-$('opt-wire').addEventListener('change', (e) => {
-  wire.visible = e.target.checked && model.visible;
-  draw();
-});
+}
+
+function showLegend(rev) {
+  $('legend').replaceChildren(
+    ...(legends.get(rev) ?? []).map((p) => {
+      const li = el('li');
+      const dot = el('i');
+      dot.style.background = p.color;
+      li.append(dot, document.createTextNode(p.name));
+      return li;
+    }),
+  );
+}
+
+$('opt-mode').addEventListener('change', applyMode);
+$('opt-wire').addEventListener('change', applyMode);
 $('btn-frame').addEventListener('click', frame);
 window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLSelectElement) return;
   if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey) frame();
 });
+
+// ---------------------------------------------------------------- timeline
+
+const changes = new Map(); // revision -> names of the parts it changed
+
+function showTimeline() {
+  const current = shown ?? live;
+  $('timeline-bar').hidden = live === 0;
+  $('btn-live').hidden = shown === null;
+  for (const button of $('timeline').querySelectorAll('button')) {
+    const rev = Number(button.dataset.rev);
+    button.setAttribute('aria-pressed', String(rev === current));
+    button.classList.toggle('compared', rev === compared);
+  }
+}
+
+function addRevision(rev, changed) {
+  changes.set(rev, changed);
+  const list = $('timeline');
+  const stick = list.scrollWidth - list.scrollLeft - list.clientWidth < 40;
+  const button = el('button', null, String(rev));
+  button.type = 'button';
+  button.dataset.rev = rev;
+  button.title = changed.length ? `Revision ${rev}: changed ${changed.join(', ')}` : `Revision ${rev}`;
+  button.addEventListener('click', () => {
+    shown = rev === live ? null : rev;
+    show();
+  });
+  const li = el('li');
+  li.append(button);
+  list.append(li);
+  if (stick) list.scrollLeft = list.scrollWidth;
+  $('compare').append(new Option(`revision ${rev}`, rev));
+}
+
+$('btn-live').addEventListener('click', () => {
+  shown = null;
+  show();
+});
+$('compare').addEventListener('change', (e) => {
+  compared = Number(e.target.value) || null;
+  show();
+});
+
+// ------------------------------------------------------------------ checks
+
+const num = (v) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(v);
+const percent = (v) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(v * 100)}%`;
+
+async function showChecks(rev) {
+  if (!reports.has(rev)) {
+    const response = await fetch(`/inspect/${rev}`).catch(() => null);
+    if (response?.ok) reports.set(rev, (await response.json()).report);
+    if (rev !== (shown ?? live)) return;
+  }
+  const report = reports.get(rev);
+  const box = $('checks');
+  $('checks-rev').textContent = rev ? `· revision ${rev}` : '';
+  if (!report) {
+    box.replaceChildren(el('p', 'empty', 'This revision has no shape to measure.'));
+    return;
+  }
+  const rows = [
+    ['Size', `${num(report.size[0])} wide · ${num(report.size[1])} tall · ${num(report.size[2])} deep`],
+    ['Volume', num(report.volume)],
+    ['Pieces', report.pieces.length, report.pieces.length > 1],
+    ['Closed cavities', report.cavities],
+    ['Thinnest wall', `${num(report.wall.min)}${report.wall.part ? ` in ${report.wall.part}` : ''}`],
+    ['Overhang', `${percent(report.overhang.area_share)} of the surface`, report.overhang.area_share > 0.25],
+    ['Starts in mid-air', report.overhang.island_count, report.overhang.island_count > 0],
+    ['Bed contact', `${percent(report.base.contact_share)} of the footprint`, report.base.contact_share < 0.03],
+    ['Stands', report.base.stands ? 'yes' : 'no', !report.base.stands],
+    ['Mirrored on X', report.symmetry.mirrored_x ? 'yes' : `no (off by ${num(report.symmetry.deviation)})`],
+  ];
+  const dl = el('dl');
+  for (const [name, value, bad] of rows) dl.append(el('dt', null, name), el('dd', bad ? 'bad' : null, String(value)));
+  const nodes = [dl];
+  if (report.issues.length) {
+    const ul = el('ul');
+    for (const issue of report.issues) ul.append(el('li', null, issue));
+    nodes.push(ul);
+  } else {
+    nodes.push(el('p', 'fine', 'Nothing to fix.'));
+  }
+  nodes.push(el('p', 'note', 'In model units. Thin walls are checked when the agent inspects with a height in millimetres.'));
+  box.replaceChildren(...nodes);
+}
 
 // --------------------------------------------------------------------- log
 
@@ -215,6 +405,9 @@ function onMessage(m) {
       setMeta(item);
       addDiagnostics(item, m.warnings);
       byRevision.set(m.rev, item);
+      live = m.rev;
+      addRevision(m.rev, m.changed ?? []);
+      showTimeline();
       $('stats').hidden = false;
       $('stat-rev').textContent = m.rev;
       $('stat-eval').textContent = ms(m.eval_ms);
@@ -240,18 +433,14 @@ function onMessage(m) {
       }
       $('stat-tris').textContent = nf.format(m.triangles);
       $('stat-mesh').textContent = ms(m.mesh_ms);
-      const legend = $('legend');
-      legend.replaceChildren(
-        ...m.parts.map((p) => {
-          const li = el('li');
-          const dot = el('i');
-          dot.style.background = p.color;
-          li.append(dot, document.createTextNode(p.name));
-          return li;
-        }),
-      );
+      legends.set(m.rev, m.parts);
+      if (m.rev === (shown ?? live)) showLegend(m.rev);
       break;
     }
+    case 'inspect':
+      reports.set(m.rev, m.report);
+      if (m.rev === (shown ?? live)) showChecks(m.rev);
+      break;
   }
 }
 
@@ -271,7 +460,13 @@ function connect() {
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => setStatus('open', 'connected');
   socket.onmessage = (event) => {
-    if (typeof event.data !== 'string') return showMesh(event.data);
+    if (typeof event.data !== 'string') {
+      const rev = revisionOf(event.data);
+      keep(rev, event.data);
+      // Following the newest: show it. Looking at an older one: stay there.
+      if (shown === null || compared === rev) show();
+      return;
+    }
     const m = JSON.parse(event.data);
     if (m.type === 'hello') {
       // A new engine process starts a new log; a reconnection to the same one

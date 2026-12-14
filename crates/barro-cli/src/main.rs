@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use barro_core::{Engine, Revision};
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_render::{render_grid, RenderOptions};
+use barro_render::{render_grid, Mode, RenderOptions};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use clap::{Parser, Subcommand};
 use notify::{RecursiveMode, Watcher};
@@ -30,6 +30,12 @@ enum Command {
     Run(Run),
     /// Prints the language reference
     Spec,
+    /// Summarises the session logs the MCP server writes (session.jsonl)
+    EvalReport {
+        /// Output folders of MCP sessions, or a folder that holds them
+        #[arg(required = true)]
+        dirs: Vec<PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -42,10 +48,16 @@ struct Run {
     /// Side of each view of the PNG, in pixels
     #[arg(long, default_value_t = 512, value_name = "PX")]
     size: u32,
+    /// What the PNG shows: clay, silhouette, parts or curvature
+    #[arg(long, default_value = "clay", value_name = "MODE")]
+    mode: String,
+    /// Prints the measures and the print checks as JSON; with --height, in millimetres
+    #[arg(long)]
+    inspect: bool,
     /// Writes the mesh; the extension picks the format: .stl, .3mf, .glb or .obj
     #[arg(long, value_name = "FILE", requires = "height")]
     export: Option<PathBuf>,
-    /// Height of the exported piece, in millimetres
+    /// Height of the piece, in millimetres
     #[arg(long, value_name = "MM")]
     height: Option<f32>,
     /// Grid cells along the longest side of the exported mesh
@@ -75,6 +87,7 @@ fn main() -> ExitCode {
             print!("{}", barro_lang::SPEC);
             ExitCode::SUCCESS
         }
+        Command::EvalReport { dirs } => eval_report(&dirs),
         Command::Run(run) => match run_command(run) {
             Ok(code) => code,
             Err(message) => {
@@ -203,7 +216,10 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
             println!("{}", summary(&revision));
             let mut done = true;
             if let Some(path) = &run.view {
-                done &= write_view(&revision, run.part.as_deref(), path, run.size);
+                done &= write_view(&revision, run, path);
+            }
+            if run.inspect {
+                done &= print_inspect(&revision, run);
             }
             if let (Some(path), Some(height)) = (&run.export, run.height) {
                 done &= write_mesh(&revision, run, path, height);
@@ -243,8 +259,15 @@ fn summary(revision: &Revision) -> String {
     )
 }
 
-fn write_view(revision: &Revision, part: Option<&str>, path: &Path, size: u32) -> bool {
-    let program = match revision.program_of(part) {
+fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
+    let Some(mode) = Mode::from_name(&run.mode) else {
+        eprintln!(
+            "error: unknown mode `{}`: use clay, silhouette, parts or curvature",
+            run.mode
+        );
+        return false;
+    };
+    let program = match revision.program_of(run.part.as_deref()) {
         Ok(program) => program,
         Err(diagnostic) => {
             eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
@@ -253,7 +276,8 @@ fn write_view(revision: &Revision, part: Option<&str>, path: &Path, size: u32) -
     };
     let started = Instant::now();
     let options = RenderOptions {
-        size: size.clamp(16, 4096),
+        size: run.size.clamp(16, 4096),
+        mode,
         ..RenderOptions::default()
     };
     let image = render_grid(&program, options);
@@ -271,6 +295,177 @@ fn write_view(revision: &Revision, part: Option<&str>, path: &Path, size: u32) -
             false
         }
     }
+}
+
+fn print_inspect(revision: &Revision, run: &Run) -> bool {
+    let program = match revision.program_of(run.part.as_deref()) {
+        Ok(program) => program,
+        Err(diagnostic) => {
+            eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+            return false;
+        }
+    };
+    let parts: Vec<barro_inspect::PartBox> = revision
+        .parts
+        .iter()
+        .zip(&revision.nodes)
+        .filter_map(|(name, node)| {
+            Some(barro_inspect::PartBox {
+                name: name.clone(),
+                bounds: node.as_ref()?.bounds(),
+            })
+        })
+        .collect();
+    let options = barro_inspect::Options {
+        height_mm: run.height,
+        ..barro_inspect::Options::default()
+    };
+    let Some(report) = barro_inspect::inspect(&program, &revision.parts, &parts, options) else {
+        eprintln!("error: the model has no surface to measure");
+        return false;
+    };
+    for issue in &report.issues {
+        eprintln!("to fix: {issue}");
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).unwrap_or_default()
+    );
+    true
+}
+
+/// One MCP session, read from its `session.jsonl`.
+#[derive(Default)]
+struct Session {
+    evals: u32,
+    evals_ok: u32,
+    calls: u32,
+    views: u32,
+    inspects: u32,
+    exports_ok: u32,
+    seconds: f64,
+    /// Tokens of the agent session, when `eval/run.py` left its result next
+    /// to the log.
+    tokens: Option<u64>,
+}
+
+fn read_session(log: &Path) -> Option<Session> {
+    let text = std::fs::read_to_string(log).ok()?;
+    let mut session = Session::default();
+    for line in text.lines() {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let ok = entry["ok"] == true;
+        session.calls += 1;
+        match entry["tool"].as_str() {
+            Some("eval") => {
+                session.evals += 1;
+                session.evals_ok += ok as u32;
+            }
+            Some("view") => session.views += 1,
+            Some("inspect") => session.inspects += 1,
+            Some("export") => session.exports_ok += ok as u32,
+            _ => {}
+        }
+        if let Some(at) = entry["at_ms"].as_f64() {
+            session.seconds = session.seconds.max(at / 1000.0);
+        }
+    }
+    // The result of a headless session, as `claude -p --output-format json`
+    // prints it.
+    let result = std::fs::read_to_string(log.with_file_name("claude.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    if let Some(usage) = result.as_ref().and_then(|r| r["usage"].as_object()) {
+        session.tokens = Some(
+            usage
+                .iter()
+                .filter(|(name, _)| name.ends_with("_tokens"))
+                .filter_map(|(_, count)| count.as_u64())
+                .sum(),
+        );
+    }
+    (session.calls > 0).then_some(session)
+}
+
+fn eval_report(dirs: &[PathBuf]) -> ExitCode {
+    // A folder given may be a session itself or hold one folder per session.
+    let mut logs = Vec::new();
+    for dir in dirs {
+        if dir.join("session.jsonl").is_file() {
+            logs.push(dir.join("session.jsonl"));
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut inner: Vec<PathBuf> = entries
+            .filter_map(|entry| Some(entry.ok()?.path().join("session.jsonl")))
+            .filter(|log| log.is_file())
+            .collect();
+        inner.sort();
+        logs.extend(inner);
+    }
+    let sessions: Vec<(PathBuf, Session)> = logs
+        .into_iter()
+        .filter_map(|log| Some((log.parent()?.to_path_buf(), read_session(&log)?)))
+        .collect();
+    if sessions.is_empty() {
+        eprintln!("error: no session.jsonl with tool calls was found in the folders given");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "session                          evals  clean  views  inspects  exported  minutes   tokens"
+    );
+    let (mut evals, mut clean, mut exported) = (0, 0, 0);
+    let (mut tokens, mut counted) = (0, 0);
+    for (dir, session) in &sessions {
+        let name = dir.file_name().map_or_else(
+            || dir.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        println!(
+            "{name:<32} {:>5}  {:>5}  {:>5}  {:>8}  {:>8}  {:>7.1}  {:>7}",
+            session.evals,
+            session.evals_ok,
+            session.views,
+            session.inspects,
+            if session.exports_ok > 0 { "yes" } else { "no" },
+            session.seconds / 60.0,
+            session
+                .tokens
+                .map_or_else(|| "-".to_string(), |t| format!("{}k", t / 1000))
+        );
+        if let Some(t) = session.tokens {
+            tokens += t;
+            counted += 1;
+        }
+        evals += session.evals;
+        clean += session.evals_ok;
+        exported += (session.exports_ok > 0) as u32;
+    }
+    let share = |part: u32, whole: u32| {
+        if whole == 0 {
+            0.0
+        } else {
+            part as f64 / whole as f64 * 100.0
+        }
+    };
+    println!(
+        "\n{} sessions; scripts that ran without error: {clean} of {evals} ({:.0}%); sessions that exported: {exported} of {} ({:.0}%); {:.1} evals per session",
+        sessions.len(),
+        share(clean, evals),
+        sessions.len(),
+        share(exported, sessions.len() as u32),
+        evals as f64 / sessions.len() as f64
+    );
+    if let Some(average) = tokens.checked_div(counted) {
+        println!(
+            "tokens per session: {}k on average, over {counted} sessions",
+            average / 1000
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bool {

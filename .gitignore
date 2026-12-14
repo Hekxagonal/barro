@@ -5,3 +5,4 @@
 *.3mf
 *.glb
 *.obj
+/eval-runs

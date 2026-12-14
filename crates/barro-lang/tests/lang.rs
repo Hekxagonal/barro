@@ -380,3 +380,34 @@ fn spec_examples_are_valid() {
     }
     assert_eq!(model(&script).nodes.len(), 6);
 }
+
+#[test]
+fn hollow_keeps_a_shell() {
+    let p = program("ball = sphere(r: 1)\nshell = hollow(ball, wall: 0.2)");
+    assert!(inside(&p, 0.9, 0.0, 0.0), "inside the wall");
+    assert!(
+        !inside(&p, 0.0, 0.0, 0.0) && !inside(&p, 0.7, 0.0, 0.0),
+        "the middle is empty"
+    );
+    assert!(!inside(&p, 1.1, 0.0, 0.0));
+    let positional = program("ball = sphere(r: 1)\nshell = ball |> hollow(0.2)");
+    assert!(inside(&positional, 0.0, 0.9, 0.0) && !inside(&positional, 0.0, 0.5, 0.0));
+
+    let e = errors("ball = sphere(r: 1)\nshell = hollow(ball)");
+    assert!(e[0].message.contains("needs `wall`"), "{e:#?}");
+    let e = errors("ball = sphere(r: 1)\nshell = hollow(ball, wall: 1.5)");
+    assert!(e[0].message.contains("leaves nothing hollow"), "{e:#?}");
+    assert!(e[0].help.as_ref().unwrap().contains("0.250"), "{e:#?}");
+}
+
+#[test]
+fn a_missing_part_is_never_suggested_as_itself() {
+    let e = errors("ball = sphere(r: 1)\noops = blend(ball, nope)");
+    assert_eq!(e[0].message, "part `nope` does not exist");
+    assert!(!e[0].help.as_ref().unwrap().contains("oops"), "{e:#?}");
+    let e = errors("ball = sphere(r: 1)\nboth = blend(ball, bal)");
+    assert!(
+        e[0].help.as_ref().unwrap().contains("did you mean `ball`"),
+        "{e:#?}"
+    );
+}

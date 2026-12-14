@@ -3,7 +3,7 @@
 //! All views are orthographic; the views of one grid share the same scale, so
 //! proportions can be compared between them.
 
-use barro_sdf::{Program, Vec3A};
+use barro_sdf::{PartId, Program, Vec3A};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 
@@ -39,12 +39,76 @@ impl View {
     }
 }
 
+/// What the image shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Lit clay: the default, to judge the form.
+    #[default]
+    Clay,
+    /// The model in black on white: to judge proportions and outline.
+    Silhouette,
+    /// Each named part in its own colour, see [`part_color`].
+    Parts,
+    /// How the surface bends: bumps and ridges in red, creases and dents in
+    /// blue, flat and gently curved areas in grey.
+    Curvature,
+}
+
+impl Mode {
+    pub fn from_name(name: &str) -> Option<Mode> {
+        match name.to_ascii_lowercase().as_str() {
+            "clay" => Some(Mode::Clay),
+            "silhouette" => Some(Mode::Silhouette),
+            "parts" => Some(Mode::Parts),
+            "curvature" => Some(Mode::Curvature),
+            _ => None,
+        }
+    }
+}
+
+/// Twelve muted colours that stay apart from each other on a lit surface.
+const PALETTE: [([u8; 3], &str); 12] = [
+    ([0xd9, 0x8a, 0x5f], "orange"),
+    ([0x5f, 0x9e, 0xd9], "blue"),
+    ([0x8f, 0xbf, 0x6a], "green"),
+    ([0xc9, 0x7f, 0xc4], "purple"),
+    ([0xe0, 0xbd, 0x55], "yellow"),
+    ([0x58, 0xbd, 0xb0], "teal"),
+    ([0xd9, 0x6f, 0x7d], "red"),
+    ([0x8d, 0x8f, 0xe0], "violet"),
+    ([0xb8, 0xa0, 0x7a], "tan"),
+    ([0x6f, 0xc4, 0x8c], "mint"),
+    ([0xe3, 0x9b, 0xa8], "pink"),
+    ([0x9a, 0xb3, 0xc9], "grey blue"),
+];
+
+/// Colour of a named part, the same in the renders and in the live viewer.
+pub fn part_color(part: PartId) -> [u8; 3] {
+    PALETTE[part as usize % PALETTE.len()].0
+}
+
+/// Plain name of [`part_color`], for a legend in text.
+pub fn part_color_name(part: PartId) -> &'static str {
+    PALETTE[part as usize % PALETTE.len()].1
+}
+
+/// Linear colour of every possible part, for [`Program::mix`].
+fn part_table() -> &'static [Vec3A] {
+    static TABLE: std::sync::OnceLock<Vec<Vec3A>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        (0..=PartId::MAX)
+            .map(|part| Vec3A::from(part_color(part).map(|c| (c as f32 / 255.0).powf(2.2))))
+            .collect()
+    })
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct RenderOptions {
     /// Side of each view, in pixels.
     pub size: u32,
     /// Samples per pixel along each axis (2 means 4 rays per pixel).
     pub supersample: u32,
+    pub mode: Mode,
 }
 
 impl Default for RenderOptions {
@@ -52,6 +116,7 @@ impl Default for RenderOptions {
         Self {
             size: 512,
             supersample: 2,
+            mode: Mode::Clay,
         }
     }
 }
@@ -103,6 +168,8 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
         hit_eps: pixel / ss as f32 * 0.25,
         normal_eps: pixel * 0.5,
         ao_step: radius * 0.06,
+        radius,
+        mode: options.mode,
     };
 
     let row_len = size as usize * 3;
@@ -156,6 +223,68 @@ pub fn render_grid(program: &Program, options: RenderOptions) -> RgbImage {
     grid
 }
 
+/// Two versions of a model in one image, at the same scale: `before` in the
+/// top row and `after` in the bottom row, each from the front and in
+/// three-quarter view.
+pub fn render_compare(before: &Program, after: &Program, options: RenderOptions) -> RgbImage {
+    const GAP: u32 = 2;
+    const VIEWS: [View; 2] = [View::Front, View::ThreeQuarter];
+    let size = options.size.max(1);
+    let mut grid = RgbImage::from_pixel(size * 2 + GAP, size * 2 + GAP, Rgb([255, 255, 255]));
+    let half = [before, after]
+        .into_iter()
+        .filter(|program| !program.is_empty())
+        .flat_map(|program| VIEWS.map(|view| fit(program, view)))
+        .fold(0.0, f32::max);
+    let half = if half > 0.0 { half } else { 1.0 };
+    for (row, program) in [before, after].into_iter().enumerate() {
+        for (column, view) in VIEWS.into_iter().enumerate() {
+            let tile = render(program, view, options, half);
+            let (ox, oy) = (column as u32 * (size + GAP), row as u32 * (size + GAP));
+            image::imageops::replace(&mut grid, &tile, ox as i64, oy as i64);
+        }
+    }
+    grid
+}
+
+/// Encodes an image as a PNG file.
+pub fn png(image: &RgbImage) -> Vec<u8> {
+    let mut png = Vec::new();
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("writing a PNG to memory does not fail");
+    png
+}
+
+/// How much the surface bends at `p`, from -1 (a sharp crease) to 1 (a sharp
+/// ridge). The Laplacian of a distance field is twice the mean curvature of
+/// the surface; measured in model radii, so the result does not depend on the
+/// units of the script.
+fn bend(program: &Program, p: Vec3A, h: f32, radius: f32) -> f32 {
+    let mut sum = -6.0 * program.eval(p);
+    for axis in [Vec3A::X, Vec3A::Y, Vec3A::Z] {
+        sum += program.eval(p + axis * h) + program.eval(p - axis * h);
+    }
+    (sum / (h * h) * 0.5 * radius / 14.0).tanh()
+}
+
+/// Red for ridges, blue for creases, grey for what is flat. Linear light.
+fn bend_color(bend: f32) -> Vec3A {
+    let flat = Vec3A::splat(0.62);
+    if bend >= 0.0 {
+        flat.lerp(Vec3A::new(0.85, 0.12, 0.08), bend)
+    } else {
+        flat.lerp(Vec3A::new(0.08, 0.22, 0.85), -bend)
+    }
+}
+
+/// Colour of the curvature view at a point of the surface, as sRGB bytes:
+/// the same colours `Mode::Curvature` paints, without the light.
+pub fn curvature_color(program: &Program, p: Vec3A) -> [u8; 3] {
+    let radius = (program.bounds().size().length() * 0.5).max(1e-6);
+    to_rgb(bend_color(bend(program, p, radius * 0.012, radius)).to_array()).0
+}
+
 struct Camera {
     origin: Vec3A,
     dir: Vec3A,
@@ -163,11 +292,18 @@ struct Camera {
     hit_eps: f32,
     normal_eps: f32,
     ao_step: f32,
+    /// Radius of the model: the unit of curvature.
+    radius: f32,
+    mode: Mode,
 }
 
 impl Camera {
     fn shade(&self, program: &Program, origin: Vec3A, up: Vec3A, right: Vec3A) -> [f32; 3] {
-        let Some(p) = self.trace(program, origin) else {
+        let hit = self.trace(program, origin);
+        if self.mode == Mode::Silhouette {
+            return if hit.is_some() { [0.0; 3] } else { [1.0; 3] };
+        }
+        let Some(p) = hit else {
             return BACKGROUND;
         };
         let n = program.normal(p, self.normal_eps);
@@ -191,7 +327,14 @@ impl Camera {
         let ao = (1.0 - occlusion * 0.45).clamp(0.0, 1.0);
 
         let light = (ambient + diffuse) * ao;
-        CLAY.map(|c| c * light * 1.12)
+        match self.mode {
+            Mode::Parts => (program.mix(p, part_table()) * (light * 1.25)).to_array(),
+            Mode::Curvature => {
+                let color = bend_color(bend(program, p, self.normal_eps * 2.0, self.radius));
+                (color * (0.55 + 0.45 * light)).to_array()
+            }
+            Mode::Clay | Mode::Silhouette => CLAY.map(|c| c * light * 1.12),
+        }
     }
 
     /// Sphere tracing along the camera direction. Returns the hit point.
@@ -220,9 +363,5 @@ fn to_rgb(c: [f32; 3]) -> Rgb<u8> {
 
 /// The standard grid, encoded as a PNG file.
 pub fn render_grid_png(program: &Program, options: RenderOptions) -> Vec<u8> {
-    let mut png = Vec::new();
-    render_grid(program, options)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .expect("writing a PNG to memory does not fail");
-    png
+    png(&render_grid(program, options))
 }

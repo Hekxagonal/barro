@@ -2,6 +2,7 @@ use barro_render::{render_grid, render_view, RenderOptions, View};
 use barro_sdf::{Node, Program, Vec3};
 
 const OPTIONS: RenderOptions = RenderOptions {
+    mode: barro_render::Mode::Clay,
     size: 96,
     supersample: 1,
 };
@@ -94,4 +95,95 @@ fn render_is_deterministic() {
     let a = render_grid(&program, OPTIONS);
     let b = render_grid(&program, OPTIONS);
     assert_eq!(a.as_raw(), b.as_raw());
+}
+
+fn count(image: &image::RgbImage, wanted: impl Fn(&image::Rgb<u8>) -> bool) -> usize {
+    image.pixels().filter(|p| wanted(p)).count()
+}
+
+#[test]
+fn silhouette_is_black_on_white_with_the_area_of_the_shape() {
+    let program = Program::compile(&Node::sphere(Vec3::ZERO, 1.0, 0));
+    let options = RenderOptions {
+        mode: barro_render::Mode::Silhouette,
+        ..OPTIONS
+    };
+    let image = render_view(&program, View::Front, options);
+    let black = count(&image, |p| p.0 == [0, 0, 0]);
+    let white = count(&image, |p| p.0 == [255, 255, 255]);
+    assert_eq!(black + white, 96 * 96, "nothing but black and white");
+    // A disc of radius 1 in a frame of half side 1.08.
+    let expected = std::f32::consts::PI / (2.0 * 1.08f32).powi(2) * 96.0 * 96.0;
+    assert!(
+        (black as f32 - expected).abs() < 0.03 * expected,
+        "{black} vs {expected}"
+    );
+}
+
+#[test]
+fn parts_mode_paints_each_part_in_its_colour() {
+    let node = Node::blend(
+        Node::sphere(Vec3::new(-1.0, 0.0, 0.0), 0.8, 0),
+        Node::sphere(Vec3::new(1.0, 0.0, 0.0), 0.8, 1),
+        0.0,
+    );
+    let options = RenderOptions {
+        mode: barro_render::Mode::Parts,
+        ..OPTIONS
+    };
+    let image = render_view(&Program::compile(&node), View::Front, options);
+    // Part 0 is orange (more red than blue), part 1 is blue.
+    let left = image.get_pixel(24, 48).0;
+    let right = image.get_pixel(72, 48).0;
+    assert!(left[0] > left[2] + 40, "{left:?}");
+    assert!(right[2] > right[0] + 40, "{right:?}");
+    assert_eq!(barro_render::part_color_name(1), "blue");
+    assert_eq!(barro_render::part_color(13), barro_render::part_color(1));
+}
+
+#[test]
+fn curvature_mode_tells_bumps_from_creases() {
+    // A big ball with a small bump on the front, and a groove next to it.
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let bump = Node::sphere(Vec3::new(-0.4, 0.0, 0.95), 0.12, 1);
+    let groove = Node::sphere(Vec3::new(0.4, 0.0, 1.0), 0.15, 2);
+    let node = Node::carve(Node::blend(ball, bump, 0.02), groove, 0.02);
+    let options = RenderOptions {
+        size: 192,
+        supersample: 1,
+        mode: barro_render::Mode::Curvature,
+    };
+    let image = render_view(&Program::compile(&node), View::Front, options);
+    let at = |x: f32, y: f32| {
+        let scale = 192.0 / (2.0 * 1.08);
+        image
+            .get_pixel(((x + 1.08) * scale) as u32, ((1.08 - y) * scale) as u32)
+            .0
+    };
+    let (bump, groove, plain) = (at(-0.4, 0.0), at(0.4, 0.0), at(0.0, 0.55));
+    assert!(bump[0] > bump[2] + 60, "the bump is red: {bump:?}");
+    assert!(groove[2] > groove[0] + 60, "the groove is blue: {groove:?}");
+    assert!(
+        plain[0].abs_diff(plain[2]) < 40,
+        "the rest is grey: {plain:?}"
+    );
+}
+
+#[test]
+fn compare_puts_both_versions_at_one_scale() {
+    let small = Program::compile(&Node::sphere(Vec3::ZERO, 0.5, 0));
+    let big = Program::compile(&Node::sphere(Vec3::ZERO, 1.0, 0));
+    let image = barro_render::render_compare(&small, &big, OPTIONS);
+    assert_eq!(image.dimensions(), (96 * 2 + 2, 96 * 2 + 2));
+    let filled = |ox: u32, oy: u32| {
+        (0..96u32 * 96)
+            .filter(|i| !is_background(image.get_pixel(ox + i % 96, oy + i / 96)))
+            .count() as f32
+    };
+    let ratio = filled(0, 98) / filled(0, 0);
+    assert!(
+        (ratio - 4.0).abs() < 0.3,
+        "twice the radius is four times the area: {ratio}"
+    );
+    assert_eq!(&barro_render::png(&image)[1..4], b"PNG");
 }

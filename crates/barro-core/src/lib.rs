@@ -29,6 +29,8 @@ pub struct Revision {
     pub program: Option<Arc<Program>>,
     /// The shape of each part; `None` for numbers and points.
     pub nodes: Vec<Option<Node>>,
+    /// Parts the eval that made this revision defined, redefined or removed.
+    pub changed: Vec<String>,
     pub warnings: Vec<Diagnostic>,
     /// Time spent parsing, resolving and compiling, in milliseconds.
     pub eval_ms: f64,
@@ -57,6 +59,51 @@ impl Revision {
                     .help(format!("parts: {}", self.parts.join(", "))),
             )),
         }
+    }
+}
+
+/// What differs between the scenes of two revisions, by part name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+    /// Parts whose own definition is different.
+    pub redefined: Vec<String>,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.redefined.is_empty()
+    }
+
+    /// From the scene of `from` to the scene of `to`.
+    pub fn between(from: &Revision, to: &Revision) -> Changes {
+        let definitions = |revision: &Revision| -> Vec<(String, String)> {
+            parse(&revision.scene)
+                .definitions()
+                .iter()
+                .map(|d| {
+                    // Spacing and comments are not a change.
+                    let text: String = d.text().split_whitespace().collect();
+                    (d.name.node.clone(), text)
+                })
+                .collect()
+        };
+        let (old, new) = (definitions(from), definitions(to));
+        let mut changes = Changes::default();
+        for (name, text) in &new {
+            match old.iter().find(|(n, _)| n == name) {
+                None => changes.added.push(name.clone()),
+                Some((_, before)) if before != text => changes.redefined.push(name.clone()),
+                Some(_) => {}
+            }
+        }
+        for (name, _) in &old {
+            if !new.iter().any(|(n, _)| n == name) {
+                changes.removed.push(name.clone());
+            }
+        }
+        changes
     }
 }
 
@@ -131,6 +178,29 @@ impl Engine {
 
     pub fn revisions(&self) -> &[Arc<Revision>] {
         &self.revisions
+    }
+
+    /// The revision with this id, if it exists.
+    pub fn revision(&self, id: u32) -> Result<&Arc<Revision>, Box<Diagnostic>> {
+        (id as usize)
+            .checked_sub(1)
+            .and_then(|i| self.revisions.get(i))
+            .ok_or_else(|| {
+                let help = match self.revisions.len() {
+                    0 => "there is no revision yet: run a script first".to_string(),
+                    1 => "the only revision is 1".to_string(),
+                    n => format!("revisions go from 1 to {n}"),
+                };
+                Box::new(Diagnostic::error(format!("revision {id} does not exist")).help(help))
+            })
+    }
+
+    /// Makes the scene what it was at revision `id`. History is never
+    /// rewritten: this creates a new revision with that scene, so going back
+    /// can itself be undone.
+    pub fn revert(&mut self, id: u32) -> Result<Arc<Revision>, Vec<Diagnostic>> {
+        let scene = self.revision(id).map_err(|e| vec![*e])?.scene.clone();
+        self.load(&scene)
     }
 
     fn apply(
@@ -215,13 +285,14 @@ impl Engine {
                     id: self.revisions.len() as u32 + 1,
                     scene: scene
                         .iter()
-                        .map(|d| d.text())
+                        .map(|d| d.text().trim_end())
                         .collect::<Vec<_>>()
                         .join("\n"),
                     parts: model.parts,
                     roots: model.roots,
                     program: model.root.as_ref().map(|n| Arc::new(Program::compile(n))),
                     nodes: model.nodes,
+                    changed: changed.clone(),
                     warnings,
                     eval_ms: started.elapsed().as_secs_f64() * 1000.0,
                 });

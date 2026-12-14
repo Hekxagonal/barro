@@ -30,6 +30,8 @@ A change to the viewer page is also checked in a browser: `cargo run -p barro-cl
 
 A change to the language is also made in `crates/barro-lang/spec.md`: that file is what the agent reads (it goes into the MCP server's instructions and `barro spec`), and a test builds its examples.
 
+A change to the tools, to the language or to what the checks say is also reflected in `skills/barro/SKILL.md` when it changes how an agent should work.
+
 A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests/stdio.rs` talks to the real binary. The server never writes to standard output outside the protocol: messages for people go to standard error.
 
 ## Rules from the plan

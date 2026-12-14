@@ -4,16 +4,18 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md).
 
-## Status: phase 1 (language, export and MCP)
+## Status: phase 2 (feedback and print checks)
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base` and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
-- an MCP server with three tools: `eval`, `view` and `export`;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow` and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
+- print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres;
-- CPU render to a PNG with four views (front, side, three-quarter and top);
+- CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
 - meshing with Surface Nets;
-- a live viewer in the browser, with colour by part, a log of every eval and a watch mode.
+- a live viewer in the browser, with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
+- a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
 Both examples below were modelled through the MCP tools, looking at the views between steps: [examples/mushroom.barro](examples/mushroom.barro) and [examples/fish.barro](examples/fish.barro).
 
@@ -21,7 +23,7 @@ Both examples below were modelled through the MCP tools, looking at the views be
 | --- | --- |
 | ![Four views of the mushroom](docs/img/mushroom.png) | ![Four views of the fish](docs/img/fish.png) |
 
-Not there yet: printability checks (thin walls, overhangs), cut planes and sections, a grammar file for constrained generation, rotation of parts.
+Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, an operation to engrave a line.
 
 ## With an agent (MCP)
 
@@ -35,8 +37,18 @@ claude mcp add barro -- /path/to/barro/target/release/barro-mcp --viewer
 The server carries the language reference in its instructions, so the agent needs nothing else. Ask for a shape and a height.
 
 - `eval` runs a script on the scene. Errors say the line, the part and how to fix, and change nothing.
-- `view` returns one image with the four views.
+- `view` returns one image with the four views; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
+- `inspect` measures the model and lists what to fix before printing.
+- `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+
+### Requirements
+
+Barro is made for agents that have access to the computer where the server runs. Without that access the agent still models and sees the views, but cannot hand over the mesh: the person has to open the folder that `export` reports.
+
+### Skill
+
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and proportion tables for a human, a cartoon character and a quadruped. For Claude Code, copy the folder to `~/.claude/skills/barro`.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 
@@ -56,7 +68,7 @@ To write the image and a mesh ready for a slicer:
 cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part.
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, and `--inspect` prints the measures and the print checks as JSON.
 
 ## The language
 
@@ -85,6 +97,7 @@ The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.
 | `barro-core` | scene, revisions, rollback and the event channel |
 | `barro-mesh` | Surface Nets and the export to STL, 3MF, GLB and OBJ |
 | `barro-render` | raymarching on the CPU |
+| `barro-inspect` | measures and print checks, read from the field and a mesh of it |
 | `barro-viewer` | local, read-only page that listens to the core's events |
 | `barro-cli` | the `barro` command |
 | `barro-mcp` | the MCP server, over stdio |
@@ -98,6 +111,17 @@ cargo fmt --all
 ```
 
 Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
+
+### Agent evaluation
+
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, whether it was exported, and the tokens spent. Every session is a paid model run.
+
+```
+cargo build --release -p barro-mcp -p barro-cli
+python eval/run.py --out eval-runs/first --model sonnet --only 1-5
+```
+
+A change to the language is kept only if these numbers do not get worse.
 
 ## License
 

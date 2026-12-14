@@ -1,0 +1,26 @@
+# Agent evaluation: one request per line. Keep the list fixed between versions
+# of the tool, so the numbers can be compared.
+a stylised mushroom
+a chubby fish
+a sitting cat
+a standing dog
+an open hand
+a cartoon character waving
+a snowman with a hat
+a rubber duck
+a sleeping fox curled up
+a small dinosaur
+a frog sitting on a lily pad
+an octopus
+a snail
+a turtle
+a rabbit sitting upright
+a penguin
+a simple human bust
+a standing human figure, arms at the sides
+a chess pawn
+a pear
+a cactus in a pot
+a tree with a round crown
+a whale
+a teddy bear

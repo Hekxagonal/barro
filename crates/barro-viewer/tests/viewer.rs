@@ -57,7 +57,13 @@ async fn page_that_connects_late_gets_the_log_and_the_mesh() {
     tokio::time::sleep(Duration::from_millis(500)).await;
 
     let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
-    assert_eq!(types(&texts), ["hello", "eval_started", "revision", "mesh"]);
+    assert_eq!(
+        types(&texts),
+        ["hello", "eval_started", "revision", "mesh", "inspect"]
+    );
+    let report = &texts[4]["report"];
+    assert_eq!(report["pieces"].as_array().unwrap().len(), 1);
+    assert!(report["issues"][0].as_str().unwrap().contains("flat_base"));
     let mesh = &texts[3];
     assert_eq!(mesh["rev"], 1);
     let names: Vec<&str> = mesh["parts"]
@@ -73,7 +79,7 @@ async fn page_that_connects_late_gets_the_log_and_the_mesh() {
     assert_eq!(u32_at(frame, 4), 1);
     let (vertices, indices) = (u32_at(frame, 8) as usize, u32_at(frame, 12) as usize);
     assert!(vertices > 100 && indices % 3 == 0);
-    assert_eq!(frame.len(), 16 + vertices * 28 + indices * 4);
+    assert_eq!(frame.len(), 16 + vertices * 32 + indices * 4);
     assert_eq!(mesh["triangles"], indices / 3);
     assert_eq!(mesh["bytes"], frame.len());
 }
@@ -104,15 +110,17 @@ async fn connected_page_follows_evals_and_errors() {
             "eval_started",
             "revision",
             "mesh",
+            "inspect",
             "eval_started",
             "revision",
             "mesh",
+            "inspect",
             "eval_started",
             "error"
         ]
     );
     assert_eq!((u32_at(&frames[0], 4), u32_at(&frames[1], 4)), (1, 2));
-    let error = &texts[8]["errors"][0];
+    let error = &texts[10]["errors"][0];
     assert_eq!(error["message"], "part `nope` does not exist");
     assert_eq!(
         (error["line"].as_u64(), error["part"].as_str()),
@@ -213,4 +221,31 @@ async fn http_get(port: u16, path: &str) -> String {
     let mut body = Vec::new();
     stream.read_to_end(&mut body).await.unwrap();
     String::from_utf8_lossy(&body).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_revision_can_still_be_asked_for() {
+    let mut engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+    // A burst: the first revision is never meshed on its own.
+    engine.eval(SCENE).unwrap();
+    engine
+        .eval("b = sphere(at: (0.45, 0.1, 0), r: 0.9)")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let old = http_get(port, "/inspect/1").await;
+    assert!(old.starts_with("HTTP/1.1 200"), "{old}");
+    let new = http_get(port, "/inspect/2").await;
+    let volume = |body: &str| {
+        let json: Value = serde_json::from_str(&body[body.find('{').unwrap()..]).unwrap();
+        json["report"]["volume"].as_f64().unwrap()
+    };
+    assert!(volume(&new) > volume(&old) * 1.5, "the second is bigger");
+
+    let mesh = http_get(port, "/mesh/1").await;
+    assert!(mesh.starts_with("HTTP/1.1 200") && mesh.contains("BARR"));
+    assert!(http_get(port, "/mesh/9").await.starts_with("HTTP/1.1 404"));
+    assert!(http_get(port, "/mesh/x").await.starts_with("HTTP/1.1 400"));
 }

@@ -7,7 +7,9 @@ description = "Live, read-only viewer for Barro: shows in the browser what the e
 
 [dependencies]
 barro-core.workspace = true
+barro-inspect.workspace = true
 barro-mesh.workspace = true
+barro-render.workspace = true
 barro-sdf.workspace = true
 axum.workspace = true
 rust-embed.workspace = true

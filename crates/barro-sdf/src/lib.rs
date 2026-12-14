@@ -53,6 +53,8 @@ pub enum Node {
     Carve { a: Box<Node>, b: Box<Node>, k: f32 },
     /// What is left of `a` above the horizontal plane at height `y`.
     FlatBase { a: Box<Node>, y: f32 },
+    /// A shell of `a`: what is deeper than `wall` under the surface is removed.
+    Hollow { a: Box<Node>, wall: f32 },
 }
 
 impl Node {
@@ -101,6 +103,13 @@ impl Node {
         Node::FlatBase { a: Box::new(a), y }
     }
 
+    pub fn hollow(a: Node, wall: f32) -> Self {
+        Node::Hollow {
+            a: Box::new(a),
+            wall: wall.max(0.0),
+        }
+    }
+
     /// Box that contains the whole surface of this node.
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
@@ -115,7 +124,7 @@ impl Node {
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
             // The fillet of a smooth union bulges at most k/4 beyond the hard union.
             Node::Blend { a, b, k } => a.bounds().union(&b.bounds()).expanded(k * 0.25),
-            Node::Carve { a, .. } => a.bounds(),
+            Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();
                 bounds.min.y = bounds.min.y.max(*y).min(bounds.max.y);
@@ -147,6 +156,7 @@ impl Node {
             Node::Blend { a, b, k } => Node::blend(a.mirrored_x(), b.mirrored_x(), *k),
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
+            Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),
         }
     }
 
@@ -163,7 +173,7 @@ impl Node {
                 }
             }
             Node::Carve { a, b, .. } => a.depth().max(b.depth() + 1),
-            Node::FlatBase { a, .. } => a.depth(),
+            Node::FlatBase { a, .. } | Node::Hollow { a, .. } => a.depth(),
             _ => 1,
         }
     }

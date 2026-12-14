@@ -8,6 +8,7 @@
 //! f32 positions[3 * vertices]
 //! f32 normals[3 * vertices]
 //! u8  colors[4 * vertices]      RGBA, by part
+//! u8  curvature[4 * vertices]   RGBA, ridges red and creases blue
 //! u32 indices[indices]
 //! ```
 
@@ -15,11 +16,12 @@ use barro_mesh::Mesh;
 
 pub const MAGIC: &[u8; 4] = b"BARR";
 
-/// `colors` holds four bytes per vertex of `mesh`.
-pub fn encode(revision: u32, mesh: &Mesh, colors: &[u8]) -> Vec<u8> {
+/// `colors` and `curvature` hold four bytes per vertex of `mesh`.
+pub fn encode(revision: u32, mesh: &Mesh, colors: &[u8], curvature: &[u8]) -> Vec<u8> {
     debug_assert_eq!(colors.len(), mesh.positions.len() * 4);
+    debug_assert_eq!(curvature.len(), mesh.positions.len() * 4);
     let vertices = mesh.positions.len();
-    let mut out = Vec::with_capacity(16 + vertices * 28 + mesh.indices.len() * 4);
+    let mut out = Vec::with_capacity(16 + vertices * 32 + mesh.indices.len() * 4);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&revision.to_le_bytes());
     out.extend_from_slice(&(vertices as u32).to_le_bytes());
@@ -32,6 +34,7 @@ pub fn encode(revision: u32, mesh: &Mesh, colors: &[u8]) -> Vec<u8> {
         }
     }
     out.extend_from_slice(colors);
+    out.extend_from_slice(curvature);
     for i in &mesh.indices {
         out.extend_from_slice(&i.to_le_bytes());
     }

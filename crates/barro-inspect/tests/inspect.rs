@@ -1,0 +1,220 @@
+use barro_inspect::{inspect, Options, PartBox, Report};
+use barro_sdf::{Node, Program, Vec3};
+
+fn names() -> Vec<String> {
+    ["body", "arm", "fin"].map(String::from).to_vec()
+}
+
+fn measure(node: &Node, height_mm: Option<f32>) -> Report {
+    let options = Options {
+        height_mm,
+        ..Options::default()
+    };
+    inspect(&Program::compile(node), &names(), &[], options).expect("the model has a surface")
+}
+
+fn ball(x: f32, y: f32, z: f32, r: f32, part: u16) -> Node {
+    Node::sphere(Vec3::new(x, y, z), r, part)
+}
+
+/// A ball cut flat at 60% of its radius under the centre.
+fn sitting_ball() -> Node {
+    Node::flat_base(ball(0.0, 0.0, 0.0, 1.0, 0), -0.6)
+}
+
+#[test]
+fn a_sitting_ball_has_nothing_to_fix() {
+    let report = measure(&sitting_ball(), Some(40.0));
+    assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    assert!((report.size[1] - 1.6).abs() < 0.03, "{:?}", report.size);
+    assert_eq!(report.size_mm.unwrap()[1], 40.0);
+    assert_eq!(report.pieces.len(), 1);
+    assert_eq!(report.cavities, 0);
+    assert!(
+        report.base.stands && report.base.contact_share > 0.3,
+        "{:?}",
+        report.base
+    );
+    // The cut is a disc of radius 0.8.
+    assert!(
+        (report.base.contact_size[0] - 1.6).abs() < 0.08,
+        "{:?}",
+        report.base
+    );
+    assert!(report.symmetry.mirrored_x);
+    assert_eq!(report.overhang.island_count, 0);
+    // Volume of the ball minus the cap that was cut off.
+    let cap = std::f32::consts::PI * 0.4 * 0.4 * (3.0 - 0.4) / 3.0;
+    let expected = 4.0 / 3.0 * std::f32::consts::PI - cap;
+    assert!(
+        (report.volume - expected).abs() < 0.03 * expected,
+        "{}",
+        report.volume
+    );
+    let cm3 = expected * 25.0f32.powi(3) / 1000.0;
+    assert!((report.volume_cm3.unwrap() - cm3).abs() < 0.03 * cm3);
+}
+
+#[test]
+fn a_round_bottom_is_reported() {
+    let report = measure(&ball(0.0, 0.0, 0.0, 1.0, 0), None);
+    assert_eq!(report.issues.len(), 1, "{:#?}", report.issues);
+    assert!(
+        report.issues[0].contains("flat_base"),
+        "{:#?}",
+        report.issues
+    );
+    assert!(report.size_mm.is_none() && report.wall.min_mm.is_none());
+}
+
+#[test]
+fn loose_pieces_are_counted_with_their_gap() {
+    let node = Node::blend(sitting_ball(), ball(1.5, 0.0, 0.0, 0.3, 1), 0.0);
+    let report = measure(&node, None);
+    assert_eq!(report.pieces.len(), 2);
+    assert!(report.pieces[0].volume_share > 0.9);
+    assert_eq!(report.pieces[1].part.as_deref(), Some("arm"));
+    // From x = 1 to x = 1.2.
+    assert!(
+        (report.pieces[1].gap - 0.2).abs() < 0.05,
+        "{}",
+        report.pieces[1].gap
+    );
+    assert!(report.issues[0].contains("2 separate pieces") && report.issues[0].contains("`arm`"));
+    assert!(!report.symmetry.mirrored_x);
+}
+
+#[test]
+fn thin_walls_are_found_where_they_are() {
+    // A fin 0.04 thick on top of the ball: 1 mm when the piece is 50 mm tall.
+    let fin = Node::ellipsoid(Vec3::new(0.0, 1.1, 0.0), Vec3::new(0.02, 0.45, 0.4), 2);
+    let node = Node::blend(sitting_ball(), fin, 0.03);
+    let report = inspect(
+        &Program::compile(&node),
+        &names(),
+        &[],
+        Options {
+            height_mm: Some(50.0),
+            resolution: 160,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        report.wall.part.as_deref(),
+        Some("fin"),
+        "{:?}",
+        report.wall
+    );
+    assert!(report.wall.min_mm.unwrap() < 1.2, "{:?}", report.wall);
+    assert!(report.wall.at[1] > 1.0, "{:?}", report.wall);
+    let issue = report
+        .issues
+        .iter()
+        .find(|i| i.contains("walls as thin"))
+        .expect("reported");
+    assert!(
+        issue.contains("in `fin`") && issue.contains("1.2 mm"),
+        "{issue}"
+    );
+
+    // The same model printed much taller is fine, and so is the ball alone.
+    let tall = inspect(
+        &Program::compile(&node),
+        &names(),
+        &[],
+        Options {
+            height_mm: Some(400.0),
+            resolution: 160,
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        !tall.issues.iter().any(|i| i.contains("walls")),
+        "{:#?}",
+        tall.issues
+    );
+    let solid = measure(&sitting_ball(), Some(50.0));
+    assert!(solid.wall.min_mm.unwrap() > 10.0, "{:?}", solid.wall);
+}
+
+#[test]
+fn hollow_makes_a_cavity_with_the_wall_asked_for() {
+    let node = Node::hollow(sitting_ball(), 0.15);
+    let report = measure(&node, None);
+    assert_eq!((report.pieces.len(), report.cavities), (1, 1));
+    assert!((report.wall.min - 0.15).abs() < 0.04, "{:?}", report.wall);
+    let solid = measure(&sitting_ball(), None);
+    assert!(
+        report.volume < 0.5 * solid.volume,
+        "{} of {}",
+        report.volume,
+        solid.volume
+    );
+    assert!(!report.issues.iter().any(|i| i.contains("separate pieces")));
+}
+
+#[test]
+fn an_arm_that_hangs_starts_in_mid_air() {
+    // A T: the arm sticks out sideways and its end droops below its root.
+    let arm = Node::capsule(
+        Vec3::new(0.0, 0.6, 0.0),
+        Vec3::new(1.8, 0.1, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let node = Node::blend(sitting_ball(), arm, 0.05);
+    let report = measure(&node, None);
+    assert_eq!(report.overhang.island_count, 1, "{:#?}", report.overhang);
+    let island = &report.overhang.islands[0];
+    assert_eq!(island.part.as_deref(), Some("arm"));
+    assert!(island.at[0] > 1.5 && island.height > 0.3, "{island:?}");
+    assert!(report
+        .issues
+        .iter()
+        .any(|i| i.contains("mid-air") && i.contains("`arm`")));
+
+    // Pointing up instead, it prints without help.
+    let up = Node::capsule(
+        Vec3::new(0.0, 0.6, 0.0),
+        Vec3::new(0.9, 1.6, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let report = measure(&Node::blend(sitting_ball(), up, 0.05), None);
+    assert_eq!(report.overhang.island_count, 0, "{:#?}", report.overhang);
+}
+
+#[test]
+fn a_top_heavy_piece_may_tip() {
+    // A big ball far to the side of a small foot.
+    let foot = Node::flat_base(ball(0.0, 0.0, 0.0, 0.4, 0), -0.2);
+    let node = Node::blend(foot, ball(1.3, 0.9, 0.0, 0.9, 1), 0.3);
+    let report = measure(&node, None);
+    assert!(!report.base.stands, "{:?}", report.base);
+    assert!(
+        report.issues.iter().any(|i| i.contains("tip over")),
+        "{:#?}",
+        report.issues
+    );
+}
+
+#[test]
+fn parts_are_listed_with_their_share_of_the_height() {
+    let program = Program::compile(&sitting_ball());
+    let parts = [PartBox {
+        name: "eye".to_string(),
+        bounds: Node::sphere(Vec3::new(0.3, 0.5, 0.8), 0.2, 0).bounds(),
+    }];
+    let report = inspect(&program, &names(), &parts, Options::default()).unwrap();
+    assert_eq!(report.parts[0].name, "eye");
+    assert_eq!(report.parts[0].height_share, 0.25);
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(
+        json.contains("\"issues\":[]") && !json.contains("size_mm"),
+        "{json}"
+    );
+}

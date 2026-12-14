@@ -28,7 +28,7 @@ pub struct Model {
 }
 
 const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep"];
-const OPERATIONS: &[&str] = &["blend", "carve", "flat_base", "mirror_x"];
+const OPERATIONS: &[&str] = &["blend", "carve", "flat_base", "hollow", "mirror_x"];
 const ANCHORS: &[&str] = &[
     "top", "bottom", "left", "right", "front", "back", "center", "start", "end", "axis", "local",
 ];
@@ -428,10 +428,13 @@ impl<'a> Builder<'a> {
             return Some(Value::Point(*direction));
         }
         let Some(&target) = self.index.get(name) else {
+            // Not the part being defined: it cannot use itself.
             let names: Vec<&str> = self
                 .definitions
                 .iter()
-                .map(|d| d.name.node.as_str())
+                .enumerate()
+                .filter(|(i, _)| *i != def)
+                .map(|(_, d)| d.name.node.as_str())
                 .collect();
             let help = match closest(name, &names) {
                 Some(s) => format!("did you mean `{s}`?"),
@@ -727,6 +730,52 @@ impl<'a> Builder<'a> {
                     extreme.y = extreme.y.max(y);
                 }
                 Some(Shape { node, frame })
+            }
+            "hollow" => {
+                const EXAMPLE: &str = "hollow(figure, wall: 0.08)";
+                let named = args.take("wall");
+                self.finish(&args, &["wall"], def);
+                if args.positional.is_empty() || args.positional.len() > 2 {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error("`hollow` takes one shape and the thickness of its wall")
+                            .help(format!("example: {EXAMPLE}")),
+                    );
+                    return None;
+                }
+                let shape = self.shape(args.positional[0], def);
+                let Some(value) = named.or(args.positional.get(1).copied()) else {
+                    self.error(
+                        def,
+                        &name.span,
+                        Diagnostic::error("`hollow` needs `wall` (the thickness of the shell)")
+                            .help(format!("example: {EXAMPLE}")),
+                    );
+                    return None;
+                };
+                let wall = self.positive_number(value, "the wall", def);
+                let (shape, wall) = (shape?, wall?);
+                let thinnest = (shape.frame.bounds.size() * 0.5).min_element();
+                if wall >= thinnest {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "a wall of {wall} leaves nothing hollow: the shape is only {:.3} thick",
+                            thinnest * 2.0
+                        ))
+                        .help(format!(
+                            "use a wall well under half of that, such as {:.3}",
+                            thinnest * 0.25
+                        )),
+                    );
+                    return None;
+                }
+                Some(Shape {
+                    node: Node::hollow(shape.node, wall),
+                    frame: shape.frame,
+                })
             }
             "mirror_x" => {
                 let k = match args.take("k") {
@@ -1151,7 +1200,8 @@ fn closest<'c>(name: &str, candidates: &[&'c str]) -> Option<&'c str> {
     candidates
         .iter()
         .map(|c| (edit_distance(name, c), *c))
-        .filter(|(d, c)| *d <= 2 && *d < c.len().max(name.len()))
+        // Two typos in a short name is another name.
+        .filter(|(d, c)| *d <= if name.len() <= 4 { 1 } else { 2 } && *d < c.len().max(name.len()))
         .min_by_key(|(d, _)| *d)
         .map(|(_, c)| c)
 }

@@ -1,16 +1,19 @@
 //! MCP server of Barro, over stdio.
 //!
-//! Three tools: `eval` changes the scene, `view` shows it and `export` writes
-//! the mesh. Standard output belongs to the protocol: nothing else is ever
-//! printed there.
+//! Five tools: `eval` changes the scene, `view` shows it, `inspect` measures
+//! it, `history` goes back and compares, `export` writes the mesh. Standard
+//! output belongs to the protocol: nothing else is ever printed there.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
-use barro_core::{Engine, Revision};
+use barro_core::{Changes, Engine, Revision};
+use barro_inspect::{inspect, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_render::{render_grid_png, RenderOptions};
+use barro_render::{part_color_name, png, render_compare, render_grid, Mode, RenderOptions};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use base64::Engine as _;
 use clap::Parser;
@@ -19,9 +22,10 @@ use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig
 use rmcp::{tool, tool_handler, tool_router, ServerHandler, ServiceExt};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::json;
 
-/// MCP server of Barro: an agent models organic shapes, looks at them and
-/// exports them for 3D printing.
+/// MCP server of Barro: an agent models organic shapes, looks at them,
+/// measures them and exports them for 3D printing.
 #[derive(Parser)]
 #[command(name = "barro-mcp", version)]
 struct Cli {
@@ -41,11 +45,12 @@ Barro models organic shapes for 3D printing. You describe the model as named par
 
 How to work:
 1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
-2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on.
+2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on. `mode: \"silhouette\"` shows proportions, `\"parts\"` shows which part is which, `\"curvature\"` shows creases and bumps.
 3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail.
-4. `export` when it looks right, giving the real height in millimetres.
+4. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists.
+5. `export` when it looks right and `inspect` has nothing to fix.
 
-An error changes nothing in the scene: fix what it says and send again.
+An error changes nothing in the scene: fix what it says and send again. `history` lists the revisions, compares two of them and goes back to one when a change made things worse.
 
 Limits to tell the user about when they matter:
 - Exported files and the saved scene are written to a folder on the machine where this server runs. If you cannot read files there, give the user the path instead of promising the file.
@@ -74,6 +79,35 @@ struct ViewParams {
     /// Side of each of the four views, in pixels (128 to 1024). Default 384.
     #[serde(default)]
     size: Option<u32>,
+    /// What the image shows: "clay" (default, lit surface), "silhouette" (black on white, for proportions), "parts" (each named part in its own colour) or "curvature" (bumps in red, creases in blue).
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct InspectParams {
+    /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check.
+    #[serde(default)]
+    height_mm: Option<f32>,
+    /// Measure only this part instead of the whole model.
+    #[serde(default)]
+    part: Option<String>,
+    /// Thinnest wall the printer makes, in millimetres. Default 1.2 (FDM).
+    #[serde(default)]
+    min_wall_mm: Option<f32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct HistoryParams {
+    /// "list" (default) shows the revisions; "diff" compares two; "revert" makes the scene what it was at `revision`.
+    #[serde(default)]
+    action: Option<String>,
+    /// For "revert": the revision to go back to. For "diff": the older side (default: the one before the current).
+    #[serde(default)]
+    revision: Option<u32>,
+    /// For "diff": the newer side (default: the current revision).
+    #[serde(default)]
+    against: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -103,7 +137,10 @@ struct State {
 struct Barro {
     state: Arc<Mutex<State>>,
     out_dir: Arc<PathBuf>,
+    /// The output folder is the default one in the temp directory.
+    temporary: bool,
     viewer_url: Option<Arc<String>>,
+    started: Instant,
 }
 
 fn text(result: impl Into<String>) -> CallToolResult {
@@ -113,6 +150,8 @@ fn text(result: impl Into<String>) -> CallToolResult {
 fn failure(result: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(result)])
 }
+
+const EMPTY_SCENE: &str = "error: the scene is empty\n  fix: define a part first with `eval`";
 
 /// One diagnostic in a few plain lines: where, what, how to fix.
 fn describe(diagnostic: &Diagnostic) -> String {
@@ -138,13 +177,16 @@ fn describe(diagnostic: &Diagnostic) -> String {
     out
 }
 
-fn describe_revision(revision: &Revision) -> String {
-    let mut out = format!("revision {}: ", revision.id);
-    out += &match revision.roots.as_slice() {
+fn model_of(revision: &Revision) -> String {
+    match revision.roots.as_slice() {
         [] => "the scene has no shape".to_string(),
         [one] => format!("model `{one}`"),
         many => format!("{} separate shapes, no single model", many.len()),
-    };
+    }
+}
+
+fn describe_revision(revision: &Revision) -> String {
+    let mut out = format!("revision {}: {}", revision.id, model_of(revision));
     if let Some(program) = &revision.program {
         let bounds = program.bounds();
         let size = bounds.size();
@@ -198,20 +240,49 @@ fn safe_name(name: &str) -> String {
     }
 }
 
-fn grid_image(revision: &Revision, part: Option<&str>, size: u32) -> Result<Vec<u8>, String> {
+const GRID_LEGEND: &str = "views: front (top left), right side (top right), three-quarter (bottom left), top (bottom right). All four at the same scale. Y is up; in the front view +X is to the right.";
+
+fn grid_image(
+    revision: &Revision,
+    part: Option<&str>,
+    size: u32,
+    mode: Mode,
+) -> Result<Vec<u8>, String> {
     let program = revision
         .program_of(part)
         .map_err(|diagnostic| describe(&diagnostic))?;
-    Ok(render_grid_png(
-        &program,
-        RenderOptions {
-            size,
-            supersample: 2,
-        },
-    ))
+    let options = RenderOptions {
+        size,
+        supersample: 2,
+        mode,
+    };
+    Ok(png(&render_grid(&program, options)))
 }
 
-const GRID_LEGEND: &str = "views: front (top left), right side (top right), three-quarter (bottom left), top (bottom right). All four at the same scale. Y is up; in the front view +X is to the right.";
+/// What the colours of a mode mean, for the text next to the image.
+fn mode_legend(revision: &Revision, mode: Mode) -> String {
+    match mode {
+        Mode::Clay => String::new(),
+        Mode::Silhouette => " Silhouette: only the outline, to judge proportions.".to_string(),
+        Mode::Curvature => {
+            " Curvature: red is a bump or ridge, blue is a crease or dent, grey is smooth. A blue line where two parts meet means the junction is sharp: raise `k`."
+                .to_string()
+        }
+        Mode::Parts => {
+            let legend: Vec<String> = revision
+                .parts
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| revision.nodes[*i].is_some())
+                .map(|(i, name)| format!("{name} = {}", part_color_name(i as u16)))
+                .collect();
+            format!(
+                " Colour by part ({}); colours repeat after twelve parts.",
+                legend.join(", ")
+            )
+        }
+    }
+}
 
 fn image(png: &[u8]) -> ContentBlock {
     ContentBlock::image(
@@ -220,11 +291,46 @@ fn image(png: &[u8]) -> ContentBlock {
     )
 }
 
-/// Runs heavy work off the async threads; a panic becomes an error result.
-async fn blocking(work: impl FnOnce() -> CallToolResult + Send + 'static) -> CallToolResult {
-    match tokio::task::spawn_blocking(work).await {
-        Ok(result) => result,
-        Err(e) => failure(format!("internal error: {e}")),
+/// Measures the model of `revision`, or one of its parts.
+fn measure(
+    revision: &Revision,
+    part: Option<&str>,
+    options: barro_inspect::Options,
+) -> Result<Report, String> {
+    let program = revision
+        .program_of(part)
+        .map_err(|diagnostic| describe(&diagnostic))?;
+    let parts: Vec<PartBox> = revision
+        .parts
+        .iter()
+        .zip(&revision.nodes)
+        .filter_map(|(name, node)| {
+            Some(PartBox {
+                name: name.clone(),
+                bounds: node.as_ref()?.bounds(),
+            })
+        })
+        .filter(|listed| part.is_none_or(|only| only == listed.name))
+        .collect();
+    inspect(&program, &revision.parts, &parts, options)
+        .ok_or_else(|| "error: the model has no surface to measure".to_string())
+}
+
+fn list_changes(changes: &Changes) -> String {
+    let mut lines = Vec::new();
+    for (label, names) in [
+        ("added", &changes.added),
+        ("removed", &changes.removed),
+        ("redefined", &changes.redefined),
+    ] {
+        if !names.is_empty() {
+            lines.push(format!("{label}: {}", names.join(", ")));
+        }
+    }
+    if lines.is_empty() {
+        "the two scenes are the same".to_string()
+    } else {
+        lines.join("\n")
     }
 }
 
@@ -235,7 +341,7 @@ impl Barro {
     )]
     async fn eval(&self, Parameters(params): Parameters<EvalParams>) -> CallToolResult {
         let this = self.clone();
-        blocking(move || {
+        self.run("eval", move || {
             let (result, announce) = {
                 let mut state = this.state.lock().unwrap_or_else(|e| e.into_inner());
                 let result = if params.replace {
@@ -256,10 +362,7 @@ impl Barro {
                 }
             };
             let mut out = describe_revision(&revision);
-            let scene = this.out_dir.join("scene.barro");
-            if let Err(e) = std::fs::write(&scene, &revision.scene) {
-                out += &format!("\nwarning: could not save the scene to {}: {e}", scene.display());
-            }
+            this.save_scene(&revision, &mut out);
             if let (true, Some(url)) = (announce, &this.viewer_url) {
                 out += &format!(
                     "\nlive viewer: {url} (a page only reachable from the machine where this server runs; tell the user)"
@@ -268,7 +371,7 @@ impl Barro {
             if !params.view || revision.program.is_none() {
                 return text(out);
             }
-            match grid_image(&revision, None, 384) {
+            match grid_image(&revision, None, 384, Mode::Clay) {
                 Ok(png) => CallToolResult::success(vec![
                     ContentBlock::text(format!("{out}\n{GRID_LEGEND}")),
                     image(&png),
@@ -280,38 +383,115 @@ impl Barro {
     }
 
     #[tool(
-        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `part` shows a single part instead.",
+        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `part` shows a single part; `mode` picks silhouette, colour by part or curvature instead of the lit surface.",
         annotations(read_only_hint = true)
     )]
     async fn view(&self, Parameters(params): Parameters<ViewParams>) -> CallToolResult {
         let Some(revision) = self.current() else {
-            return failure("error: the scene is empty\n  fix: define a part first with `eval`");
+            return failure(EMPTY_SCENE);
+        };
+        let mode = match params.mode.as_deref().map(str::trim) {
+            None | Some("") => Mode::Clay,
+            Some(name) => match Mode::from_name(name) {
+                Some(mode) => mode,
+                None => {
+                    return failure(format!(
+                        "error: unknown mode `{name}`\n  fix: use \"clay\", \"silhouette\", \"parts\" or \"curvature\""
+                    ))
+                }
+            },
         };
         let size = params.size.unwrap_or(384).clamp(128, 1024);
-        blocking(
-            move || match grid_image(&revision, params.part.as_deref(), size) {
+        self.run("view", move || {
+            match grid_image(&revision, params.part.as_deref(), size, mode) {
                 Ok(png) => {
                     let what = match &params.part {
                         Some(part) => format!("part `{part}`"),
                         None => format!("revision {}", revision.id),
                     };
                     CallToolResult::success(vec![
-                        ContentBlock::text(format!("{what}. {GRID_LEGEND}")),
+                        ContentBlock::text(format!(
+                            "{what}. {GRID_LEGEND}{}",
+                            mode_legend(&revision, mode)
+                        )),
                         image(&png),
                     ])
                 }
                 Err(e) => failure(e),
-            },
-        )
+            }
+        })
         .await
     }
 
     #[tool(
-        description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer."
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export.",
+        annotations(read_only_hint = true)
+    )]
+    async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
+        let Some(revision) = self.current() else {
+            return failure(EMPTY_SCENE);
+        };
+        if let Some(height) = params.height_mm {
+            if !(height.is_finite() && height > 0.0 && height <= 2000.0) {
+                return failure(format!(
+                    "error: `height_mm` must be between 0 and 2000, got {height}\n  fix: give the height of the printed piece, such as 80"
+                ));
+            }
+        }
+        let options = barro_inspect::Options {
+            height_mm: params.height_mm,
+            min_wall_mm: params
+                .min_wall_mm
+                .filter(|w| w.is_finite() && *w > 0.0)
+                .unwrap_or(barro_inspect::DEFAULT_MIN_WALL_MM),
+            ..barro_inspect::Options::default()
+        };
+        self.run("inspect", move || {
+            let report = match measure(&revision, params.part.as_deref(), options) {
+                Ok(report) => report,
+                Err(e) => return failure(e),
+            };
+            let mut out = match report.issues.len() {
+                0 => "nothing to fix".to_string(),
+                1 => "1 thing to fix:".to_string(),
+                n => format!("{n} things to fix:"),
+            };
+            for issue in &report.issues {
+                out += &format!("\n- {issue}");
+            }
+            if params.height_mm.is_none() {
+                out += "\nnote: without `height_mm` sizes are in model units and thin walls are not checked";
+            }
+            let json = serde_json::to_string(&report).unwrap_or_default();
+            text(format!("{out}\n{json}"))
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The revisions of the scene. \"list\" shows them with what each one changed; \"diff\" compares two (image of both at the same scale, parts that changed, size and volume); \"revert\" makes the scene what it was at a revision, as a new revision, so nothing is lost."
+    )]
+    async fn history(&self, Parameters(params): Parameters<HistoryParams>) -> CallToolResult {
+        let this = self.clone();
+        self.run("history", move || {
+            match params.action.as_deref().map(str::trim).unwrap_or("list") {
+                "" | "list" => this.history_list(),
+                "revert" => this.history_revert(params.revision),
+                "diff" => this.history_diff(params.revision, params.against),
+                other => failure(format!(
+                    "error: unknown action `{other}`\n  fix: use \"list\", \"diff\" or \"revert\""
+                )),
+            }
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
     )]
     async fn export(&self, Parameters(params): Parameters<ExportParams>) -> CallToolResult {
         let Some(revision) = self.current() else {
-            return failure("error: the scene is empty\n  fix: define a part first with `eval`");
+            return failure(EMPTY_SCENE);
         };
         let Some(format) = Format::from_extension(params.format.trim().trim_start_matches('.'))
         else {
@@ -340,7 +520,8 @@ impl Barro {
             height_mm: params.height_mm,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
         };
-        blocking(move || {
+        let temporary = self.temporary;
+        self.run("export", move || {
             let program = match revision.program_of(params.part.as_deref()) {
                 Ok(program) => program,
                 Err(diagnostic) => return failure(describe(&diagnostic)),
@@ -368,6 +549,9 @@ impl Barro {
                             revision.roots.len()
                         );
                     }
+                    if temporary {
+                        out += "\nnote: this is a temporary folder that the system may clean; copy the file somewhere the user keeps things, or tell them the path";
+                    }
                     text(out)
                 }
                 Err(e) => failure(format!("error: could not export to {}: {e}", path.display())),
@@ -381,6 +565,178 @@ impl Barro {
     fn current(&self) -> Option<Arc<Revision>> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.engine.current().cloned()
+    }
+
+    fn save_scene(&self, revision: &Revision, out: &mut String) {
+        let scene = self.out_dir.join("scene.barro");
+        if let Err(e) = std::fs::write(&scene, format!("{}\n", revision.scene)) {
+            *out += &format!(
+                "\nwarning: could not save the scene to {}: {e}",
+                scene.display()
+            );
+        }
+    }
+
+    fn history_list(&self) -> CallToolResult {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let revisions = state.engine.revisions();
+        if revisions.is_empty() {
+            return text("no revision yet: run a script with `eval`");
+        }
+        let lines: Vec<String> = revisions
+            .iter()
+            .map(|revision| {
+                let changed = if revision.changed.is_empty() {
+                    String::new()
+                } else {
+                    format!("; changed: {}", revision.changed.join(", "))
+                };
+                format!(
+                    "{}{}: {}, {} parts{changed}",
+                    revision.id,
+                    if revision.id as usize == revisions.len() {
+                        " (current)"
+                    } else {
+                        ""
+                    },
+                    model_of(revision),
+                    revision.parts.len()
+                )
+            })
+            .collect();
+        text(lines.join("\n"))
+    }
+
+    fn history_revert(&self, revision: Option<u32>) -> CallToolResult {
+        let Some(id) = revision else {
+            return failure(
+                "error: \"revert\" needs `revision`\n  fix: call history with action \"list\" to see them",
+            );
+        };
+        let result = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.engine.revert(id)
+        };
+        match result {
+            Ok(revision) => {
+                let mut out = format!(
+                    "the scene is back to what it was at revision {id}\n{}",
+                    describe_revision(&revision)
+                );
+                self.save_scene(&revision, &mut out);
+                text(out)
+            }
+            Err(errors) => failure(errors.iter().map(describe).collect::<Vec<_>>().join("\n")),
+        }
+    }
+
+    fn history_diff(&self, revision: Option<u32>, against: Option<u32>) -> CallToolResult {
+        let (old, new) = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(current) = state.engine.current().map(|r| r.id) else {
+                return failure(EMPTY_SCENE);
+            };
+            let new_id = against.unwrap_or(current);
+            let old_id = revision.unwrap_or(new_id.saturating_sub(1));
+            if old_id == 0 {
+                return failure(
+                    "error: there is no earlier revision to compare with\n  fix: give `revision` and `against`",
+                );
+            }
+            let pair = state
+                .engine
+                .revision(old_id)
+                .and_then(|old| Ok((old.clone(), state.engine.revision(new_id)?.clone())));
+            match pair {
+                Ok(pair) => pair,
+                Err(diagnostic) => return failure(describe(&diagnostic)),
+            }
+        };
+        let mut out = format!(
+            "from revision {} to revision {}\n{}",
+            old.id,
+            new.id,
+            list_changes(&Changes::between(&old, &new))
+        );
+        let (Some(before), Some(after)) = (&old.program, &new.program) else {
+            return text(format!("{out}\none of the two has no shape to show"));
+        };
+        let quick = barro_inspect::Options {
+            resolution: 64,
+            ..barro_inspect::Options::default()
+        };
+        if let (Ok(a), Ok(b)) = (measure(&old, None, quick), measure(&new, None, quick)) {
+            let percent = |from: f32, to: f32| {
+                if from.abs() > 1e-9 {
+                    format!(" ({:+.0}%)", (to / from - 1.0) * 100.0)
+                } else {
+                    String::new()
+                }
+            };
+            out += &format!(
+                "\nheight: {} -> {}{}\nwidth: {} -> {}{}\nvolume: {} -> {}{}\npieces: {} -> {}\nthings to fix: {} -> {}",
+                a.size[1], b.size[1], percent(a.size[1], b.size[1]),
+                a.size[0], b.size[0], percent(a.size[0], b.size[0]),
+                a.volume, b.volume, percent(a.volume, b.volume),
+                a.pieces.len(), b.pieces.len(),
+                a.issues.len(), b.issues.len(),
+            );
+        }
+        let options = RenderOptions {
+            size: 320,
+            supersample: 2,
+            mode: Mode::Clay,
+        };
+        let picture = png(&render_compare(before, after, options));
+        CallToolResult::success(vec![
+            ContentBlock::text(format!(
+                "{out}\nimage: revision {} in the top row, revision {} in the bottom row; front on the left, three-quarter on the right; same scale.",
+                old.id, new.id
+            )),
+            image(&picture),
+        ])
+    }
+
+    /// Runs the heavy part of a tool off the async threads and records the
+    /// call in the session log. A panic becomes an error result.
+    async fn run(
+        &self,
+        tool: &'static str,
+        work: impl FnOnce() -> CallToolResult + Send + 'static,
+    ) -> CallToolResult {
+        let started = Instant::now();
+        let result = match tokio::task::spawn_blocking(work).await {
+            Ok(result) => result,
+            Err(e) => failure(format!("internal error: {e}")),
+        };
+        self.log(tool, &result, started);
+        result
+    }
+
+    /// Appends one line to `session.jsonl`: what was called and how it went.
+    /// It is what the agent evaluation reads; failing to write it is not an
+    /// error of the tool.
+    fn log(&self, tool: &str, result: &CallToolResult, started: Instant) {
+        let failed = result.is_error == Some(true);
+        let first_line = result
+            .content
+            .first()
+            .and_then(|block| serde_json::to_value(block).ok())
+            .and_then(|value| Some(value.get("text")?.as_str()?.lines().next()?.to_string()));
+        let entry = json!({
+            "at_ms": self.started.elapsed().as_millis() as u64,
+            "tool": tool,
+            "ok": !failed,
+            "ms": started.elapsed().as_millis() as u64,
+            "says": first_line,
+        });
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.out_dir.join("session.jsonl"));
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{entry}");
+        }
     }
 }
 
@@ -414,6 +770,7 @@ fn prepare(dir: &Path) -> std::io::Result<PathBuf> {
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
+    let temporary = cli.out_dir.is_none();
     let requested = cli.out_dir.unwrap_or_else(session_dir);
     let out_dir = match prepare(&requested) {
         Ok(dir) => dir,
@@ -452,7 +809,9 @@ async fn main() -> std::process::ExitCode {
             viewer_announced: false,
         })),
         out_dir: Arc::new(out_dir),
+        temporary,
         viewer_url,
+        started: Instant::now(),
     };
     let running = match server.serve(rmcp::transport::stdio()).await {
         Ok(running) => running,

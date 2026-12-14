@@ -205,3 +205,56 @@ fn program_of_gives_the_model_or_one_part() {
         .unwrap()
         .contains("a, b, both"));
 }
+
+#[test]
+fn revert_goes_back_without_rewriting_history() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    engine
+        .eval("c = sphere(at: (0, 2, 0), r: 0.3)\nboth = blend(a, b, c)")
+        .unwrap();
+    let r = engine.eval("a = sphere(r: 0.2)").unwrap();
+    assert_eq!((r.id, r.changed.as_slice()), (3, &["a".to_string()][..]));
+
+    let back = engine.revert(1).unwrap();
+    assert_eq!(back.id, 4, "going back is a new revision");
+    assert_eq!(back.parts, ["a", "b", "both"]);
+    assert_eq!(back.scene, engine.revision(1).unwrap().scene);
+    assert_eq!(engine.revisions().len(), 4);
+    // And going back can be undone.
+    assert_eq!(engine.revert(3).unwrap().parts, ["a", "b", "both", "c"]);
+
+    let errors = engine.revert(9).unwrap_err();
+    assert_eq!(errors[0].message, "revision 9 does not exist");
+    assert_eq!(errors[0].help.as_deref(), Some("revisions go from 1 to 5"));
+    assert_eq!(engine.revisions().len(), 5);
+}
+
+#[test]
+fn changes_between_revisions_are_by_part() {
+    use barro_core::Changes;
+    let mut engine = Engine::new();
+    let first = engine.eval(SCENE).unwrap();
+    engine
+        .eval("c = sphere(at: (0, 2, 0), r: 0.3)\nboth = blend(a, b, c)")
+        .unwrap();
+    let last = engine.eval("remove(both, a)\nd = blend(b, c)").unwrap();
+
+    let changes = Changes::between(&first, &last);
+    assert_eq!(changes.added, ["c", "d"]);
+    assert_eq!(changes.removed, ["a", "both"]);
+    assert!(changes.redefined.is_empty());
+
+    let second = engine.revision(2).unwrap().clone();
+    assert_eq!(Changes::between(&first, &second).redefined, ["both"]);
+    assert!(Changes::between(&first, &first).is_empty());
+    // Rewriting a part with other spacing is not a change.
+    let same = engine
+        .eval("b   =   sphere( at: (0.45, 0.1, 0), r: 0.5 )")
+        .unwrap();
+    assert!(
+        Changes::between(&last, &same).is_empty(),
+        "{:?}",
+        Changes::between(&last, &same)
+    );
+}

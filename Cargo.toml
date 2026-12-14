@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/barro-sdf",
     "crates/barro-mesh",
+    "crates/barro-inspect",
     "crates/barro-render",
     "crates/barro-lang",
     "crates/barro-core",
@@ -19,6 +20,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 barro-sdf = { path = "crates/barro-sdf" }
 barro-mesh = { path = "crates/barro-mesh" }
+barro-inspect = { path = "crates/barro-inspect" }
 barro-render = { path = "crates/barro-render" }
 barro-lang = { path = "crates/barro-lang" }
 barro-core = { path = "crates/barro-core" }
@@ -49,6 +51,8 @@ base64 = "0.23"
 [profile.dev.package.barro-sdf]
 opt-level = 3
 [profile.dev.package.barro-mesh]
+opt-level = 3
+[profile.dev.package.barro-inspect]
 opt-level = 3
 [profile.dev.package.barro-render]
 opt-level = 3

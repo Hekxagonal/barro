@@ -104,6 +104,10 @@ enum Op {
     FlatBase {
         y: f32,
     },
+    /// Keeps a shell `wall` thick of the top of the stack.
+    Hollow {
+        wall: f32,
+    },
 }
 
 /// Distance at a point and the part whose surface is the closest there.
@@ -308,6 +312,10 @@ impl Program {
                 Op::FlatBase { y } => {
                     stack[top - 1].0 = stack[top - 1].0.max(y - p.y);
                 }
+                Op::Hollow { wall } => {
+                    let d = stack[top - 1].0;
+                    stack[top - 1].0 = d.max(-(d + wall));
+                }
             }
         }
         stack[0]
@@ -375,6 +383,10 @@ impl Program {
             Node::FlatBase { a, y } => {
                 self.emit(a);
                 self.ops.push(Op::FlatBase { y: *y });
+            }
+            Node::Hollow { a, wall } => {
+                self.emit(a);
+                self.ops.push(Op::Hollow { wall: *wall });
             }
         }
     }

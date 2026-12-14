@@ -187,12 +187,14 @@ name = "barro-cli"
 version = "0.0.1"
 dependencies = [
  "barro-core",
+ "barro-inspect",
  "barro-lang",
  "barro-mesh",
  "barro-render",
  "barro-viewer",
  "clap",
  "notify",
+ "serde_json",
  "tokio",
 ]
 
@@ -203,6 +205,18 @@ dependencies = [
  "barro-lang",
  "barro-sdf",
  "tokio",
+]
+
+[[package]]
+name = "barro-inspect"
+version = "0.0.1"
+dependencies = [
+ "barro-mesh",
+ "barro-sdf",
+ "glam 0.30.10",
+ "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -220,6 +234,7 @@ name = "barro-mcp"
 version = "0.0.1"
 dependencies = [
  "barro-core",
+ "barro-inspect",
  "barro-lang",
  "barro-mesh",
  "barro-render",
@@ -269,7 +284,9 @@ version = "0.0.1"
 dependencies = [
  "axum",
  "barro-core",
+ "barro-inspect",
  "barro-mesh",
+ "barro-render",
  "barro-sdf",
  "futures-util",
  "rust-embed",

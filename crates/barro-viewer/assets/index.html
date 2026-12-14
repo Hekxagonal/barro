@@ -25,16 +25,36 @@
   <section class="viewport" id="viewport" aria-label="3D viewport">
     <canvas id="canvas"></canvas>
     <div class="tools">
-      <label><input type="checkbox" id="opt-parts" checked> Color by part</label>
+      <label>View
+        <select id="opt-mode">
+          <option value="parts">Color by part</option>
+          <option value="clay">Clay</option>
+          <option value="silhouette">Silhouette</option>
+          <option value="curvature">Curvature</option>
+        </select>
+      </label>
       <label><input type="checkbox" id="opt-wire"> Wireframe</label>
       <button type="button" id="btn-frame" title="Frame the model (F)">Frame</button>
     </div>
     <p class="hint" id="hint">Waiting for the first eval.</p>
     <ul class="legend" id="legend" aria-label="Parts"></ul>
     <p class="axes">X right · Y up · Z front</p>
+    <p class="caption" id="caption" hidden></p>
+    <nav class="timeline" id="timeline-bar" aria-label="Revisions" hidden>
+      <span class="title">Revisions</span>
+      <ol id="timeline"></ol>
+      <button type="button" id="btn-live" hidden>Back to live</button>
+      <label>Compare with
+        <select id="compare"><option value="">nothing</option></select>
+      </label>
+    </nav>
   </section>
 
-  <aside class="log" aria-label="Log">
+  <aside class="log" aria-label="Checks and log">
+    <h2>Checks <span id="checks-rev"></span></h2>
+    <div class="checks" id="checks">
+      <p class="empty">Nothing measured yet. The same checks the agent gets from <code>inspect</code> show up here after every eval.</p>
+    </div>
     <h2>Log</h2>
     <div class="entries" id="entries">
       <p class="empty" id="log-empty">No eval yet. Every evaluated script shows up here, with its time and errors.</p>

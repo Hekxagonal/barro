@@ -3,19 +3,20 @@
 //! The viewer only subscribes to the events of `barro-core`; the core does not
 //! know it exists. Small events travel as JSON, meshes as binary frames that
 //! the page reads straight into typed arrays. Only the newest revision is
-//! meshed: evals that arrive while a mesh is being built replace each other.
+//! meshed as it arrives: evals that come while a mesh is being built replace
+//! each other. An older revision is meshed when a page asks to see it.
 
 mod frame;
 mod palette;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -66,6 +67,19 @@ struct Assets;
 /// Events kept for pages that connect (or reconnect) later.
 const HISTORY: usize = 300;
 
+/// Revisions a page can go back to.
+const REVISIONS: usize = 60;
+
+/// What the page shows of one revision.
+#[derive(Clone)]
+struct Built {
+    frame: Bytes,
+    /// The `mesh` message, without its stamp.
+    mesh: Value,
+    /// The `inspect` message, without its stamp.
+    inspect: Value,
+}
+
 struct Shared {
     port: u16,
     /// Tells the pages apart one run of the viewer from the next.
@@ -73,6 +87,9 @@ struct Shared {
     history: Mutex<(u64, VecDeque<Arc<str>>)>,
     messages: broadcast::Sender<Arc<str>>,
     mesh: watch::Sender<Option<Bytes>>,
+    resolution: u32,
+    revisions: Mutex<VecDeque<Arc<Revision>>>,
+    built: Mutex<HashMap<u32, Built>>,
 }
 
 impl Shared {
@@ -112,14 +129,19 @@ pub async fn start(
         history: Mutex::new((0, VecDeque::new())),
         messages: broadcast::channel(256).0,
         mesh: watch::channel(None).0,
+        resolution: options.resolution,
+        revisions: Mutex::new(VecDeque::new()),
+        built: Mutex::new(HashMap::new()),
     });
 
     let (latest, latest_rx) = watch::channel::<Option<Arc<Revision>>>(None);
     tokio::spawn(pump(events, shared.clone(), latest));
-    tokio::spawn(mesher(latest_rx, shared.clone(), options.resolution));
+    tokio::spawn(mesher(latest_rx, shared.clone()));
 
     let app = Router::new()
         .route("/ws", get(upgrade))
+        .route("/mesh/{revision}", get(old_mesh))
+        .route("/inspect/{revision}", get(old_inspect))
         .fallback(asset)
         .with_state(shared);
     tokio::spawn(async move {
@@ -155,6 +177,15 @@ async fn pump(
                     "warnings": revision.warnings,
                     "eval_ms": revision.eval_ms,
                 }));
+                {
+                    let mut revisions = shared.revisions.lock().unwrap();
+                    if revisions.len() == REVISIONS {
+                        if let Some(old) = revisions.pop_front() {
+                            shared.built.lock().unwrap().remove(&old.id);
+                        }
+                    }
+                    revisions.push_back(revision.clone());
+                }
                 let _ = latest.send(Some(revision));
             }
             Ok(Event::EvalFailed { script, errors }) => {
@@ -167,55 +198,142 @@ async fn pump(
     }
 }
 
+/// Meshes and measures one revision. Heavy: call it off the async threads.
+fn build(revision: &Revision, resolution: u32) -> Built {
+    let started = Instant::now();
+    let (mesh, colors, curvature) = match &revision.program {
+        Some(program) => {
+            let mesh = barro_mesh::extract(program, MeshOptions { resolution });
+            let colors = palette::vertex_colors(program, &mesh);
+            let curvature = palette::curvature_colors(program, &mesh);
+            (mesh, colors, curvature)
+        }
+        None => Default::default(),
+    };
+    let frame = frame::encode(revision.id, &mesh, &colors, &curvature);
+    let mut used: Vec<u16> = mesh.parts.clone();
+    used.sort_unstable();
+    used.dedup();
+    let parts: Vec<Value> = used
+        .iter()
+        .filter_map(|&id| {
+            let name = revision.parts.get(id as usize)?;
+            Some(json!({ "name": name, "color": palette::hex(id) }))
+        })
+        .collect();
+    let message = json!({
+        "type": "mesh",
+        "rev": revision.id,
+        "triangles": mesh.triangle_count(),
+        "vertices": mesh.positions.len(),
+        "bytes": frame.len(),
+        "parts": parts,
+        "mesh_ms": started.elapsed().as_secs_f64() * 1000.0,
+    });
+
+    // The same checks the agent gets from `inspect`, in model units: the
+    // viewer does not know the height the piece will be printed at.
+    let started = Instant::now();
+    let boxes: Vec<barro_inspect::PartBox> = revision
+        .parts
+        .iter()
+        .zip(&revision.nodes)
+        .filter_map(|(name, node)| {
+            Some(barro_inspect::PartBox {
+                name: name.clone(),
+                bounds: node.as_ref()?.bounds(),
+            })
+        })
+        .collect();
+    let options = barro_inspect::Options {
+        resolution: 96,
+        ..barro_inspect::Options::default()
+    };
+    let report = revision
+        .program
+        .as_ref()
+        .and_then(|program| barro_inspect::inspect(program, &revision.parts, &boxes, options));
+    let inspect = json!({
+        "type": "inspect",
+        "rev": revision.id,
+        "report": report,
+        "inspect_ms": started.elapsed().as_secs_f64() * 1000.0,
+    });
+    Built {
+        frame: Bytes::from(frame),
+        mesh: message,
+        inspect,
+    }
+}
+
 /// Builds the preview mesh of the newest revision, off the async threads.
-async fn mesher(
-    mut latest: watch::Receiver<Option<Arc<Revision>>>,
-    shared: Arc<Shared>,
-    resolution: u32,
-) {
+async fn mesher(mut latest: watch::Receiver<Option<Arc<Revision>>>, shared: Arc<Shared>) {
     while latest.changed().await.is_ok() {
         // Whatever arrived while the previous mesh was being built is skipped.
         let Some(revision) = latest.borrow_and_update().clone() else {
             continue;
         };
-        let built = tokio::task::spawn_blocking(move || {
-            let started = Instant::now();
-            let (mesh, colors) = match &revision.program {
-                Some(program) => {
-                    let mesh = barro_mesh::extract(program, MeshOptions { resolution });
-                    let colors = palette::vertex_colors(program, &mesh);
-                    (mesh, colors)
-                }
-                None => Default::default(),
-            };
-            let frame = frame::encode(revision.id, &mesh, &colors);
-            let mut used: Vec<u16> = mesh.parts.clone();
-            used.sort_unstable();
-            used.dedup();
-            let parts: Vec<Value> = used
-                .iter()
-                .filter_map(|&id| {
-                    let name = revision.parts.get(id as usize)?;
-                    Some(json!({ "name": name, "color": palette::hex(id) }))
-                })
-                .collect();
-            let message = json!({
-                "type": "mesh",
-                "rev": revision.id,
-                "triangles": mesh.triangle_count(),
-                "vertices": mesh.positions.len(),
-                "bytes": frame.len(),
-                "parts": parts,
-                "mesh_ms": started.elapsed().as_secs_f64() * 1000.0,
-            });
-            (Bytes::from(frame), message)
-        })
-        .await;
-        if let Ok((frame, message)) = built {
-            shared.publish(message);
+        let resolution = shared.resolution;
+        let id = revision.id;
+        let built = tokio::task::spawn_blocking(move || build(&revision, resolution)).await;
+        if let Ok(built) = built {
+            shared.publish(built.mesh.clone());
+            shared.publish(built.inspect.clone());
             // `send` would drop the frame while no page is connected.
-            shared.mesh.send_replace(Some(frame));
+            shared.mesh.send_replace(Some(built.frame.clone()));
+            shared.built.lock().unwrap().insert(id, built);
         }
+    }
+}
+
+/// What the page shows of a revision it asks for, built now if it was skipped
+/// when it arrived. `None` when the revision is gone or never existed.
+async fn built(shared: &Arc<Shared>, id: u32) -> Option<Built> {
+    if let Some(built) = shared.built.lock().unwrap().get(&id) {
+        return Some(built.clone());
+    }
+    let revision = {
+        let revisions = shared.revisions.lock().unwrap();
+        revisions.iter().find(|r| r.id == id)?.clone()
+    };
+    let resolution = shared.resolution;
+    let built = tokio::task::spawn_blocking(move || build(&revision, resolution))
+        .await
+        .ok()?;
+    let kept = shared.revisions.lock().unwrap().iter().any(|r| r.id == id);
+    if kept {
+        shared.built.lock().unwrap().insert(id, built.clone());
+    }
+    Some(built)
+}
+
+const GONE: &str = "this revision is no longer kept by the viewer";
+
+async fn old_mesh(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Response {
+    match built(&shared, id).await {
+        Some(built) => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            built.frame,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, GONE).into_response(),
+    }
+}
+
+async fn old_inspect(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Response {
+    match built(&shared, id).await {
+        Some(built) => (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            built.inspect.to_string(),
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, GONE).into_response(),
     }
 }
 
