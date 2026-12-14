@@ -7,6 +7,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use barro_core::{Engine, Revision};
+use barro_mesh::export::{export, ExportOptions, Format};
 use barro_render::{render_grid, RenderOptions};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use clap::{Parser, Subcommand};
@@ -27,6 +28,8 @@ struct Cli {
 enum Command {
     /// Evaluates a .barro script
     Run(Run),
+    /// Prints the language reference
+    Spec,
 }
 
 #[derive(clap::Args)]
@@ -39,6 +42,18 @@ struct Run {
     /// Side of each view of the PNG, in pixels
     #[arg(long, default_value_t = 512, value_name = "PX")]
     size: u32,
+    /// Writes the mesh; the extension picks the format: .stl, .3mf, .glb or .obj
+    #[arg(long, value_name = "FILE", requires = "height")]
+    export: Option<PathBuf>,
+    /// Height of the exported piece, in millimetres
+    #[arg(long, value_name = "MM")]
+    height: Option<f32>,
+    /// Grid cells along the longest side of the exported mesh
+    #[arg(long, default_value_t = 200, value_name = "CELLS")]
+    resolution: u32,
+    /// Shows and exports only this part instead of the whole model
+    #[arg(long, value_name = "NAME")]
+    part: Option<String>,
     /// Opens the live viewer on a local page
     #[arg(long)]
     viewer: bool,
@@ -56,6 +71,10 @@ struct Run {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
+        Command::Spec => {
+            print!("{}", barro_lang::SPEC);
+            ExitCode::SUCCESS
+        }
         Command::Run(run) => match run_command(run) {
             Ok(code) => code,
             Err(message) => {
@@ -182,10 +201,14 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
                 eprint!("{}", warning.render(color));
             }
             println!("{}", summary(&revision));
+            let mut done = true;
             if let Some(path) = &run.view {
-                write_view(&revision, path, run.size);
+                done &= write_view(&revision, run.part.as_deref(), path, run.size);
             }
-            true
+            if let (Some(path), Some(height)) = (&run.export, run.height) {
+                done &= write_mesh(&revision, run, path, height);
+            }
+            done
         }
         Err(errors) => {
             for error in &errors {
@@ -220,27 +243,85 @@ fn summary(revision: &Revision) -> String {
     )
 }
 
-fn write_view(revision: &Revision, path: &Path, size: u32) {
-    let Some(program) = &revision.program else {
-        eprintln!(
-            "warning: the scene is empty, {} was not written",
-            path.display()
-        );
-        return;
+fn write_view(revision: &Revision, part: Option<&str>, path: &Path, size: u32) -> bool {
+    let program = match revision.program_of(part) {
+        Ok(program) => program,
+        Err(diagnostic) => {
+            eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+            return false;
+        }
     };
     let started = Instant::now();
     let options = RenderOptions {
         size: size.clamp(16, 4096),
         ..RenderOptions::default()
     };
-    let image = render_grid(program, options);
+    let image = render_grid(&program, options);
     match image.save(path) {
-        Ok(()) => println!(
-            "views in {} (render in {:.0} ms)",
-            path.display(),
-            started.elapsed().as_secs_f64() * 1000.0
-        ),
-        Err(e) => eprintln!("error: could not write {}: {e}", path.display()),
+        Ok(()) => {
+            println!(
+                "views in {} (render in {:.0} ms)",
+                path.display(),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            true
+        }
+        Err(e) => {
+            eprintln!("error: could not write {}: {e}", path.display());
+            false
+        }
+    }
+}
+
+fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let Some(format) = Format::from_extension(extension) else {
+        eprintln!(
+            "error: cannot tell the format of {}: use the extension .stl, .3mf, .glb or .obj",
+            path.display()
+        );
+        return false;
+    };
+    let program = match revision.program_of(run.part.as_deref()) {
+        Ok(program) => program,
+        Err(diagnostic) => {
+            eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+            return false;
+        }
+    };
+    let options = ExportOptions {
+        format,
+        height_mm,
+        resolution: run.resolution.clamp(16, 1024),
+    };
+    let started = Instant::now();
+    match export(&program, path, options) {
+        Ok(report) => {
+            println!(
+                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles, {} ({:.0} ms)",
+                path.display(),
+                report.size_mm[0],
+                report.size_mm[1],
+                report.size_mm[2],
+                report.triangles,
+                if report.watertight {
+                    "watertight".to_string()
+                } else if report.open_edges > 0 {
+                    format!("NOT watertight ({} open edges)", report.open_edges)
+                } else {
+                    format!(
+                        "closed, {} edges where the surface touches itself",
+                        report.pinched_edges
+                    )
+                },
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            true
+        }
+        Err(e) => {
+            eprintln!("error: could not write {}: {e}", path.display());
+            false
+        }
     }
 }
 

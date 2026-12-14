@@ -10,3 +10,7 @@ barro-sdf.workspace = true
 fast-surface-nets.workspace = true
 glam.workspace = true
 rayon.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

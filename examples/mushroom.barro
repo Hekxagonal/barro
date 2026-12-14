@@ -1,0 +1,21 @@
+# A toadstool, modelled through the MCP tools in three steps:
+# main masses, the hollow under the cap, then the ring and the spots.
+
+# A stem that widens into a foot, and a domed cap.
+stem = sweep(spline[(0, 0, 0), (0.04, 0.35, 0), (0.06, 0.8, 0.02), (0, 1.25, 0)], radius[0.46, 0.27, 0.22, 0.25])
+cap = ellipsoid(at: stem.end + up * 0.2, size[1.0, 0.55, 1.0])
+
+# Hollow the underside so the cap reads as a cap, with a rounded rim.
+under = ellipsoid(at: cap.bottom + down * 0.12, size[0.86, 0.42, 0.86])
+hat = carve(cap, under, k: 0.1)
+
+# A ring on the stem and raised spots on the cap.
+ring = ellipsoid(at: stem.axis(0.62), size[0.36, 0.07, 0.36])
+spot_a = ellipsoid(at: cap.local(0.45, 0.78, 0.35), size[0.17, 0.08, 0.17])
+spot_b = ellipsoid(at: cap.local(-0.1, 0.96, -0.25), size[0.2, 0.08, 0.2])
+spot_c = ellipsoid(at: cap.local(-0.55, 0.68, 0.3), size[0.14, 0.08, 0.14])
+spot_d = ellipsoid(at: cap.local(0.2, 0.7, -0.68), size[0.15, 0.08, 0.15])
+spot_e = ellipsoid(at: cap.local(0.02, 0.74, 0.66), size[0.13, 0.07, 0.13])
+spots = blend(spot_a, spot_b, spot_c, spot_d, spot_e, k: 0)
+
+mushroom = blend(stem, ring, k: 0.08) |> blend(hat, k: 0.14) |> blend(spots, k: 0.04) |> flat_base(y: -0.3)

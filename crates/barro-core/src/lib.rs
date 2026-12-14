@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use barro_lang::{build, parse, Definition, Diagnostic};
-use barro_sdf::Program;
+use barro_lang::{build, parse, Definition, Diagnostic, Statement};
+use barro_sdf::{Node, Program};
 use tokio::sync::broadcast;
 
 pub use barro_lang::{Diagnostic as EngineDiagnostic, Severity};
@@ -25,11 +25,39 @@ pub struct Revision {
     pub parts: Vec<String>,
     /// The parts no other part uses. With exactly one, it is the model.
     pub roots: Vec<String>,
-    /// The compiled model; `None` when the scene is empty.
+    /// The compiled model; `None` when the scene has no shape.
     pub program: Option<Arc<Program>>,
+    /// The shape of each part; `None` for numbers and points.
+    pub nodes: Vec<Option<Node>>,
     pub warnings: Vec<Diagnostic>,
     /// Time spent parsing, resolving and compiling, in milliseconds.
     pub eval_ms: f64,
+}
+
+impl Revision {
+    /// The program to show or export: the whole model, or one named part.
+    pub fn program_of(&self, part: Option<&str>) -> Result<Arc<Program>, Box<Diagnostic>> {
+        let Some(name) = part else {
+            return self.program.clone().ok_or_else(|| {
+                Box::new(
+                    Diagnostic::error("the scene has no shape yet")
+                        .help("define one first, such as `body = sphere(r: 0.5)`"),
+                )
+            });
+        };
+        match self.parts.iter().position(|p| p == name) {
+            Some(i) => match &self.nodes[i] {
+                Some(node) => Ok(Arc::new(Program::compile(node))),
+                None => Err(Box::new(Diagnostic::error(format!(
+                    "`{name}` is a number or a point, not a shape"
+                )))),
+            },
+            None => Err(Box::new(
+                Diagnostic::error(format!("part `{name}` does not exist"))
+                    .help(format!("parts: {}", self.parts.join(", "))),
+            )),
+        }
+    }
 }
 
 /// What the engine publishes. Listeners (the viewer) only read.
@@ -121,7 +149,39 @@ impl Engine {
         let result = if !parsed.errors.is_empty() {
             Err(parsed.errors)
         } else {
-            for definition in parsed.definitions {
+            let mut failed = Vec::new();
+            for statement in parsed.statements {
+                let definition = match statement {
+                    Statement::Define(definition) => definition,
+                    Statement::Remove(removal) => {
+                        let going: Vec<&str> =
+                            removal.names.iter().map(|n| n.node.as_str()).collect();
+                        for name in &removal.names {
+                            if !scene.iter().any(|d| d.name.node == name.node) {
+                                failed.push(
+                                    Diagnostic::error(format!(
+                                        "cannot remove `{}`: there is no such part",
+                                        name.node
+                                    ))
+                                    .at(&removal.source, name.span.clone()),
+                                );
+                            } else if let Some(user) = scene.iter().find(|d| {
+                                d.uses(&name.node) && !going.contains(&d.name.node.as_str())
+                            }) {
+                                failed.push(
+                                    Diagnostic::error(format!(
+                                        "cannot remove `{}`: `{}` uses it",
+                                        name.node, user.name.node
+                                    ))
+                                    .help(format!("redefine or remove `{}` first", user.name.node))
+                                    .at(&removal.source, name.span.clone()),
+                                );
+                            }
+                        }
+                        scene.retain(|d| !going.contains(&d.name.node.as_str()));
+                        continue;
+                    }
+                };
                 let name = definition.name.node.clone();
                 if changed.contains(&name) {
                     warnings.push(
@@ -141,7 +201,11 @@ impl Engine {
                     None => scene.push(definition),
                 }
             }
-            build(&scene)
+            if failed.is_empty() {
+                build(&scene)
+            } else {
+                Err(failed)
+            }
         };
 
         match result {
@@ -157,6 +221,7 @@ impl Engine {
                     parts: model.parts,
                     roots: model.roots,
                     program: model.root.as_ref().map(|n| Arc::new(Program::compile(n))),
+                    nodes: model.nodes,
                     warnings,
                     eval_ms: started.elapsed().as_secs_f64() * 1000.0,
                 });

@@ -4,7 +4,7 @@ use barro_sdf::{Program, Vec3A};
 fn model(source: &str) -> Model {
     let parsed = parse(source);
     assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
-    build(&parsed.definitions).unwrap_or_else(|e| panic!("{e:#?}"))
+    build(&parsed.definitions()).unwrap_or_else(|e| panic!("{e:#?}"))
 }
 
 fn errors(source: &str) -> Vec<Diagnostic> {
@@ -12,7 +12,7 @@ fn errors(source: &str) -> Vec<Diagnostic> {
     if !parsed.errors.is_empty() {
         return parsed.errors;
     }
-    build(&parsed.definitions).err().unwrap_or_default()
+    build(&parsed.definitions()).err().unwrap_or_default()
 }
 
 const TWO_SPHERES: &str = "
@@ -63,8 +63,8 @@ fn pipe_is_a_call_with_the_left_side_first() {
         }
     }
     assert_eq!(
-        strip(&piped.definitions[0].value.node),
-        strip(&nested.definitions[0].value.node)
+        strip(&piped.definitions()[0].value.node),
+        strip(&nested.definitions()[0].value.node)
     );
 }
 
@@ -83,8 +83,8 @@ fn ellipsoid_accepts_size_in_both_spellings() {
 fn definition_keeps_its_text_and_layout_does_not_matter() {
     let parsed = parse("a = sphere(\n  at: (0, 0, 0),  # centre\n  r: 1,\n)\nb = sphere(r: 2)");
     assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
-    assert_eq!(parsed.definitions.len(), 2);
-    assert_eq!(parsed.definitions[1].text(), "b = sphere(r: 2)");
+    assert_eq!(parsed.definitions().len(), 2);
+    assert_eq!(parsed.definitions()[1].text(), "b = sphere(r: 2)");
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn syntax_errors_point_at_the_line_and_do_not_hide_the_next_ones() {
     let good = parse("a = sphere(r: 1)\nc = = 3\nd = sphere(r: 1)");
     assert_eq!(good.errors.len(), 1);
     assert_eq!(
-        good.definitions.len(),
+        good.definitions().len(),
         2,
         "lines around the bad one still parse"
     );
@@ -199,4 +199,184 @@ fn empty_script_is_an_empty_scene() {
     let m = model("# nothing yet\n");
     assert!(m.root.is_none());
     assert!(m.roots.is_empty());
+}
+
+fn program(source: &str) -> Program {
+    Program::compile(&model(source).root.expect("the scene has a shape"))
+}
+
+fn inside(program: &Program, x: f32, y: f32, z: f32) -> bool {
+    program.eval(Vec3A::new(x, y, z)) < 0.0
+}
+
+const CREATURE: &str = "
+torso     = sweep(spline[(0,0,0),(0,1.2,0.1),(0,2,0)], radius[0.6,0.7,0.45])
+neck      = sweep(from: torso.top, dir: up, len: 0.4, radius[0.25,0.2])
+head      = ellipsoid(at: neck.end + up*0.35, size[0.4,0.5,0.45])
+body      = blend(torso, neck, k:0.15) |> blend(head, k:0.1)
+eye_l     = sphere(at: head.local(0.4,0.2,0.9), r:0.08)
+figure    = carve(body, mirror_x(eye_l), k:0.03) |> flat_base()
+";
+
+#[test]
+fn the_creature_of_the_plan_builds() {
+    let m = model(CREATURE);
+    assert_eq!(m.roots, ["figure"]);
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    let p = Program::compile(&m.root.unwrap());
+    // torso.top is the tip of the torso (2 + 0.45), the neck ends 0.4 above
+    // it and the head is centred 0.35 above that.
+    assert!(inside(&p, 0.0, 3.2, 0.0), "centre of the head");
+    assert!(inside(&p, 0.0, 2.6, 0.0), "the neck");
+    assert!(!inside(&p, 0.0, 3.75, 0.0), "above the head");
+    // Both eyes are carved out, in mirrored places.
+    let eye = Vec3A::new(0.16, 3.3, 0.405);
+    assert!(p.eval(eye) > 0.0 && p.eval(Vec3A::new(-eye.x, eye.y, eye.z)) > 0.0);
+    assert!(inside(&p, 0.0, 3.3, 0.3), "between the eyes");
+    // The base is flat: nothing below the cut, material right above it.
+    let floor = p.bounds().min.y;
+    assert!(floor > -0.6 && floor < -0.4, "{floor}");
+    assert!(!inside(&p, 0.0, floor - 0.01, 0.0) && inside(&p, 0.0, floor + 0.01, 0.0));
+}
+
+#[test]
+fn anchors_are_where_they_say() {
+    let at = |anchor: &str| {
+        let source = format!(
+            "a = ellipsoid(at: (1, 2, 3), size[0.5, 1, 2])\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(a, probe, k: 0)"
+        );
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center.to_array()
+    };
+    assert_eq!(at("a.top"), [1.0, 3.0, 3.0]);
+    assert_eq!(at("a.bottom"), [1.0, 1.0, 3.0]);
+    assert_eq!(at("a.left"), [0.5, 2.0, 3.0]);
+    assert_eq!(at("a.right"), [1.5, 2.0, 3.0]);
+    assert_eq!(at("a.front"), [1.0, 2.0, 5.0]);
+    assert_eq!(at("a.back"), [1.0, 2.0, 1.0]);
+    assert_eq!(at("a.center"), [1.0, 2.0, 3.0]);
+    assert_eq!(at("a.local(1, -1, 0.5)"), [1.5, 1.0, 4.0]);
+    assert_eq!(at("a.top + up * 0.5 - (1, 0, 0) / 2"), [0.5, 3.5, 3.0]);
+    assert_eq!(at("(a.top.y, -a.left.x * 2, 4 - 1 - 2)"), [3.0, -1.0, 1.0]);
+}
+
+#[test]
+fn axis_anchors_follow_the_centre_line() {
+    let at = |anchor: &str| {
+        let source = format!(
+            "leg = capsule(from: (0, 0, 0), to: (0, 2, 0), radius[0.3, 0.1])\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(leg, probe, k: 0)"
+        );
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center.to_array()
+    };
+    assert_eq!(at("leg.start"), [0.0, 0.0, 0.0]);
+    assert_eq!(at("leg.end"), [0.0, 2.0, 0.0]);
+    assert_eq!(at("leg.axis(0.25)"), [0.0, 0.5, 0.0]);
+    assert_eq!(at("leg.axis(1.5)"), [0.0, 3.0, 0.0]);
+    assert_eq!(at("leg.top"), [0.0, 2.1, 0.0], "the tip, not the box");
+    assert_eq!(at("leg.bottom"), [0.0, -0.3, 0.0]);
+    let e = errors("s = sphere(r: 1)\np = sphere(at: s.end, r: 0.1)");
+    assert!(e[0].message.contains("needs a centre line"), "{e:#?}");
+}
+
+#[test]
+fn sweep_follows_its_spline_and_profile() {
+    let p = program("tail = sweep(spline[(0,0,0),(1,0,0),(2,1,0),(3,1,0)], radius[0.3, 0.1, 0.3])");
+    // It passes through every control point.
+    for (x, y) in [(0.0, 0.0), (1.0, 0.0), (2.0, 1.0), (3.0, 1.0)] {
+        assert!(inside(&p, x, y, 0.0), "({x}, {y})");
+    }
+    // Thick at the ends, thin in the middle of its length.
+    assert!(inside(&p, 0.0, 0.25, 0.0) && inside(&p, 3.0, 1.25, 0.0));
+    assert!(!inside(&p, 1.5, 0.5 + 0.2, 0.0), "the middle is thin");
+    assert!(
+        !inside(&p, 1.0, 1.0, 0.0),
+        "the corner of the bounding box is empty"
+    );
+}
+
+#[test]
+fn definitions_can_hold_numbers_and_points() {
+    let m = model("h = 1.5\ntip = (0, h, 0) + up * 0.5\nball = sphere(at: tip, r: h / 3)");
+    assert_eq!(
+        m.roots,
+        ["ball"],
+        "numbers and points are not parts of the model"
+    );
+    let p = Program::compile(&m.root.unwrap());
+    assert!(inside(&p, 0.0, 2.0, 0.0) && inside(&p, 0.0, 2.45, 0.0) && !inside(&p, 0.0, 2.55, 0.0));
+}
+
+#[test]
+fn new_errors_say_how_to_fix() {
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(
+        message("a = sphere(r: 1)\nb = sphere(at: a.topp, r: 1)").contains("did you mean `top`?")
+    );
+    assert!(
+        message("a = sphere(r: 1)\nb = sphere(at: a.local(1), r: 1)")
+            .contains("`local` takes 3 numbers, got 1")
+    );
+    assert!(message("a = sphere(r: 1)\nb = a + a").contains("joined with `blend(a, b)`"));
+    assert!(message("up = sphere(r: 1)").contains("is a direction"));
+    assert!(message("a = sweep(radius[0.1])")
+        .contains("needs either `spline[...]` or `from`, `dir` and `len`"));
+    assert!(message("a = sweep(spline[(0,0,0)], radius[0.1])").contains("at least two points"));
+    assert!(message("a = sweep(spline[(0,0,0),(0,0,0)], radius[0.1])").contains("are the same"));
+    assert!(
+        message("a = sweep(spline[(0,0,0),(0,1,0)], radius[0.1, 0])").contains("greater than zero")
+    );
+    assert!(message("a = sphere(r: 1)\nb = flat_base(a, y: 5)")
+        .contains("goes from y = -1.000 to y = 1.000"));
+    assert!(message("a = sphere(r: 1)\nb = carve(a)").contains("what to remove"));
+    assert!(message("a = sphere(at: 3, r: 1)").contains("expected a point here, found a number"));
+    assert!(message("a = sphere(at: (1, 2), r: 1)").contains("three numbers"));
+    assert!(message("a = 1 / 0").contains("division by zero"));
+}
+
+#[test]
+fn remove_is_a_statement() {
+    let parsed = parse("a = sphere(r: 1)\nremove(a, b)\nremove = sphere(r: 2)");
+    assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+    assert_eq!(parsed.statements.len(), 3);
+    let barro_lang::Statement::Remove(removal) = &parsed.statements[1] else {
+        panic!("second statement is a removal");
+    };
+    let names: Vec<&str> = removal.names.iter().map(|n| n.node.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+    assert!(!parsed.definitions()[1].uses("sphere") && parsed.definitions().len() == 2);
+}
+
+#[test]
+fn spec_examples_are_valid() {
+    // Every fenced block of the spec that defines parts must build.
+    let example = barro_lang::SPEC.split("## Example").nth(1).unwrap();
+    let script = example.split("```").nth(1).unwrap();
+    let m = model(script);
+    assert_eq!(m.roots, ["figure"]);
+    // And the one-line shapes of the first section, with a torso to anchor to.
+    let shapes = barro_lang::SPEC
+        .split("## Shapes")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .nth(1)
+        .unwrap();
+    let mut script = String::from("torso = sphere(r: 1)\n");
+    for (i, line) in shapes.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    assert_eq!(model(&script).nodes.len(), 6);
 }

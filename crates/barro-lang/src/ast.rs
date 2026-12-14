@@ -12,6 +12,25 @@ pub struct Spanned<T> {
     pub span: Span,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl BinOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Number(f64),
@@ -19,13 +38,50 @@ pub enum Expr {
     Tuple(Vec<Spanned<Expr>>),
     /// `[a, b, c]`
     List(Vec<Spanned<Expr>>),
-    /// A reference to a named part.
+    /// A reference to a named part, or a direction such as `up`.
     Ref(String),
     /// `name(args)`. `a |> f(b)` is parsed as `f(a, b)`.
     Call {
         name: Spanned<String>,
         args: Vec<Arg>,
     },
+    /// `-a`
+    Neg(Box<Spanned<Expr>>),
+    /// `a + b`, `a - b`, `a * b`, `a / b`
+    Binary {
+        op: BinOp,
+        lhs: Box<Spanned<Expr>>,
+        rhs: Box<Spanned<Expr>>,
+    },
+    /// `part.top` or `part.local(u, v, w)`
+    Anchor {
+        base: Box<Spanned<Expr>>,
+        name: Spanned<String>,
+        args: Option<Vec<Spanned<Expr>>>,
+    },
+}
+
+impl Expr {
+    /// Calls `visit` with every name this expression refers to.
+    pub fn references(&self, visit: &mut impl FnMut(&str)) {
+        match self {
+            Expr::Number(_) => {}
+            Expr::Ref(name) => visit(name),
+            Expr::Tuple(items) | Expr::List(items) => {
+                items.iter().for_each(|i| i.node.references(visit))
+            }
+            Expr::Call { args, .. } => args.iter().for_each(|a| a.value.node.references(visit)),
+            Expr::Neg(inner) => inner.node.references(visit),
+            Expr::Binary { lhs, rhs, .. } => {
+                lhs.node.references(visit);
+                rhs.node.references(visit);
+            }
+            Expr::Anchor { base, args, .. } => {
+                base.node.references(visit);
+                args.iter().flatten().for_each(|a| a.node.references(visit));
+            }
+        }
+    }
 }
 
 /// `value`, `name: value` or `name[a, b]` (short for `name: [a, b]`).
@@ -51,4 +107,24 @@ impl Definition {
     pub fn text(&self) -> &str {
         &self.source[self.span.clone()]
     }
+
+    /// True when the definition refers to `name`.
+    pub fn uses(&self, name: &str) -> bool {
+        let mut found = false;
+        self.value.node.references(&mut |n| found |= n == name);
+        found
+    }
+}
+
+/// `remove(a, b)`: deletes definitions from the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Removal {
+    pub names: Vec<Spanned<String>>,
+    pub source: Arc<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Statement {
+    Define(Definition),
+    Remove(Removal),
 }

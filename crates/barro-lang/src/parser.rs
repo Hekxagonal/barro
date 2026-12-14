@@ -1,10 +1,15 @@
 //! Parser of the Barro language, written with chumsky.
 //!
 //! ```text
-//! script     = { definition }
+//! script     = { definition | removal }
 //! definition = name "=" expr
-//! expr       = term { "|>" call }
-//! term       = number | call | name | "(" items ")" | "[" items "]"
+//! removal    = "remove" "(" name { "," name } ")"
+//! expr       = sum { "|>" call }
+//! sum        = product { ("+" | "-") product }
+//! product    = unary { ("*" | "/") unary }
+//! unary      = [ "-" ] postfix
+//! postfix    = atom { "." name [ "(" items ")" ] }
+//! atom       = number | call | name | "(" items ")" | "[" items "]"
 //! call       = name "(" [ arg { "," arg } [ "," ] ] ")"
 //! arg        = name ":" expr | name "[" items "]" | expr
 //! items      = [ expr { "," expr } [ "," ] ]
@@ -15,49 +20,83 @@ use std::sync::Arc;
 
 use chumsky::prelude::*;
 
-use crate::ast::{Arg, Definition, Expr, Span, Spanned};
+use crate::ast::{Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement};
 use crate::diag::Diagnostic;
 
 type Extra<'a> = extra::Err<Rich<'a, char>>;
 
-/// Result of parsing a script: every definition that could be read, and every
+/// Result of parsing a script: every statement that could be read, and every
 /// syntax error found on the way.
 pub struct Parsed {
-    pub definitions: Vec<Definition>,
+    pub statements: Vec<Statement>,
     pub errors: Vec<Diagnostic>,
+}
+
+impl Parsed {
+    /// The definitions of the script, in order.
+    pub fn definitions(&self) -> Vec<Definition> {
+        self.statements
+            .iter()
+            .filter_map(|s| match s {
+                Statement::Define(d) => Some(d.clone()),
+                Statement::Remove(_) => None,
+            })
+            .collect()
+    }
 }
 
 pub fn parse(source: &str) -> Parsed {
     let source = Arc::new(source.to_string());
     let (output, errors) = script().parse(source.as_str()).into_output_errors();
-    let definitions = output
+    let statements = output
         .unwrap_or_default()
         .into_iter()
         .flatten()
-        .map(|(name, value, span)| Definition {
-            name,
-            value,
-            span,
-            source: source.clone(),
+        .map(|raw| match raw {
+            Raw::Define(name, value) => {
+                let span = name.span.start..value.span.end.max(name.span.end);
+                Statement::Define(Definition {
+                    name,
+                    value,
+                    span,
+                    source: source.clone(),
+                })
+            }
+            Raw::Remove(names) => Statement::Remove(Removal {
+                names,
+                source: source.clone(),
+            }),
         })
         .collect();
     let errors = errors
         .into_iter()
         .map(|e| syntax_error(&e).at(&source, e.span().start..e.span().end))
         .collect();
-    Parsed {
-        definitions,
-        errors,
-    }
+    Parsed { statements, errors }
 }
 
-type RawDefinition = (Spanned<String>, Spanned<Expr>, Span);
+enum Raw {
+    Define(Spanned<String>, Spanned<Expr>),
+    Remove(Vec<Spanned<String>>),
+}
 
 fn span_of(span: SimpleSpan) -> Span {
     span.start..span.end
 }
 
-fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a>> {
+fn binary(lhs: Spanned<Expr>, op: BinOp, rhs: Spanned<Expr>) -> Spanned<Expr> {
+    let span = lhs.span.start..rhs.span.end;
+    Spanned {
+        node: Expr::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        },
+        span,
+    }
+}
+
+fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
     let comment = just('#').then(none_of('\n').repeated()).ignored();
     let pad = text::whitespace()
         .then(comment.then(text::whitespace()).repeated())
@@ -65,18 +104,13 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a
         .boxed();
     let token = |c: &'static str| just(c).padded_by(pad.clone()).ignored().boxed();
 
-    let ident = text::ascii::ident()
-        .map_with(|s: &str, e| Spanned {
-            node: s.to_string(),
-            span: span_of(e.span()),
-        })
-        .padded_by(pad.clone())
-        .labelled("a name")
-        .boxed();
+    let bare_ident = text::ascii::ident().map_with(|s: &str, e| Spanned {
+        node: s.to_string(),
+        span: span_of(e.span()),
+    });
+    let ident = bare_ident.padded_by(pad.clone()).labelled("a name").boxed();
 
-    let number = just('-')
-        .or_not()
-        .then(text::int(10))
+    let number = text::int(10)
         .then(just('.').then(text::digits(10)).or_not())
         .to_slice()
         .map(|s: &str| Expr::Number(s.parse().unwrap_or(f64::NAN)))
@@ -128,12 +162,16 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a
             .map_with(|(name, args), e| (name, args, span_of(e.span())))
             .boxed();
 
+        // One expression between parentheses is just grouping.
         let tuple = items
             .clone()
             .delimited_by(token("("), token(")"))
-            .map(Expr::Tuple);
+            .map(|mut v| match v.len() {
+                1 => v.remove(0).node,
+                _ => Expr::Tuple(v),
+            });
 
-        let term = choice((
+        let atom = choice((
             number,
             call.clone()
                 .map(|(name, args, _)| Expr::Call { name, args }),
@@ -149,7 +187,64 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a
         .labelled("an expression")
         .boxed();
 
-        term.foldl(
+        let member = token(".")
+            .ignore_then(
+                bare_ident.then(items.clone().delimited_by(token("("), token(")")).or_not()),
+            )
+            .map_with(|(name, args), e| (name, args, span_of(e.span()).end))
+            .boxed();
+
+        let postfix = atom
+            .foldl(member.repeated(), |base, (name, args, end)| {
+                let span = base.span.start..end;
+                Spanned {
+                    node: Expr::Anchor {
+                        base: Box::new(base),
+                        name,
+                        args,
+                    },
+                    span,
+                }
+            })
+            .boxed();
+
+        let unary = just('-')
+            .map_with(|_, e| span_of(e.span()).start)
+            .padded_by(pad.clone())
+            .or_not()
+            .then(postfix)
+            .map(
+                |(minus, value): (Option<usize>, Spanned<Expr>)| match minus {
+                    Some(start) => Spanned {
+                        span: start..value.span.end,
+                        node: Expr::Neg(Box::new(value)),
+                    },
+                    None => value,
+                },
+            )
+            .boxed();
+
+        let product = unary
+            .clone()
+            .foldl(
+                choice((token("*").to(BinOp::Mul), token("/").to(BinOp::Div)))
+                    .then(unary)
+                    .repeated(),
+                |lhs, (op, rhs)| binary(lhs, op, rhs),
+            )
+            .boxed();
+
+        let sum = product
+            .clone()
+            .foldl(
+                choice((token("+").to(BinOp::Add), token("-").to(BinOp::Sub)))
+                    .then(product)
+                    .repeated(),
+                |lhs, (op, rhs)| binary(lhs, op, rhs),
+            )
+            .boxed();
+
+        sum.foldl(
             token("|>").ignore_then(call).repeated(),
             |lhs, (name, mut args, call_span)| {
                 let span = lhs.span.start..call_span.end;
@@ -169,13 +264,23 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a
     });
 
     let definition = ident
+        .clone()
         .then_ignore(token("="))
         .then(expr)
-        .map_with(|(name, value), e| {
-            let span = name.span.start..value.span.end.max(name.span.end);
-            let _ = e;
-            Some((name, value, span))
-        });
+        .map(|(name, value)| Some(Raw::Define(name, value)));
+
+    let removal = ident
+        .clone()
+        .filter(|name: &Spanned<String>| name.node == "remove")
+        .ignore_then(
+            ident
+                .separated_by(token(","))
+                .allow_trailing()
+                .at_least(1)
+                .collect::<Vec<_>>()
+                .delimited_by(token("("), token(")")),
+        )
+        .map(|names| Some(Raw::Remove(names)));
 
     // On a syntax error, report it, drop the rest of the line and go on, so
     // one eval returns every error at once.
@@ -185,7 +290,7 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<RawDefinition>>, Extra<'a
         .then(text::whitespace())
         .map(|_| None);
 
-    definition
+    choice((definition, removal))
         .recover_with(via_parser(skip_line))
         .repeated()
         .collect::<Vec<_>>()

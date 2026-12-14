@@ -221,3 +221,128 @@ fn bounds_contain_the_blended_surface() {
         }
     }
 }
+
+fn radius() -> impl Strategy<Value = f32> {
+    0.05f32..1.0
+}
+
+proptest! {
+    #[test]
+    fn capsule_with_equal_radii_is_a_thick_segment(p in v3(), a in v3(), b in v3(), r in radius()) {
+        prop_assume!((b - a).length() > 1e-3);
+        let program = Program::compile(&Node::capsule(a.into(), b.into(), r, r, 0));
+        let t = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+        let expected = (p - (a + (b - a) * t)).length() - r;
+        prop_assert!((program.eval(p) - expected).abs() < 1e-4);
+    }
+
+    /// A capsule is the union of the spheres between its two ends.
+    #[test]
+    fn capsule_matches_the_union_of_its_spheres(p in v3(), a in v3(), b in v3(), ra in radius(), rb in radius()) {
+        let program = Program::compile(&Node::capsule(a.into(), b.into(), ra, rb, 0));
+        let n = 4000;
+        let brute = (0..=n)
+            .map(|i| {
+                let t = i as f32 / n as f32;
+                (p - a.lerp(b, t)).length() - (ra + (rb - ra) * t)
+            })
+            .fold(f32::MAX, f32::min);
+        prop_assume!(brute > 0.0);
+        prop_assert!((program.eval(p) - brute).abs() < 2e-3, "{} vs {}", program.eval(p), brute);
+    }
+
+    #[test]
+    fn capsule_never_changes_faster_than_distance(p in v3(), q in v3(), a in v3(), b in v3(), ra in radius(), rb in radius()) {
+        let program = Program::compile(&Node::capsule(a.into(), b.into(), ra, rb, 0));
+        prop_assert!((program.eval(p) - program.eval(q)).abs() <= (p - q).length() + 1e-4);
+    }
+
+    #[test]
+    fn mirrored_shape_is_the_shape_at_the_mirrored_point(p in v3(), a in v3(), b in v3(), k in 0.0f32..0.5) {
+        let node = Node::carve(
+            Node::blend(Node::ellipsoid(a.into(), Vec3::new(0.5, 0.3, 0.7), 0), Node::capsule(a.into(), b.into(), 0.3, 0.1, 1), k),
+            Node::sweep(vec![(b.into(), 0.2), (Vec3::ZERO, 0.1), (a.into(), 0.15)], 2),
+            k,
+        );
+        let mirrored = Program::compile(&node.mirrored_x());
+        let original = Program::compile(&node);
+        let flipped = Vec3A::new(-p.x, p.y, p.z);
+        prop_assert!((mirrored.eval(p) - original.eval(flipped)).abs() < 1e-5);
+    }
+
+    /// The cheap evaluation must agree with the full one near the surface and
+    /// stay on the safe side everywhere else.
+    #[test]
+    fn eval_near_is_exact_inside_the_band(p in v3(), c in v3(), k in 0.0f32..0.4, band in 0.01f32..0.5) {
+        let wave = |z: f32| (0..=12).map(|i| {
+            let t = i as f32 / 12.0;
+            (Vec3::new(t * 3.0 - 1.5, (t * 6.0).sin() * 0.4, z), 0.12 + 0.1 * t)
+        }).collect::<Vec<_>>();
+        let node = Node::carve(
+            Node::blend(Node::sweep(wave(-1.0), 0), Node::blend(Node::sphere(c.into(), 0.5, 1), Node::sweep(wave(1.2), 2), k), k),
+            Node::sweep(vec![(Vec3::new(-2.0, 1.0, 0.0), 0.2), (Vec3::new(2.0, 1.0, 0.0), 0.2)], 3),
+            k * 0.5,
+        );
+        let program = Program::compile(&node);
+        let (full, near) = (program.eval(p), program.eval_near(p, band));
+        if full.abs() < band {
+            prop_assert_eq!(full, near);
+        } else {
+            prop_assert_eq!(full > 0.0, near > 0.0);
+            prop_assert!(near.abs() <= full.abs() + 1e-6);
+        }
+    }
+}
+
+#[test]
+fn carve_removes_and_flat_base_cuts() {
+    let body = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let hole = Node::sphere(Vec3::new(0.0, 0.0, 1.0), 0.4, 1);
+    let carved = Program::compile(&Node::carve(body.clone(), hole, 0.05));
+    assert!(
+        carved.eval(Vec3A::new(0.0, 0.0, 0.8)) > 0.0,
+        "the hole is empty"
+    );
+    assert!(
+        carved.eval(Vec3A::new(0.0, 0.0, 0.3)) < 0.0,
+        "the rest is still there"
+    );
+    assert_eq!(
+        carved.sample(Vec3A::new(0.0, 0.0, 0.62)).part,
+        1,
+        "the cavity belongs to the carver"
+    );
+    assert_eq!(carved.sample(Vec3A::new(0.0, 1.0, 0.0)).part, 0);
+
+    let cut = Program::compile(&Node::flat_base(body, -0.5));
+    assert!(
+        cut.eval(Vec3A::new(0.0, -0.7, 0.0)) > 0.0,
+        "below the plane is empty"
+    );
+    assert!(
+        (cut.eval(Vec3A::new(0.0, -0.4, 0.0)) + 0.1).abs() < 1e-6,
+        "0.1 above the cut"
+    );
+    assert_eq!(cut.bounds().min.y, -0.5);
+    assert_eq!(cut.bounds().max.y, 1.0);
+}
+
+#[test]
+fn sweep_is_the_union_of_its_capsules() {
+    let points = vec![
+        (Vec3::new(0.0, 0.0, 0.0), 0.3),
+        (Vec3::new(0.2, 0.8, 0.0), 0.4),
+        (Vec3::new(0.0, 1.6, 0.3), 0.2),
+    ];
+    let sweep = Program::compile(&Node::sweep(points.clone(), 0));
+    let chain = Program::compile(&Node::blend(
+        Node::capsule(points[0].0, points[1].0, points[0].1, points[1].1, 0),
+        Node::capsule(points[1].0, points[2].0, points[1].1, points[2].1, 0),
+        0.0,
+    ));
+    for i in 0..500 {
+        let t = i as f32 * 0.731;
+        let p = Vec3A::new(t.sin(), (t * 0.37).cos() * 1.5 + 0.8, (t * 1.9).sin());
+        assert_eq!(sweep.eval(p), chain.eval(p));
+    }
+}

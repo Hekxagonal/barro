@@ -200,7 +200,7 @@ impl Camera {
         let mut t = 0.0;
         for _ in 0..MAX_STEPS {
             let p = origin + self.dir * t;
-            let d = program.eval(p);
+            let d = program.eval_near(p, self.hit_eps * 4.0);
             if d < self.hit_eps {
                 return Some(p);
             }
@@ -216,4 +216,13 @@ impl Camera {
 fn to_rgb(c: [f32; 3]) -> Rgb<u8> {
     // Linear to sRGB, approximated by a 2.2 gamma.
     Rgb(c.map(|v| (v.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8))
+}
+
+/// The standard grid, encoded as a PNG file.
+pub fn render_grid_png(program: &Program, options: RenderOptions) -> Vec<u8> {
+    let mut png = Vec::new();
+    render_grid(program, options)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("writing a PNG to memory does not fail");
+    png
 }

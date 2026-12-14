@@ -1,0 +1,21 @@
+# A chubby fish, modelled through the MCP tools in three steps:
+# body and tail, then the fins, then the face.
+
+# The fish swims towards +Z, so mirror_x gives the left and right sides.
+body = ellipsoid(at: (0, 0, 0.2), size[0.42, 0.62, 1.15])
+stalk = sweep(from: body.back + front * 0.4, dir: back, len: 0.75, radius[0.3, 0.13])
+tail = ellipsoid(at: stalk.end + back * 0.3, size[0.07, 0.72, 0.5])
+
+# Fork the tail and add the fins.
+notch = ellipsoid(at: tail.back + back * 0.12, size[0.3, 0.36, 0.42])
+tail_fin = carve(tail, notch, k: 0.04)
+dorsal = ellipsoid(at: body.top + back * 0.2 + down * 0.1, size[0.06, 0.36, 0.55])
+belly_fin = ellipsoid(at: body.bottom + back * 0.25 + up * 0.08, size[0.06, 0.22, 0.3])
+fin_l = ellipsoid(at: body.local(0.8, -0.3, 0.2) + right * 0.15, size[0.3, 0.06, 0.2])
+
+# Face: bulging eyes with pupils, and a mouth.
+eye_l = sphere(at: body.local(0.66, 0.28, 0.62), r: 0.13)
+pupil_l = sphere(at: eye_l.center + right * 0.09 + front * 0.07, r: 0.06)
+mouth = ellipsoid(at: body.front + down * 0.14 + back * 0.02, size[0.3, 0.045, 0.16])
+
+fish = blend(body, stalk, k: 0.25) |> blend(tail_fin, k: 0.12) |> blend(dorsal, belly_fin, k: 0.1) |> blend(mirror_x(fin_l), k: 0.08) |> blend(mirror_x(eye_l), k: 0.03) |> carve(mirror_x(pupil_l), mouth, k: 0.02) |> flat_base(y: -0.72)

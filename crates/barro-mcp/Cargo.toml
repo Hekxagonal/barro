@@ -1,0 +1,23 @@
+[package]
+name = "barro-mcp"
+description = "MCP server of Barro: lets an agent model, look at and export organic shapes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+barro-core.workspace = true
+barro-lang.workspace = true
+barro-mesh.workspace = true
+barro-render.workspace = true
+barro-viewer.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+clap.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "io-std"] }
+
+[dev-dependencies]
+serde_json.workspace = true

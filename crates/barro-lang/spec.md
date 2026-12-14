@@ -1,0 +1,65 @@
+# Barro language
+
+A script is a list of `name = expression`. Each name is a part. Shapes are joined smoothly; you never place vertices.
+
+Axes: X right, Y up, Z front (towards the viewer). Units are relative: choose them freely, the real size is given at export.
+
+## Shapes
+
+```
+sphere(at: (0, 1, 0), r: 0.5)
+ellipsoid(at: (0, 1, 0), size[0.4, 0.5, 0.45])        # radii along X, Y, Z
+capsule(from: (0, 0, 0), to: (0, 1, 0), radius[0.3, 0.2])
+sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
+sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
+```
+
+`sweep` is a tube along a smooth curve through the points; `radius[...]` is its profile, spread evenly from start to end (any number of values, or one number). Use it for limbs, tails, bodies, stems. `at` defaults to the origin.
+
+## Operations
+
+```
+blend(a, b, c, k: 0.15)     # smooth union; k is the fillet radius, k: 0 is a hard junction
+carve(a, b, k: 0.03)        # a without b (eye sockets, mouths, holes)
+mirror_x(a)                 # a plus its copy on the other side of X
+flat_base(a, y: 0.05)       # cut flat at height y so the piece sits on the print bed
+a |> blend(b, k: 0.1)       # same as blend(a, b, k: 0.1)
+```
+
+Without `k`, `blend` and `carve` pick a small fillet from the size of the parts. Without `y`, `flat_base` cuts a thin slice off the bottom.
+
+## Anchors
+
+Place parts relative to other parts instead of computing coordinates:
+
+```
+part.top  .bottom  .left  .right  .front  .back    # farthest point of the part on that side
+part.center
+part.local(u, v, w)     # inside the part's box, each from -1 to 1: local(0, 1, 0) is the top
+part.start  .end  .axis(t)     # sweep and capsule only: along the centre line, t from 0 to 1
+```
+
+Directions: `up`, `down`, `left`, `right`, `front`, `back`. Points and numbers do arithmetic: `neck.end + up * 0.35`, `head.local(0.4, 0.2, 0.9)`, `p.x`. A name can also hold a number or a point: `h = 1.2`, `tip = tail.end + back * 0.1`.
+
+## Scene
+
+- Sending a name again replaces that part; everything that uses it follows. Send only what changes.
+- The model is the shape no other part uses. Keep exactly one.
+- `remove(name)` deletes a part nothing uses.
+- A part cannot use itself: give the result a new name.
+- A direction (`up`, `left`, ...) cannot name a part.
+- There is no rotation: an ellipsoid follows the axes; for a slanted limb use `capsule` or `sweep`.
+- `#` starts a comment.
+
+## Example
+
+```
+torso  = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
+neck   = sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
+head   = ellipsoid(at: neck.end + up * 0.35, size[0.4, 0.5, 0.45])
+body   = blend(torso, neck, k: 0.15) |> blend(head, k: 0.1)
+eye_l  = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.08)
+figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
+```
+
+Work from big to small: main masses first, check the views, then junctions and detail.

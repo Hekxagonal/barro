@@ -77,3 +77,206 @@ fn every_vertex_has_a_part() {
     assert!(mesh.parts.contains(&0));
     assert!(mesh.parts.contains(&1));
 }
+
+mod export {
+    use barro_mesh::export::{encode, Format};
+    use barro_mesh::{extract, MeshOptions};
+    use barro_sdf::{Node, Program, Vec3};
+
+    /// 1 wide, 2 tall, 1.5 deep.
+    fn egg() -> barro_mesh::Mesh {
+        let program = Program::compile(&Node::ellipsoid(
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(0.5, 1.0, 0.75),
+            0,
+        ));
+        extract(&program, MeshOptions { resolution: 48 })
+    }
+
+    fn f32_at(bytes: &[u8], offset: usize) -> f32 {
+        f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+
+    #[test]
+    fn stl_is_in_millimetres_with_z_up_on_the_bed() {
+        let mesh = egg();
+        let (bytes, size) = encode(&mesh, Format::Stl, 80.0).unwrap();
+        let triangles = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+        assert_eq!(triangles, mesh.triangle_count());
+        assert_eq!(bytes.len(), 84 + triangles * 50);
+        assert_eq!(size[2], 80.0);
+        assert!(
+            (size[0] - 40.0).abs() < 1.0 && (size[1] - 60.0).abs() < 1.0,
+            "{size:?}"
+        );
+
+        let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for t in 0..triangles {
+            let base = 84 + t * 50;
+            let normal = [0, 4, 8].map(|o| f32_at(&bytes, base + o));
+            assert!((normal.iter().map(|c| c * c).sum::<f32>() - 1.0).abs() < 1e-3);
+            for vertex in 0..3 {
+                for axis in 0..3 {
+                    let v = f32_at(&bytes, base + 12 + vertex * 12 + axis * 4);
+                    min[axis] = min[axis].min(v);
+                    max[axis] = max[axis].max(v);
+                }
+            }
+        }
+        assert!(
+            min[2].abs() < 1e-4 && (max[2] - 80.0).abs() < 1e-3,
+            "sits on z = 0, 80 mm tall"
+        );
+        assert!((max[0] - min[0] - 40.0).abs() < 1.0, "X stays the width");
+        assert!((max[1] - min[1] - 60.0).abs() < 1.0, "the depth goes to Y");
+    }
+
+    #[test]
+    fn obj_keeps_y_up_and_lists_every_face() {
+        let mesh = egg();
+        let (bytes, _) = encode(&mesh, Format::Obj, 80.0).unwrap();
+        let text = String::from_utf8(bytes).unwrap();
+        let count = |prefix: &str| text.lines().filter(|l| l.starts_with(prefix)).count();
+        assert_eq!(count("v "), mesh.positions.len());
+        assert_eq!(count("vn "), mesh.positions.len());
+        assert_eq!(count("f "), mesh.triangle_count());
+        let ys: Vec<f32> = text
+            .lines()
+            .filter(|l| l.starts_with("v "))
+            .map(|l| l.split(' ').nth(2).unwrap().parse().unwrap())
+            .collect();
+        let (low, high) = ys
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(*y), h.max(*y)));
+        assert!((high - low - 80.0).abs() < 1e-2);
+    }
+
+    #[test]
+    fn glb_is_a_valid_container_in_metres() {
+        let mesh = egg();
+        let (bytes, _) = encode(&mesh, Format::Glb, 80.0).unwrap();
+        assert_eq!(&bytes[..4], b"glTF");
+        let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
+        assert_eq!(u32_at(8), bytes.len());
+        let json_len = u32_at(12);
+        assert_eq!(json_len % 4, 0);
+        assert_eq!(&bytes[16..20], b"JSON");
+        let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        let bin_len = u32_at(20 + json_len);
+        assert_eq!(&bytes[24 + json_len..28 + json_len], b"BIN\0");
+        assert_eq!(28 + json_len + bin_len, bytes.len());
+        assert_eq!(json["buffers"][0]["byteLength"], bin_len);
+        assert_eq!(json["accessors"][0]["count"], mesh.positions.len());
+        assert_eq!(json["accessors"][2]["count"], mesh.indices.len());
+        let height = json["accessors"][0]["max"][1].as_f64().unwrap()
+            - json["accessors"][0]["min"][1].as_f64().unwrap();
+        assert!((height - 0.08).abs() < 1e-5, "{height}");
+    }
+
+    #[test]
+    fn three_mf_is_a_zip_with_the_model_in_millimetres() {
+        let mesh = egg();
+        let (bytes, _) = encode(&mesh, Format::ThreeMf, 80.0).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        for name in ["[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"] {
+            assert!(archive.by_name(name).is_ok(), "{name} is missing");
+        }
+        let mut model = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("3D/3dmodel.model").unwrap(),
+            &mut model,
+        )
+        .unwrap();
+        assert!(model.contains("unit=\"millimeter\""));
+        assert_eq!(model.matches("<vertex ").count(), mesh.positions.len());
+        assert_eq!(model.matches("<triangle ").count(), mesh.triangle_count());
+    }
+
+    #[test]
+    fn bad_input_is_refused() {
+        assert!(encode(&barro_mesh::Mesh::default(), Format::Stl, 80.0).is_err());
+        assert!(encode(&egg(), Format::Stl, 0.0).is_err());
+        assert_eq!(Format::from_extension("3MF"), Some(Format::ThreeMf));
+        assert_eq!(Format::from_extension("ply"), None);
+    }
+}
+
+#[test]
+fn every_shape_of_the_language_meshes_watertight() {
+    let node = Node::flat_base(
+        Node::carve(
+            Node::blend(
+                Node::sweep(
+                    vec![
+                        (Vec3::new(0.0, 0.0, 0.0), 0.5),
+                        (Vec3::new(0.1, 0.8, 0.0), 0.6),
+                        (Vec3::new(0.0, 1.6, 0.2), 0.3),
+                    ],
+                    0,
+                ),
+                Node::capsule(
+                    Vec3::new(0.3, 0.8, 0.0),
+                    Vec3::new(1.2, 1.0, 0.0),
+                    0.2,
+                    0.08,
+                    1,
+                ),
+                0.15,
+            ),
+            Node::sphere(Vec3::new(0.0, 1.0, 0.6), 0.25, 2),
+            0.05,
+        ),
+        -0.3,
+    );
+    let node = Node::blend(node.clone(), node.mirrored_x(), 0.0);
+    let program = Program::compile(&node);
+    for resolution in [48, 128] {
+        let mesh = extract(&program, MeshOptions { resolution });
+        assert!(mesh.is_watertight(), "resolution {resolution}");
+        assert!(
+            mesh.parts.contains(&2),
+            "the cavity is tagged with the carving part"
+        );
+    }
+}
+
+#[test]
+fn edge_defects_tell_a_hole_from_a_pinch() {
+    // Two tetrahedra, both closed and facing out.
+    let tetra = |v: [u32; 4]| {
+        let [a, b, c, d] = v;
+        vec![a, c, b, a, b, d, b, c, d, c, a, d]
+    };
+    let mut mesh = barro_mesh::Mesh {
+        positions: vec![[0.0; 3]; 6],
+        normals: vec![[0.0, 1.0, 0.0]; 6],
+        parts: vec![0; 6],
+        indices: tetra([0, 1, 2, 3]),
+    };
+    assert_eq!(mesh.edge_defects(), (0, 0));
+    assert!(mesh.is_watertight());
+
+    // A second one that shares the edge 0-1: closed, but pinched there.
+    mesh.indices.extend(tetra([1, 0, 4, 5]));
+    assert_eq!(mesh.edge_defects(), (0, 1));
+    assert!(!mesh.is_watertight());
+
+    // Without one face there is a hole with three edges around it.
+    mesh.indices.truncate(9);
+    assert_eq!(mesh.edge_defects(), (3, 0));
+}
+
+#[test]
+fn a_shifted_grid_gives_the_same_shape() {
+    let program = Program::compile(&Node::sphere(Vec3::ZERO, 1.0, 0));
+    let options = MeshOptions { resolution: 40 };
+    let sphere = 4.0 / 3.0 * std::f64::consts::PI;
+    for shift in [Vec3::ZERO, Vec3::splat(0.37), Vec3::new(0.9, 0.1, 0.5)] {
+        let mesh = barro_mesh::extract_shifted(&program, options, shift);
+        assert!(mesh.is_watertight(), "{shift}");
+        assert!(
+            (mesh.signed_volume() - sphere).abs() < 0.03 * sphere,
+            "{shift}"
+        );
+    }
+}

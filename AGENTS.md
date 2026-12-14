@@ -28,9 +28,14 @@ cargo fmt --all --check
 
 A change to the viewer page is also checked in a browser: `cargo run -p barro-cli -- run examples/two-spheres.barro --viewer --watch`.
 
+A change to the language is also made in `crates/barro-lang/spec.md`: that file is what the agent reads (it goes into the MCP server's instructions and `barro spec`), and a test builds its examples.
+
+A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests/stdio.rs` talks to the real binary. The server never writes to standard output outside the protocol: messages for people go to standard error.
+
 ## Rules from the plan
 
 - `barro-core` knows nothing about MCP, the CLI or the viewer. The viewer only listens to the core's events and is read-only.
 - The renderer and the mesher read the SDF graph; they do not know the language.
 - An error message says what to fix and where (line and part), with an example or a suggestion.
+- The MCP server only writes inside its output folder, whatever file name it is asked for.
 - Nothing enters this repository only because the sister project (rig, UV, textures, animation) might need it.

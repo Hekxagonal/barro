@@ -4,18 +4,43 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md).
 
-## Status: phase 0 (foundation and viewer)
+## Status: phase 1 (language, export and MCP)
 
 What exists:
 
-- `sphere`, `ellipsoid` and `blend` (smooth union), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base` and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- an MCP server with three tools: `eval`, `view` and `export`;
+- export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres;
 - CPU render to a PNG with four views (front, side, three-quarter and top);
 - meshing with Surface Nets;
 - a live viewer in the browser, with colour by part, a log of every eval and a watch mode.
 
-Not there yet: the MCP server, `sweep`, `carve`, relative anchors and mesh export (phase 1).
+Both examples below were modelled through the MCP tools, looking at the views between steps: [examples/mushroom.barro](examples/mushroom.barro) and [examples/fish.barro](examples/fish.barro).
 
-## Usage
+| | |
+| --- | --- |
+| ![Four views of the mushroom](docs/img/mushroom.png) | ![Four views of the fish](docs/img/fish.png) |
+
+Not there yet: printability checks (thin walls, overhangs), cut planes and sections, a grammar file for constrained generation, rotation of parts.
+
+## With an agent (MCP)
+
+Build the server and register it in your MCP client as a stdio server:
+
+```
+cargo build --release -p barro-mcp
+claude mcp add barro -- /path/to/barro/target/release/barro-mcp --viewer
+```
+
+The server carries the language reference in its instructions, so the agent needs nothing else. Ask for a shape and a height.
+
+- `eval` runs a script on the scene. Errors say the line, the part and how to fix, and change nothing.
+- `view` returns one image with the four views.
+- `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+
+Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
+
+## From the command line
 
 Needs a recent Rust (tested on 1.99).
 
@@ -25,26 +50,31 @@ cargo run --release -p barro-cli -- run examples/two-spheres.barro --viewer --wa
 
 Open the address it prints (`http://localhost:7777`) and edit the file: the page updates when you save. `--open` opens the browser for you and `--port` changes the port.
 
-To write only the image:
+To write the image and a mesh ready for a slicer:
 
 ```
-cargo run --release -p barro-cli -- run examples/figure.barro --view figure.png
+cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-## The language, so far
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part.
+
+## The language
 
 ```
-# X to the right, Y up, Z to the front
-body   = ellipsoid(at: (0, 0.75, 0), size[0.55, 0.75, 0.5])
-head   = sphere(at: (0, 1.85, 0.05), r: 0.42)
-figure = blend(body, head, k: 0.25)
+torso  = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
+neck   = sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
+head   = ellipsoid(at: neck.end + up * 0.35, size[0.4, 0.5, 0.45])
+body   = blend(torso, neck, k: 0.15) |> blend(head, k: 0.1)
+eye_l  = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.08)
+figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 ```
 
 - Each `name = ...` creates a part. Defining the same name again replaces the definition and recomputes what depends on it.
 - The model is the part no other part uses.
-- `blend(a, b, ..., k: 0.2)` is the smooth union; `k` is the fillet radius, and `k: 0` gives a hard junction. Without `k`, it is a quarter of the thinnest part.
-- `a |> blend(b)` is the same as `blend(a, b)`.
-- `size[rx, ry, rz]` are the three radii of the ellipsoid.
+- Parts are placed relative to each other, not by computed coordinates.
+- X is to the right, Y is up and Z is to the front. Units are relative; the real size is given at export.
+
+The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.md), also printed by `barro spec`.
 
 ## Crates
 
@@ -53,10 +83,11 @@ figure = blend(body, head, k: 0.25)
 | `barro-sdf` | primitives, `smin` and the stack bytecode that evaluates the field |
 | `barro-lang` | parser, AST and the construction of the SDF graph, with its errors |
 | `barro-core` | scene, revisions, rollback and the event channel |
-| `barro-mesh` | Surface Nets |
+| `barro-mesh` | Surface Nets and the export to STL, 3MF, GLB and OBJ |
 | `barro-render` | raymarching on the CPU |
 | `barro-viewer` | local, read-only page that listens to the core's events |
 | `barro-cli` | the `barro` command |
+| `barro-mcp` | the MCP server, over stdio |
 
 ## Development
 

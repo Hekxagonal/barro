@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "barro-viewer",
+      "runtimeExecutable": "cargo",
+      "runtimeArgs": ["run", "-p", "barro-cli", "--", "run", "examples/fish.barro", "--viewer", "--watch", "--port", "7777"],
+      "port": 7777
+    }
+  ]
+}

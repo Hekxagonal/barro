@@ -1,0 +1,469 @@
+//! MCP server of Barro, over stdio.
+//!
+//! Three tools: `eval` changes the scene, `view` shows it and `export` writes
+//! the mesh. Standard output belongs to the protocol: nothing else is ever
+//! printed there.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use barro_core::{Engine, Revision};
+use barro_lang::Diagnostic;
+use barro_mesh::export::{export, ExportOptions, Format};
+use barro_render::{render_grid_png, RenderOptions};
+use barro_viewer::{ViewerOptions, DEFAULT_PORT};
+use base64::Engine as _;
+use clap::Parser;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::{tool, tool_handler, tool_router, ServerHandler, ServiceExt};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// MCP server of Barro: an agent models organic shapes, looks at them and
+/// exports them for 3D printing.
+#[derive(Parser)]
+#[command(name = "barro-mcp", version)]
+struct Cli {
+    /// Folder for exported files and the saved scene [default: a new folder in the temp directory]
+    #[arg(long, value_name = "DIR")]
+    out_dir: Option<PathBuf>,
+    /// Also opens the live viewer on a local page
+    #[arg(long)]
+    viewer: bool,
+    /// Port of the viewer
+    #[arg(long, default_value_t = DEFAULT_PORT, requires = "viewer")]
+    port: u16,
+}
+
+const INTRO: &str = "\
+Barro models organic shapes for 3D printing. You describe the model as named parts joined smoothly; the engine turns it into a closed, printable mesh.
+
+How to work:
+1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
+2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on.
+3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail.
+4. `export` when it looks right, giving the real height in millimetres.
+
+An error changes nothing in the scene: fix what it says and send again.
+
+Limits to tell the user about when they matter:
+- Exported files and the saved scene are written to a folder on the machine where this server runs. If you cannot read files there, give the user the path instead of promising the file.
+- The live viewer, when enabled, is a page served only to the machine where this server runs.
+- Colours, textures, rigging and animation are out of scope: the output is one solid shape.
+
+";
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct EvalParams {
+    /// Script in the Barro language: one `name = expression` per line.
+    script: String,
+    /// Replace the whole scene by this script instead of adding to it. Default false.
+    #[serde(default)]
+    replace: bool,
+    /// Also return the image of the four views, as `view` does. Default false.
+    #[serde(default)]
+    view: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ViewParams {
+    /// Show only this part instead of the whole model.
+    #[serde(default)]
+    part: Option<String>,
+    /// Side of each of the four views, in pixels (128 to 1024). Default 384.
+    #[serde(default)]
+    size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ExportParams {
+    /// File format: "stl" or "3mf" for printing (millimetres, Z up, sitting on the bed), "glb" or "obj" for other 3D programs (Y up).
+    format: String,
+    /// Height of the piece in millimetres. Width and depth follow.
+    height_mm: f32,
+    /// File name without extension. Default: the name of the model.
+    #[serde(default)]
+    name: Option<String>,
+    /// Export only this part instead of the whole model.
+    #[serde(default)]
+    part: Option<String>,
+    /// Mesh detail: grid cells along the longest side (32 to 512). Default 200.
+    #[serde(default)]
+    resolution: Option<u32>,
+}
+
+struct State {
+    engine: Engine,
+    /// Told the agent where the viewer is yet?
+    viewer_announced: bool,
+}
+
+#[derive(Clone)]
+struct Barro {
+    state: Arc<Mutex<State>>,
+    out_dir: Arc<PathBuf>,
+    viewer_url: Option<Arc<String>>,
+}
+
+fn text(result: impl Into<String>) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(result)])
+}
+
+fn failure(result: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(result)])
+}
+
+/// One diagnostic in a few plain lines: where, what, how to fix.
+fn describe(diagnostic: &Diagnostic) -> String {
+    let mut place = Vec::new();
+    if let Some(line) = diagnostic.line {
+        place.push(format!("line {line}"));
+    }
+    if let Some(part) = &diagnostic.part {
+        place.push(format!("part `{part}`"));
+    }
+    let kind = match diagnostic.severity {
+        barro_lang::Severity::Error => "error",
+        barro_lang::Severity::Warning => "warning",
+    };
+    let mut out = if place.is_empty() {
+        format!("{kind}: {}", diagnostic.message)
+    } else {
+        format!("{kind} ({}): {}", place.join(", "), diagnostic.message)
+    };
+    if let Some(help) = &diagnostic.help {
+        out += &format!("\n  fix: {help}");
+    }
+    out
+}
+
+fn describe_revision(revision: &Revision) -> String {
+    let mut out = format!("revision {}: ", revision.id);
+    out += &match revision.roots.as_slice() {
+        [] => "the scene has no shape".to_string(),
+        [one] => format!("model `{one}`"),
+        many => format!("{} separate shapes, no single model", many.len()),
+    };
+    if let Some(program) = &revision.program {
+        let bounds = program.bounds();
+        let size = bounds.size();
+        out += &format!(
+            "\nsize: about {:.2} wide (X), {:.2} tall (Y), {:.2} deep (Z); y from {:.2} to {:.2}",
+            size.x, size.y, size.z, bounds.min.y, bounds.max.y
+        );
+    }
+    out += &format!("\nparts: {}", revision.parts.join(", "));
+    for warning in &revision.warnings {
+        out += "\n";
+        out += &describe(warning);
+    }
+    out
+}
+
+/// Says in a few words whether the mesh is ready to slice.
+fn closure(report: &barro_mesh::export::Report) -> String {
+    if report.open_edges > 0 {
+        format!(
+            "NOT watertight: {} open edges, a slicer may refuse it",
+            report.open_edges
+        )
+    } else if report.pinched_edges > 0 {
+        format!(
+            "closed, but the surface touches itself along {} edges",
+            report.pinched_edges
+        )
+    } else {
+        "watertight".to_string()
+    }
+}
+
+/// A file name that stays inside the output folder whatever was asked.
+fn safe_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    if cleaned.chars().all(|c| c == '_') {
+        "model".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn grid_image(revision: &Revision, part: Option<&str>, size: u32) -> Result<Vec<u8>, String> {
+    let program = revision
+        .program_of(part)
+        .map_err(|diagnostic| describe(&diagnostic))?;
+    Ok(render_grid_png(
+        &program,
+        RenderOptions {
+            size,
+            supersample: 2,
+        },
+    ))
+}
+
+const GRID_LEGEND: &str = "views: front (top left), right side (top right), three-quarter (bottom left), top (bottom right). All four at the same scale. Y is up; in the front view +X is to the right.";
+
+fn image(png: &[u8]) -> ContentBlock {
+    ContentBlock::image(
+        base64::engine::general_purpose::STANDARD.encode(png),
+        "image/png",
+    )
+}
+
+/// Runs heavy work off the async threads; a panic becomes an error result.
+async fn blocking(work: impl FnOnce() -> CallToolResult + Send + 'static) -> CallToolResult {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(e) => failure(format!("internal error: {e}")),
+    }
+}
+
+#[tool_router]
+impl Barro {
+    #[tool(
+        description = "Runs a script on the scene: defines new parts, redefines existing ones (everything that uses them follows) or removes them with `remove(name)`. All or nothing: on an error the scene does not change and the answer says what to fix. Send only the parts that change."
+    )]
+    async fn eval(&self, Parameters(params): Parameters<EvalParams>) -> CallToolResult {
+        let this = self.clone();
+        blocking(move || {
+            let (result, announce) = {
+                let mut state = this.state.lock().unwrap_or_else(|e| e.into_inner());
+                let result = if params.replace {
+                    state.engine.load(&params.script)
+                } else {
+                    state.engine.eval(&params.script)
+                };
+                let announce = result.is_ok() && !state.viewer_announced;
+                state.viewer_announced |= announce;
+                (result, announce)
+            };
+            let revision = match result {
+                Ok(revision) => revision,
+                Err(errors) => {
+                    let mut out: Vec<String> = errors.iter().map(describe).collect();
+                    out.push("the scene did not change".to_string());
+                    return failure(out.join("\n"));
+                }
+            };
+            let mut out = describe_revision(&revision);
+            let scene = this.out_dir.join("scene.barro");
+            if let Err(e) = std::fs::write(&scene, &revision.scene) {
+                out += &format!("\nwarning: could not save the scene to {}: {e}", scene.display());
+            }
+            if let (true, Some(url)) = (announce, &this.viewer_url) {
+                out += &format!(
+                    "\nlive viewer: {url} (a page only reachable from the machine where this server runs; tell the user)"
+                );
+            }
+            if !params.view || revision.program.is_none() {
+                return text(out);
+            }
+            match grid_image(&revision, None, 384) {
+                Ok(png) => CallToolResult::success(vec![
+                    ContentBlock::text(format!("{out}\n{GRID_LEGEND}")),
+                    image(&png),
+                ]),
+                Err(e) => text(format!("{out}\n{e}")),
+            }
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `part` shows a single part instead.",
+        annotations(read_only_hint = true)
+    )]
+    async fn view(&self, Parameters(params): Parameters<ViewParams>) -> CallToolResult {
+        let Some(revision) = self.current() else {
+            return failure("error: the scene is empty\n  fix: define a part first with `eval`");
+        };
+        let size = params.size.unwrap_or(384).clamp(128, 1024);
+        blocking(
+            move || match grid_image(&revision, params.part.as_deref(), size) {
+                Ok(png) => {
+                    let what = match &params.part {
+                        Some(part) => format!("part `{part}`"),
+                        None => format!("revision {}", revision.id),
+                    };
+                    CallToolResult::success(vec![
+                        ContentBlock::text(format!("{what}. {GRID_LEGEND}")),
+                        image(&png),
+                    ])
+                }
+                Err(e) => failure(e),
+            },
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer."
+    )]
+    async fn export(&self, Parameters(params): Parameters<ExportParams>) -> CallToolResult {
+        let Some(revision) = self.current() else {
+            return failure("error: the scene is empty\n  fix: define a part first with `eval`");
+        };
+        let Some(format) = Format::from_extension(params.format.trim().trim_start_matches('.'))
+        else {
+            return failure(format!(
+                "error: unknown format `{}`\n  fix: use \"stl\", \"3mf\", \"glb\" or \"obj\"",
+                params.format
+            ));
+        };
+        if !(params.height_mm.is_finite() && params.height_mm > 0.0 && params.height_mm <= 2000.0) {
+            return failure(format!(
+                "error: `height_mm` must be between 0 and 2000, got {}\n  fix: give the height of the printed piece, such as 80",
+                params.height_mm
+            ));
+        }
+        let name = params
+            .name
+            .clone()
+            .or_else(|| params.part.clone())
+            .or_else(|| revision.roots.first().cloned())
+            .unwrap_or_default();
+        let path = self
+            .out_dir
+            .join(format!("{}.{}", safe_name(&name), format.extension()));
+        let options = ExportOptions {
+            format,
+            height_mm: params.height_mm,
+            resolution: params.resolution.unwrap_or(200).clamp(32, 512),
+        };
+        blocking(move || {
+            let program = match revision.program_of(params.part.as_deref()) {
+                Ok(program) => program,
+                Err(diagnostic) => return failure(describe(&diagnostic)),
+            };
+            match export(&program, &path, options) {
+                Ok(report) => {
+                    let mut out = format!(
+                        "wrote {}\nsize: {:.1} x {:.1} x {:.1} mm (width, depth, height)\n{} triangles, {} bytes, {}",
+                        path.display(),
+                        report.size_mm[0],
+                        report.size_mm[1],
+                        report.size_mm[2],
+                        report.triangles,
+                        report.bytes,
+                        closure(&report)
+                    );
+                    if report.open_edges > 0 {
+                        out += "\n  fix: export again with a higher `resolution`, or thicken the thinnest parts";
+                    } else if report.pinched_edges > 0 {
+                        out += "\n  fix: slicers usually repair this; another `resolution` usually removes it";
+                    }
+                    if revision.roots.len() > 1 && params.part.is_none() {
+                        out += &format!(
+                            "\nwarning: the file holds {} separate shapes; join them with `blend` for one piece",
+                            revision.roots.len()
+                        );
+                    }
+                    text(out)
+                }
+                Err(e) => failure(format!("error: could not export to {}: {e}", path.display())),
+            }
+        })
+        .await
+    }
+}
+
+impl Barro {
+    fn current(&self) -> Option<Arc<Revision>> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.engine.current().cloned()
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for Barro {
+    fn get_info(&self) -> ServerConfig {
+        let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(format!("{INTRO}{}", barro_lang::SPEC));
+        info.server_info.name = "barro".to_string();
+        info.server_info.version = env!("CARGO_PKG_VERSION").to_string();
+        info
+    }
+}
+
+fn session_dir() -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    std::env::temp_dir()
+        .join("barro")
+        .join(format!("session-{stamp}"))
+}
+
+fn prepare(dir: &Path) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    // Not `canonicalize`: on Windows it gives `\\?\` paths, which people and
+    // other programs trip on.
+    std::path::absolute(dir)
+}
+
+#[tokio::main]
+async fn main() -> std::process::ExitCode {
+    let cli = Cli::parse();
+    let requested = cli.out_dir.unwrap_or_else(session_dir);
+    let out_dir = match prepare(&requested) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!(
+                "error: could not use the folder {}: {e}",
+                requested.display()
+            );
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let engine = Engine::new();
+    let viewer_url = if cli.viewer {
+        let options = ViewerOptions {
+            port: cli.port,
+            ..ViewerOptions::default()
+        };
+        match barro_viewer::start(engine.subscribe(), options).await {
+            Ok(viewer) => Some(Arc::new(viewer.url())),
+            Err(e) => {
+                eprintln!(
+                    "error: could not open the viewer on port {}: {e}. Try another one with --port",
+                    cli.port
+                );
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    eprintln!("barro-mcp: files go to {}", out_dir.display());
+
+    let server = Barro {
+        state: Arc::new(Mutex::new(State {
+            engine,
+            viewer_announced: false,
+        })),
+        out_dir: Arc::new(out_dir),
+        viewer_url,
+    };
+    let running = match server.serve(rmcp::transport::stdio()).await {
+        Ok(running) => running,
+        Err(e) => {
+            eprintln!("error: could not start the MCP server: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = running.waiting().await {
+        eprintln!("error: the MCP server stopped: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}

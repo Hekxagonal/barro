@@ -8,6 +8,7 @@ members = [
     "crates/barro-core",
     "crates/barro-viewer",
     "crates/barro-cli",
+    "crates/barro-mcp",
 ]
 
 [workspace.package]
@@ -38,6 +39,10 @@ rust-embed = "8"
 clap = { version = "4", features = ["derive"] }
 notify = "8"
 proptest = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
+schemars = "1"
+base64 = "0.23"
 
 # The SDF evaluator is the hot loop of everything; even debug builds need it fast
 # enough for the viewer to be usable.

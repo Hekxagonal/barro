@@ -4,6 +4,8 @@
 //! The mesh only appears at the end of the pipeline; nothing upstream knows
 //! about triangles.
 
+pub mod export;
+
 use std::collections::HashMap;
 
 use barro_sdf::{PartId, Program, Vec3, Vec3A};
@@ -39,6 +41,16 @@ const MAX_SAMPLES_PER_AXIS: u32 = 1024;
 
 /// Extracts the zero level set of `program` with Surface Nets.
 pub fn extract(program: &Program, options: MeshOptions) -> Mesh {
+    extract_shifted(program, options, Vec3::ZERO)
+}
+
+/// Like [`extract`], with the sampling grid moved by `shift` of a cell
+/// (0 to 1) along each axis.
+///
+/// Surface Nets leaves an edge shared by four faces where two sheets of the
+/// surface pinch inside one cell. Where that happens depends on how the grid
+/// falls on the model, so sampling again a fraction of a cell away removes it.
+pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> Mesh {
     let bounds = program.bounds();
     let longest = bounds.size().max_element();
     if program.is_empty() || !longest.is_finite() || longest <= 0.0 {
@@ -50,13 +62,15 @@ pub fn extract(program: &Program, options: MeshOptions) -> Mesh {
     // Two cells of margin on every side: Surface Nets needs the surface to
     // stay strictly inside the sampled volume to close the mesh.
     let margin = 2.0 * cell;
-    let origin = bounds.min - Vec3::splat(margin);
-    let extent = bounds.size() + Vec3::splat(2.0 * margin);
+    let origin = bounds.min - (Vec3::splat(margin) + shift.clamp(Vec3::ZERO, Vec3::ONE) * cell);
+    let extent = bounds.size() + Vec3::splat(2.0 * margin + cell);
     let dims = (extent / cell).ceil().as_uvec3() + 1;
     let dims = dims.min(glam::UVec3::splat(MAX_SAMPLES_PER_AXIS));
     let (nx, ny, nz) = (dims.x as usize, dims.y as usize, dims.z as usize);
 
     // Sample the field, one Z slab per task.
+    // Surface Nets only reads the values of the cells the surface crosses.
+    let band = 3.0 * cell;
     let origin_a = Vec3A::from(origin);
     let mut field = vec![0.0f32; nx * ny * nz];
     field
@@ -66,7 +80,7 @@ pub fn extract(program: &Program, options: MeshOptions) -> Mesh {
             for y in 0..ny {
                 for x in 0..nx {
                     let p = origin_a + Vec3A::new(x as f32, y as f32, z as f32) * cell;
-                    slab[x + nx * y] = program.eval(p);
+                    slab[x + nx * y] = program.eval_near(p, band);
                 }
             }
         });
@@ -139,21 +153,36 @@ impl Mesh {
     /// True when the mesh is a closed, consistently oriented 2-manifold: every
     /// edge is used by exactly two triangles, once in each direction.
     pub fn is_watertight(&self) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
-        let mut uses: HashMap<(u32, u32), u32> = HashMap::new();
+        !self.is_empty() && self.edge_defects() == (0, 0)
+    }
+
+    /// Edges that keep the mesh from being a clean closed surface, as
+    /// (open, pinched). An open edge has a face on one side only, or faces
+    /// that disagree on which side is out: the mesh has a hole. A pinched
+    /// edge is shared by four or more faces that do agree: the surface is
+    /// closed but touches itself along that edge.
+    pub fn edge_defects(&self) -> (usize, usize) {
+        let mut edges: HashMap<(u32, u32), (u32, i32)> = HashMap::new();
+        let mut open = 0;
         for t in self.indices.as_chunks::<3>().0 {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 if a == b {
-                    return false;
+                    open += 1;
+                    continue;
                 }
-                let key = (a.min(b), a.max(b));
-                *edges.entry(key).or_default() += if a < b { 1 } else { -1 };
-                *uses.entry(key).or_default() += 1;
+                let entry = edges.entry((a.min(b), a.max(b))).or_default();
+                entry.0 += 1;
+                entry.1 += if a < b { 1 } else { -1 };
             }
         }
-        uses.values().all(|&n| n == 2) && edges.values().all(|&n| n == 0)
+        let mut pinched = 0;
+        for (uses, balance) in edges.values() {
+            if *balance != 0 || uses % 2 == 1 {
+                open += 1;
+            } else if *uses > 2 {
+                pinched += 1;
+            }
+        }
+        (open, pinched)
     }
 }

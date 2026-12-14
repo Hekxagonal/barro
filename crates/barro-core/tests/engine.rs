@@ -142,3 +142,66 @@ fn same_script_gives_the_same_field() {
         assert_eq!(a.eval(p).to_bits(), b.eval(p).to_bits());
     }
 }
+
+#[test]
+fn remove_deletes_unused_parts_and_refuses_used_ones() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    let r = engine
+        .eval("extra = sphere(at: (0, 3, 0), r: 0.2)")
+        .unwrap();
+    assert_eq!(r.roots, ["both", "extra"]);
+    assert_eq!(r.warnings.len(), 1);
+
+    let r = engine.eval("remove(extra)").unwrap();
+    assert_eq!(r.parts, ["a", "b", "both"]);
+    assert!(r.warnings.is_empty());
+
+    let errors = engine.eval("remove(a)").unwrap_err();
+    assert_eq!(errors[0].message, "cannot remove `a`: `both` uses it");
+    let errors = engine.eval("remove(nope)").unwrap_err();
+    assert_eq!(
+        errors[0].message,
+        "cannot remove `nope`: there is no such part"
+    );
+    assert_eq!(engine.current().unwrap().parts, ["a", "b", "both"]);
+
+    // A part and what uses it can go together, and a name can be reused after.
+    let r = engine
+        .eval("remove(both, a)\na = sphere(r: 0.3)\nc = blend(a, b)")
+        .unwrap();
+    assert_eq!(r.parts, ["b", "a", "c"]);
+}
+
+#[test]
+fn program_of_gives_the_model_or_one_part() {
+    let mut engine = Engine::new();
+    let empty = engine.eval("h = 2").unwrap();
+    assert!(empty
+        .program_of(None)
+        .unwrap_err()
+        .message
+        .contains("no shape yet"));
+    assert!(empty
+        .program_of(Some("h"))
+        .unwrap_err()
+        .message
+        .contains("not a shape"));
+
+    let r = engine.eval(SCENE).unwrap();
+    let far = Vec3A::new(0.9, 0.1, 0.0);
+    assert!(
+        r.program_of(None).unwrap().eval(far) < 0.0,
+        "inside `b`, so inside the model"
+    );
+    assert!(
+        r.program_of(Some("a")).unwrap().eval(far) > 0.0,
+        "but outside `a` alone"
+    );
+    assert!(r
+        .program_of(Some("zz"))
+        .unwrap_err()
+        .help
+        .unwrap()
+        .contains("a, b, both"));
+}
