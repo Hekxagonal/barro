@@ -1217,19 +1217,32 @@ impl<'a> Builder<'a> {
             Some(value) => self.number(value, def).map(|n| Some((n, value))),
             None => Some(None),
         };
-        let (shape, (from, to), radius, amount) = (shape?, ends?, radius?, amount?);
+        let (shape, (from, to), mut radius, amount) = (shape?, ends?, radius?, amount?);
+        let reach = shape.frame.bounds.size().max_element();
         let amount = match amount {
             None => 0.25 * radius,
             Some((amount, value)) => {
-                let problem = if amount == 0.0 || (amount < 0.0 && brush != Brush::Inflate) {
+                let problem = if amount == 0.0 {
                     Some((
-                        format!("`by` must be greater than zero ({amount})"),
-                        "`by` is how far the surface moves at the stroke; only `inflate` takes a negative one, for a dent".to_string(),
+                        "`by` cannot be zero: the brush would change nothing".to_string(),
+                        format!("leave `by` out to move the surface by a quarter of `r`, or write `by: {:.3}`", 0.25 * radius),
                     ))
-                } else if amount.abs() > 0.4 * radius + 1e-6 {
+                } else if amount < 0.0 && brush != Brush::Inflate {
+                    // What the brush does already has a direction: say which,
+                    // and which brush goes the other way.
+                    let (does, other) = match brush {
+                        Brush::Crease => ("already sinks the surface", "; for a ridge use `pinch`"),
+                        Brush::Pinch => ("raises the surface", "; for a groove use `crease`"),
+                        _ => ("presses the surface in", ""),
+                    };
                     Some((
-                        format!("moving the surface by {amount} is too much for a brush of radius {radius}"),
-                        format!("use `by: {:.3}` at most, or a wider brush", 0.4 * radius),
+                        format!("`by` cannot be negative for `{kind}` ({amount})"),
+                        format!("`{kind}` {does}: write `by: {}`{other}", -amount),
+                    ))
+                } else if amount.abs() > 0.15 * reach {
+                    Some((
+                        format!("moving the surface by {amount} is too much for a shape {reach:.2} across"),
+                        format!("use `by: {:.3}` at most; for more, `blend` or `carve` a shape of its own", 0.15 * reach),
                     ))
                 } else {
                     None
@@ -1237,6 +1250,23 @@ impl<'a> Builder<'a> {
                 if let Some((message, help)) = problem {
                     self.error(def, &value.span, Diagnostic::error(message).help(help));
                     return None;
+                }
+                if amount.abs() > 0.4 * radius + 1e-6 {
+                    // Steeper than this the surface would fold: the brush is
+                    // made as wide as its depth needs, and says so.
+                    let wide = amount.abs() / 0.4;
+                    self.warn(
+                        def,
+                        &value.span,
+                        Diagnostic::warning(format!(
+                            "the brush was widened from `r: {radius}` to `r: {wide:.3}`: it cannot move the surface by more than 0.4 of its radius"
+                        ))
+                        .help(format!(
+                            "to keep it {radius} wide, use `by: {:.3}` at most",
+                            0.4 * radius
+                        )),
+                    );
+                    radius = wide;
                 }
                 amount
             }

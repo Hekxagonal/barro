@@ -423,6 +423,17 @@ rock = sphere(at: (3, 0, 0), r: 1)
         });
         assert!(changed, "`{line}` left the shape as it was");
     }
+    // And the face made of brushes, one over the other.
+    let face = barro_lang::SPEC
+        .split("## Sculpting")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .nth(3)
+        .unwrap();
+    let m = model(face);
+    assert_eq!(m.roots, ["face"]);
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
 }
 
 #[test]
@@ -507,10 +518,15 @@ fn deformations_say_how_to_fix() {
     assert!(with(tail, "twist(angle: 30)").contains("takes one shape, got 0"));
     assert!(with(head, "crease(head, r: 0.1)").contains("either `at` (a dab) or `from` and `to`"));
     assert!(with(head, "crease(head, at: head.front)").contains("needs `r`"));
-    assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0.2)")
-        .contains("use `by: 0.040` at most"));
+    assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0.5)")
+        .contains("use `by: 0.300` at most; for more, `blend` or `carve`"));
     assert!(with(head, "pinch(head, at: head.front, r: 0.1, by: -0.01)")
-        .contains("only `inflate` takes a negative one"));
+        .contains("write `by: 0.01`; for a groove use `crease`"));
+    assert!(
+        with(head, "crease(head, at: head.front, r: 0.1, by: -0.02)")
+            .contains("`crease` already sinks the surface: write `by: 0.02`")
+    );
+    assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0)").contains("leave `by` out"));
     assert!(with(
         head,
         "flatten(head, from: head.top, to: head.front, r: 0.1)"
@@ -518,6 +534,25 @@ fn deformations_say_how_to_fix() {
     .contains("`flatten` needs `at`"));
     assert!(with(head, "noise(head, scale: 0.1, amp: 0.2)").contains("at most 0.050"));
     assert!(with(head, "nose(head)").contains("did you mean `noise`?"));
+
+    // A brush too deep for its width is widened, and says so.
+    let m = model(
+        "head = sphere(r: 1)
+mouth = crease(head, at: head.front, r: 0.05, by: 0.04)",
+    );
+    assert_eq!(m.warnings.len(), 1);
+    assert!(m.warnings[0]
+        .message
+        .contains("widened from `r: 0.05` to `r: 0.100`"));
+    assert!(m.warnings[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("`by: 0.020` at most"));
+    let p = Program::compile(m.nodes[1].as_ref().unwrap());
+    // As deep as asked at the dab, and reaching as far as the wider brush.
+    assert!((p.eval(Vec3A::new(0.0, 0.0, 0.96)) - 0.0).abs() < 2e-3);
+    assert!(p.eval(Vec3A::new(0.07, 0.0, (1.0f32 - 0.07 * 0.07).sqrt())) > 1e-3);
 
     // A dent on one side, mirrored, is filled by the copy: say so.
     let m = model(
