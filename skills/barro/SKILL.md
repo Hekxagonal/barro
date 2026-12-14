@@ -19,7 +19,8 @@ Barro turns a short script of named, smoothly joined parts into a closed mesh. Y
 3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now. Detail never rescues a bad silhouette.
 4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
-6. **Make it printable.** End the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about.
+   Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
+6. **Make it printable.** End the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
 7. **Export** as `3mf` or `stl` at that height.
 
 If a change made things worse, `history` with `action: "diff"` shows both versions side by side and `action: "revert"` goes back.
@@ -29,6 +30,7 @@ If a change made things worse, `history` with `action: "diff"` shows both versio
 - Place parts with anchors (`head.top`, `arm.end`, `body.local(0.5, 0.2, 0.9)`), not with coordinates worked out by hand. When the torso moves, everything follows.
 - One side only, then `mirror_x`. Model the left arm, eye and ear at positive X and mirror them.
 - There is no rotation. A slanted limb is a `capsule` or a `sweep` between two points; an `ellipsoid` always follows the axes.
+- `up`, `down`, `left`, `right`, `front` and `back` are directions and cannot name a part. Name sides with a suffix: `leg_front`, `leg_hind`, `ear_l`, `fin_back`.
 - A part cannot use itself. Give every result a new name (`body2 = blend(body, tail)` is wrong if you meant to keep `body`; write `torso`, then `body = blend(torso, tail)`).
 - Keep exactly one final shape that nothing else uses. Join loose ends with `blend`.
 - Embossed detail (spots, brows, scales) is a small shape blended with a small `k`. Engraved detail (mouth, eye socket, groove) is a small shape carved out. To draw a line, carve a thin `sweep` or flat `ellipsoid`, not a large shape that removes a whole region.
@@ -89,8 +91,8 @@ A chibi figure is 2 heads tall: head 0.5, body and legs sharing the rest.
 | head | 0.36 long, 0.30 wide, 0.28 tall | centre at 1.15 high, 0.25 ahead of the chest |
 | muzzle | 0.16 long, 0.14 wide (cat: 0.08 long) | front of the head, lower half |
 | ears | 0.13 tall, 0.10 wide | top of the head, 0.10 either side |
-| front leg | 0.62 long, radius 0.07 to 0.045 | under the chest, 0.12 either side |
-| hind leg | 0.60 long, thigh radius 0.11 tapering to 0.045; knee forward, hock back | under the hips, 0.13 either side |
+| front leg (`leg_front`) | 0.62 long, radius 0.07 to 0.045 | under the chest, 0.12 either side |
+| hind leg (`leg_hind`) | 0.60 long, thigh radius 0.11 tapering to 0.045; knee forward, hock back | under the hips, 0.13 either side |
 | paw | 0.12 long, 0.09 wide, 0.06 tall | |
 | tail | 0.7 to 0.9 long, radius 0.05 to 0.02 | from the top of the rump |
 

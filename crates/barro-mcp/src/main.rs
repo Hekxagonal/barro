@@ -46,9 +46,9 @@ Barro models organic shapes for 3D printing. You describe the model as named par
 How to work:
 1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
 2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on. `mode: \"silhouette\"` shows proportions, `\"parts\"` shows which part is which, `\"curvature\"` shows creases and bumps.
-3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail.
-4. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists.
-5. `export` when it looks right and `inspect` has nothing to fix.
+3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail: first the masses and the silhouette, then the junctions, then the features that make the subject recognisable (a face, paws, fingers, fins).
+4. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists. It only judges printing: a model with nothing to fix can still be unfinished.
+5. `export` when the views show a finished model, not only a printable one, and `inspect` has nothing to fix.
 
 An error changes nothing in the scene: fix what it says and send again. `history` lists the revisions, compares two of them and goes back to one when a change made things worse.
 
@@ -452,7 +452,7 @@ impl Barro {
                 Err(e) => return failure(e),
             };
             let mut out = match report.issues.len() {
-                0 => "nothing to fix".to_string(),
+                0 => "nothing to fix for printing (this does not say the model looks finished: check the views)".to_string(),
                 1 => "1 thing to fix:".to_string(),
                 n => format!("{n} things to fix:"),
             };
