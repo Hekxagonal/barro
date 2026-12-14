@@ -13,4 +13,5 @@ rayon.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+barro-lang.workspace = true
 serde_json.workspace = true

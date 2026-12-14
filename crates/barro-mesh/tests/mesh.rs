@@ -280,3 +280,72 @@ fn a_shifted_grid_gives_the_same_shape() {
         );
     }
 }
+
+/// Shapes that barely touch are where Surface Nets pinches the surface: two
+/// sheets meet inside one cell and share an edge.
+fn touching_shapes() -> Vec<Node> {
+    let ball = |x: f32, y: f32, z: f32, r: f32| Node::sphere(Vec3::new(x, y, z), r, 0);
+    vec![
+        // Two balls that touch at one point, and almost touch.
+        Node::blend(ball(-1.0, 0.0, 0.0, 1.0), ball(1.0, 0.03, 0.07, 1.0), 0.0),
+        Node::blend(ball(-1.0, 0.0, 0.0, 0.99), ball(1.0, 0.1, 0.0, 0.99), 0.0),
+        // A thin slot carved almost through, and a thin fin on a body.
+        Node::carve(
+            ball(0.0, 0.0, 0.0, 1.0),
+            Node::ellipsoid(Vec3::new(0.0, 0.1, 0.9), Vec3::new(0.7, 0.04, 0.5), 1),
+            0.02,
+        ),
+        Node::blend(
+            Node::ellipsoid(Vec3::ZERO, Vec3::new(0.4, 0.6, 1.1), 0),
+            Node::ellipsoid(Vec3::new(0.0, 0.6, -0.2), Vec3::new(0.03, 0.35, 0.5), 1),
+            0.05,
+        ),
+    ]
+}
+
+#[test]
+fn touching_shapes_never_leave_a_pinched_edge() {
+    let mut meshes = 0;
+    for (i, node) in touching_shapes().iter().enumerate() {
+        let program = Program::compile(node);
+        for resolution in (16..=120).step_by(4) {
+            let mesh = extract(&program, MeshOptions { resolution });
+            assert_eq!(
+                mesh.edge_defects(),
+                (0, 0),
+                "shape {i} at resolution {resolution}"
+            );
+            meshes += 1;
+        }
+    }
+    assert_eq!(meshes, 4 * 27);
+}
+
+/// The examples, and scenes written by agents that used to come out pinched.
+#[test]
+fn real_scenes_mesh_clean_at_any_resolution() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = 0;
+    for folder in [root.join("../../examples"), root.join("tests/scenes")] {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "barro") {
+                continue;
+            }
+            let parsed = barro_lang::parse(&std::fs::read_to_string(&path).unwrap());
+            let model = barro_lang::build(&parsed.definitions()).expect("the scene builds");
+            let program = Program::compile(&model.root.expect("the scene has a shape"));
+            for resolution in (24..=200).step_by(8) {
+                let mesh = extract(&program, MeshOptions { resolution });
+                assert_eq!(
+                    mesh.edge_defects(),
+                    (0, 0),
+                    "{} at resolution {resolution}",
+                    path.display()
+                );
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen >= 6, "found {seen} scenes");
+}

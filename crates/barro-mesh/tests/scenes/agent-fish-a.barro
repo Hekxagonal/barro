@@ -1,0 +1,65 @@
+body     = ellipsoid(at: (0, 39, 4), size[12, 21, 33])
+
+head     = ellipsoid(at: (0, 37, 26), size[10, 14, 18])
+
+peduncle = sweep(spline[(0, 39, -14), (0, 39, -32), (0, 40, -44)], radius[11, 6, 4.5])
+
+trunk    = blend(body, head, peduncle, k: 6)
+
+
+blade    = ellipsoid(at: (0, 40, -50), size[2.4, 22, 14])
+
+notch    = ellipsoid(at: (0, 40, -66), size[9, 13, 13])
+
+ray_up   = capsule(from: (2.5, 42, -45), to: (1.6, 56, -55), radius[0.8, 0.6])
+
+ray_mid  = capsule(from: (2.5, 40, -45), to: (2.2, 40, -52), radius[0.8, 0.6])
+
+ray_down = capsule(from: (2.5, 38, -45), to: (1.6, 24, -55), radius[0.8, 0.6])
+
+rays     = blend(ray_up, ray_mid, ray_down, k: 0)
+
+tail     = carve(blade, notch, k: 1.5) |> carve(mirror_x(rays), k: 1)
+
+dorsal_blade = ellipsoid(at: (0, 58, -4), size[2.3, 12, 19])
+
+dray_a   = capsule(from: (2.4, 58, 6), to: (1.8, 67, 0), radius[0.7, 0.5])
+
+dray_b   = capsule(from: (2.4, 58, -1), to: (1.8, 67, -8), radius[0.7, 0.5])
+
+dray_c   = capsule(from: (2.4, 58, -8), to: (1.8, 64, -16), radius[0.7, 0.5])
+
+drays    = blend(dray_a, dray_b, dray_c, k: 0)
+
+dorsal   = carve(dorsal_blade, mirror_x(drays), k: 1)
+
+anal     = ellipsoid(at: (0, 21, -17), size[2, 8, 10])
+
+
+pec_up   = sweep(spline[(10, 34, 13), (14.5, 34, 5), (16.5, 34.5, -2)], radius[2.4, 2.1, 1.7])
+
+pec_low  = sweep(spline[(10, 32, 13), (14.5, 28.5, 6), (16, 26.5, 0)], radius[2.4, 2.1, 1.7])
+
+pec      = blend(pec_up, pec_mid, pec_low, k: 4)
+fish_a   = blend(trunk, tail, k: 3) |> blend(dorsal, anal, k: 2.5) |> blend(mirror_x(pec), k: 2)
+
+
+eye      = sphere(at: (8.4, 41, 31), r: 3.9)
+
+fish_b   = blend(fish_a, mirror_x(eye), k: 0.8)
+
+pupil    = sphere(at: (13, 41, 31.6), r: 2)
+
+mouth    = sweep(spline[(8.2, 30.5, 36), (5, 31.5, 41.2), (0, 32.5, 44)], radius[1.3, 1.6, 1.7])
+
+gill     = sweep(spline[(7.8, 50, 21), (11.9, 39, 15.5), (8.4, 27, 21)], radius[1.2, 1.4, 1.2])
+
+fish     = carve(fish_b, mirror_x(pupil), mirror_x(mouth), mirror_x(gill), k: 1)
+wave     = ellipsoid(at: (0, 1, 0), size[19, 6, 27])
+
+stand    = sweep(spline[(0, 1, -2), (0, 9, -7), (0, 21, -1)], radius[7, 4.2, 5])
+
+base     = blend(wave, stand, k: 5)
+
+model    = blend(fish, base, k: 2.5) |> flat_base(y: 0)
+pec_mid  = sweep(spline[(10, 33, 13), (14.8, 31, 4), (17, 30, -3)], radius[2.4, 2.2, 1.8])

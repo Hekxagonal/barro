@@ -237,6 +237,7 @@ dependencies = [
 name = "barro-mesh"
 version = "0.0.1"
 dependencies = [
+ "barro-lang",
  "barro-sdf",
  "fast-surface-nets",
  "glam 0.30.10",

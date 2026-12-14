@@ -85,6 +85,8 @@ pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> 
             }
         });
 
+    separate_touching_sheets(&mut field, [nx, ny, nz], cell);
+
     let shape = RuntimeShape::<u32, 3>::new([dims.x, dims.y, dims.z]);
     debug_assert_eq!(shape.usize(), field.len());
     let mut buffer = SurfaceNetsBuffer::default();
@@ -184,5 +186,61 @@ impl Mesh {
             }
         }
         (open, pinched)
+    }
+}
+
+/// Makes sure no face of the grid has its four corners alternating between
+/// inside and outside.
+///
+/// On such a face two sheets of the surface cross the same pair of cells, and
+/// Surface Nets joins them along one edge shared by four faces: a closed mesh
+/// that touches itself, which slicers have to repair. Moving the weaker of the
+/// two inside corners just outside pulls the sheets apart. The surface moves
+/// by less than a cell, only there.
+///
+/// Corners only ever go from inside to outside, so this ends.
+fn separate_touching_sheets(field: &mut [f32], [nx, ny, nz]: [usize; 3], cell: f32) {
+    let outside = cell * 1e-4;
+    let (dx, dy, dz) = (1, nx, nx * ny);
+    // Steps to the two other corners of a face, for each of its orientations.
+    let faces = [(dx, dy), (dy, dz), (dz, dx)];
+    loop {
+        let mut changed = false;
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let i = x + nx * y + nx * ny * z;
+                    let has = [x + 1 < nx, y + 1 < ny, z + 1 < nz];
+                    for (f, (u, v)) in faces.iter().enumerate() {
+                        if !(has[f] && has[(f + 1) % 3]) {
+                            continue;
+                        }
+                        // a and c are opposite corners, b and d the others.
+                        let (a, b, c, d) = (i, i + u, i + u + v, i + v);
+                        let inside = |k: usize| field[k] < 0.0;
+                        let weaker = if inside(a) && inside(c) && !inside(b) && !inside(d) {
+                            if field[a] > field[c] {
+                                a
+                            } else {
+                                c
+                            }
+                        } else if inside(b) && inside(d) && !inside(a) && !inside(c) {
+                            if field[b] > field[d] {
+                                b
+                            } else {
+                                d
+                            }
+                        } else {
+                            continue;
+                        };
+                        field[weaker] = outside;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
     }
 }
