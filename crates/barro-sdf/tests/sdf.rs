@@ -346,3 +346,344 @@ fn sweep_is_the_union_of_its_capsules() {
         assert_eq!(sweep.eval(p), chain.eval(p));
     }
 }
+
+use barro_sdf::{noise, sample_grid, Brush, Warp};
+
+const UP: Vec3 = Vec3::Y;
+const SIDE: Vec3 = Vec3::X;
+
+/// A cheap, repeatable stream of points in a box of half side `half`.
+fn scattered(count: usize, half: f32) -> impl Iterator<Item = Vec3A> {
+    let mut state = 0x2545_f491u32;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state as f32 / u32::MAX as f32 * 2.0 - 1.0) * half
+    };
+    (0..count).map(move |_| Vec3A::new(next(), next(), next()))
+}
+
+/// Every deformation at once, over a shape with ellipsoids and a sweep.
+fn sculpted() -> Node {
+    let body = Node::blend(
+        Node::ellipsoid(Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.5, 0.7, 0.4), 0),
+        Node::sweep(
+            vec![
+                (Vec3::new(0.3, 0.2, 0.0), 0.2),
+                (Vec3::new(0.9, 0.6, 0.1), 0.15),
+                (Vec3::new(1.2, 1.2, 0.1), 0.1),
+            ],
+            1,
+        ),
+        0.15,
+    );
+    let twisted = Node::warp(body, Warp::Twist { angle: 0.9 }, Vec3::ZERO, UP, SIDE, 1.3);
+    let bent = Node::warp(
+        twisted,
+        Warp::Bend { angle: 0.5 },
+        Vec3::ZERO,
+        UP,
+        Vec3::Z,
+        1.3,
+    );
+    let tapered = Node::warp(
+        bent,
+        Warp::Taper { from: 1.0, to: 0.6 },
+        Vec3::ZERO,
+        UP,
+        SIDE,
+        1.3,
+    );
+    let brushed = Node::brush(
+        Node::brush(
+            tapered,
+            Brush::Inflate,
+            vec![Vec3::new(0.0, 0.6, 0.4)],
+            0.3,
+            0.08,
+            Vec3::Z,
+        ),
+        Brush::Crease,
+        vec![
+            Vec3::new(-0.3, 0.9, 0.3),
+            Vec3::new(0.0, 0.95, 0.35),
+            Vec3::new(0.3, 0.9, 0.3),
+        ],
+        0.1,
+        0.04,
+        Vec3::Z,
+    );
+    let rough = Node::noise(brushed, 0.12, 0.01, 7);
+    Node::blend(rough.clone(), rough.mirrored_x(), 0.05)
+}
+
+#[test]
+fn twist_turns_the_tip_and_leaves_the_base() {
+    let ball = |y: f32| Node::sphere(Vec3::new(0.5, y, 0.0), 0.2, 0);
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let twist = |node| {
+        Program::compile(&Node::warp(
+            node,
+            Warp::Twist { angle: quarter },
+            Vec3::ZERO,
+            UP,
+            SIDE,
+            1.0,
+        ))
+    };
+    // At the tip the ball has gone a quarter of a turn around the axis.
+    let tip = twist(ball(1.0));
+    assert!((tip.eval(Vec3A::new(0.0, 1.0, 0.5)) + 0.2).abs() < 1e-4);
+    assert!(tip.eval(Vec3A::new(0.5, 1.0, 0.0)) > 0.2);
+    // At the base it has not moved.
+    let base = twist(ball(0.0));
+    assert!((base.eval(Vec3A::new(0.5, 0.0, 0.0)) + 0.2).abs() < 1e-4);
+}
+
+#[test]
+fn bend_curves_the_axis_into_an_arc() {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let straight = Node::capsule(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), 0.2, 0.2, 0);
+    let bent = Node::warp(
+        straight,
+        Warp::Bend { angle: quarter },
+        Vec3::ZERO,
+        UP,
+        SIDE,
+        2.0,
+    );
+    let program = Program::compile(&bent);
+    // An arc of a quarter of a circle, as long as the axis was.
+    let radius = 2.0 / quarter;
+    let on_axis = [
+        Vec3A::ZERO,
+        Vec3A::new(radius * (1.0 - 0.5f32.sqrt()), radius * 0.5f32.sqrt(), 0.0),
+        Vec3A::new(radius, radius, 0.0),
+    ];
+    for p in on_axis {
+        assert!(
+            (program.eval(p) + 0.2).abs() < 1e-3,
+            "{p} gave {}",
+            program.eval(p)
+        );
+    }
+    // Where the tip used to be there is nothing now.
+    assert!(program.eval(Vec3A::new(0.0, 2.0, 0.0)) > 0.2);
+    // The box follows the shape.
+    let bounds = bent.bounds();
+    assert!(bounds.max.x >= radius + 0.2 && bounds.max.y >= radius + 0.2);
+    assert!(
+        bounds.max.y < 2.0,
+        "the bent box is still as tall as the straight one"
+    );
+}
+
+#[test]
+fn taper_narrows_the_tip() {
+    let rod = Node::capsule(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), 0.3, 0.3, 0);
+    let tapered = Node::warp(
+        rod,
+        Warp::Taper { from: 1.0, to: 0.5 },
+        Vec3::ZERO,
+        UP,
+        SIDE,
+        2.0,
+    );
+    let program = Program::compile(&tapered);
+    assert!(program.eval(Vec3A::new(0.3, 0.0, 0.0)).abs() < 1e-4);
+    assert!(program.eval(Vec3A::new(0.15, 2.0, 0.0)).abs() < 1e-4);
+    assert!(program.eval(Vec3A::new(0.3, 2.0, 0.0)) > 0.05);
+}
+
+#[test]
+fn brushes_move_the_surface_only_near_the_stroke() {
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let top = Vec3::new(0.0, 1.0, 0.0);
+    let dab = |brush, amount| {
+        Program::compile(&Node::brush(
+            ball.clone(),
+            brush,
+            vec![top],
+            0.5,
+            amount,
+            UP,
+        ))
+    };
+    let surface = |program: &Program| {
+        // Height of the surface above the centre of the ball.
+        let (mut lo, mut hi) = (0.0f32, 2.0f32);
+        for _ in 0..40 {
+            let mid = 0.5 * (lo + hi);
+            if program.eval(Vec3A::new(0.0, mid, 0.0)) < 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    };
+    assert!((surface(&dab(Brush::Inflate, 0.1)) - 1.1).abs() < 1e-3);
+    assert!((surface(&dab(Brush::Pinch, 0.1)) - 1.1).abs() < 1e-3);
+    assert!((surface(&dab(Brush::Crease, 0.1)) - 0.9).abs() < 1e-3);
+    assert!((surface(&dab(Brush::Flatten, 0.1)) - 0.9).abs() < 1e-3);
+    for brush in [Brush::Inflate, Brush::Pinch, Brush::Crease, Brush::Flatten] {
+        let program = dab(brush, 0.1);
+        for p in [
+            Vec3A::new(0.0, -1.0, 0.0),
+            Vec3A::new(1.0, 0.0, 0.0),
+            Vec3A::new(0.0, 0.2, 0.9),
+        ] {
+            assert_eq!(program.eval(p), p.length() - 1.0, "{brush:?} reached {p}");
+        }
+    }
+    // A flattened area is flat: the same height a little to the side.
+    let flat = dab(Brush::Flatten, 0.1);
+    assert!(flat.eval(Vec3A::new(0.08, 0.9, 0.0)).abs() < 5e-3);
+}
+
+#[test]
+fn noise_is_smooth_bounded_and_repeatable() {
+    let mut largest = 0.0f32;
+    for p in scattered(4000, 20.0) {
+        let n = noise(p, 3);
+        assert!(n.abs() <= 1.0, "noise({p}) = {n}");
+        assert_eq!(n, noise(p, 3));
+        assert!((noise(p + Vec3A::splat(1e-3), 3) - n).abs() < 0.01);
+        largest = largest.max(n.abs());
+    }
+    assert!(largest > 0.5, "the relief is too faint: {largest}");
+    assert_ne!(
+        noise(Vec3A::new(0.3, 0.4, 0.5), 1),
+        noise(Vec3A::new(0.3, 0.4, 0.5), 2)
+    );
+
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let rough = Program::compile(&Node::noise(ball, 0.1, 0.02, 0));
+    for p in scattered(500, 1.5) {
+        assert!((rough.eval(p) - (p.length() - 1.0)).abs() <= 0.02 + 1e-6);
+    }
+}
+
+#[test]
+fn a_mirrored_deformation_is_the_deformation_at_the_mirrored_point() {
+    let node = sculpted();
+    let (program, mirrored) = (
+        Program::compile(&node),
+        Program::compile(&node.mirrored_x()),
+    );
+    for p in scattered(500, 1.8) {
+        let flipped = Vec3A::new(-p.x, p.y, p.z);
+        assert!((program.eval(p) - mirrored.eval(flipped)).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn deformed_shapes_stay_inside_their_bounds() {
+    let node = sculpted();
+    let program = Program::compile(&node);
+    let bounds = node.bounds();
+    for p in scattered(20000, 2.5) {
+        if program.eval(p) < 0.0 {
+            let (min, max) = (Vec3A::from(bounds.min), Vec3A::from(bounds.max));
+            assert!(
+                p.cmpge(min).all() && p.cmple(max).all(),
+                "{p} is solid and outside the box"
+            );
+        }
+    }
+}
+
+#[test]
+fn eval_near_matches_eval_inside_the_band_of_a_deformed_shape() {
+    let program = Program::compile(&sculpted());
+    let band = 0.1;
+    for p in scattered(20000, 2.0) {
+        let (exact, near) = (program.eval(p), program.eval_near(p, band));
+        if exact.abs() < band {
+            assert_eq!(exact, near, "at {p}");
+        } else {
+            assert_eq!(exact < 0.0, near < 0.0, "at {p}");
+            assert!(
+                near.abs() <= exact.abs() + 1e-5,
+                "at {p}: {near} is beyond {exact}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_safe_step_never_crosses_a_deformed_surface() {
+    let program = Program::compile(&sculpted());
+    let (scale, moved) = (program.step_scale(), program.moved());
+    assert!(scale > 0.0 && scale < 1.0);
+    assert!(moved > 0.15 && moved < 0.25, "{moved}");
+    let mut steps = 0;
+    for p in scattered(6000, 2.0) {
+        // What the brushes and the relief can hide is taken off first; the
+        // rest shrinks with the warps.
+        let safe = (program.eval(p) - 2.0 * moved) * scale;
+        if safe <= 0.0 {
+            continue;
+        }
+        // Anywhere within the step, the point is still outside.
+        for q in scattered(6, 1.0) {
+            let step = q.normalize_or_zero() * safe;
+            assert!(
+                program.eval(p + step) > 0.0,
+                "a step of {safe} from {p} went inside"
+            );
+            steps += 1;
+        }
+    }
+    assert!(steps > 5000);
+}
+
+#[test]
+fn sample_grid_matches_point_by_point_sampling() {
+    for node in [sculpted(), Node::sphere(Vec3::new(0.2, 0.1, -0.3), 0.9, 0)] {
+        let program = Program::compile(&node);
+        let bounds = program.bounds();
+        let cell = bounds.size().max_element() / 70.0;
+        let origin = Vec3A::from(bounds.min) - Vec3A::splat(2.0 * cell);
+        let dims = (Vec3A::from(bounds.size()) / cell).ceil() + Vec3A::splat(5.0);
+        let dims = [dims.x as usize, dims.y as usize, dims.z as usize];
+        let band = 3.0 * cell;
+        let field = sample_grid(&program, origin, cell, dims, band);
+        assert_eq!(field.len(), dims[0] * dims[1] * dims[2]);
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    let p = origin + Vec3A::new(x as f32, y as f32, z as f32) * cell;
+                    let (exact, sample) = (program.eval(p), field[x + dims[0] * (y + dims[1] * z)]);
+                    if exact.abs() < band {
+                        assert_eq!(exact, sample, "at {x} {y} {z}");
+                    } else {
+                        assert_eq!(exact < 0.0, sample < 0.0, "at {x} {y} {z}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bytecode_has_sixteen_numbers_per_instruction() {
+    let program = Program::compile(&sculpted());
+    let code = program.bytecode();
+    assert_eq!(code.ops.len(), program.len() * 16);
+    assert_eq!(code.cones.len() % 12, 0);
+    assert!(!code.cones.is_empty());
+    // Every instruction starts with a known opcode, and pushes and pops pair up.
+    let mut open = 0i32;
+    for op in code.ops.chunks(16) {
+        assert!((1.0..=16.0).contains(&op[0]) && op[0].fract() == 0.0);
+        match op[0] as u32 {
+            9..=12 => open += 1,
+            13 => open -= 1,
+            _ => {}
+        }
+        assert!(open >= 0);
+    }
+    assert_eq!(open, 0);
+}

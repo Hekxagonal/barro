@@ -63,6 +63,9 @@ struct Run {
     /// Grid cells along the longest side of the exported mesh
     #[arg(long, default_value_t = 200, value_name = "CELLS")]
     resolution: u32,
+    /// Most triangles of the exported mesh: beyond it, flat areas are thinned; 0 keeps them all
+    #[arg(long, default_value_t = 100_000, value_name = "COUNT")]
+    triangles: usize,
     /// Shows and exports only this part instead of the whole model
     #[arg(long, value_name = "NAME")]
     part: Option<String>,
@@ -493,17 +496,22 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
         format,
         height_mm,
         resolution: run.resolution.clamp(16, 1024),
+        max_triangles: (run.triangles > 0).then_some(run.triangles),
     };
     let started = Instant::now();
     match export(&program, path, options) {
         Ok(report) => {
             println!(
-                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles, {} ({:.0} ms)",
+                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {} ({:.0} ms)",
                 path.display(),
                 report.size_mm[0],
                 report.size_mm[1],
                 report.size_mm[2],
                 report.triangles,
+                report
+                    .thinned_from
+                    .map(|from| format!(" (thinned from {from})"))
+                    .unwrap_or_default(),
                 if report.watertight {
                     "watertight".to_string()
                 } else if report.open_edges > 0 {

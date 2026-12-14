@@ -29,6 +29,25 @@ a |> blend(b, k: 0.1)       # same as blend(a, b, k: 0.1)
 
 Without `k`, `blend` and `carve` pick a small fillet from the size of the parts. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
 
+## Sculpting
+
+These change a shape that already exists. Each takes one shape and gives a new one, so give the result a new name.
+
+```
+bend(tail, angle: 40, towards: up)          # curve it into an arc: the base stays, the tip moves
+twist(body, angle: 30)                      # turn the top against the base, in degrees (a round limb looks the same)
+taper(leg, to: 0.6)                         # narrow towards the tip (to: 1.5 widens)
+inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)     # soft bump: cheek, belly, knuckle (by: -0.05 dents)
+pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)    # sharp ridge: brow, spine, fin edge
+crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)     # sharp groove: mouth, eyelid, joint, gill
+flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)     # press a flat spot
+noise(rock, scale: 0.1, amp: 0.01)          # fine relief all over: skin, bark, stone
+```
+
+`bend`, `twist` and `taper` work along the centre line of a `sweep` or `capsule`, from its start to its end, and from bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow the limb.
+
+A brush is a dab (`at:`) or a stroke (`from:`, `to:`). The stroke is laid on the surface, so a point of the part's box (`local`) is close enough. `r` is how far the brush reaches and `by` how far the surface moves there: at most 0.4 of `r`, a quarter of `r` when left out. A brush works on one side: for the other side apply it again, with `local(-u, v, w)`.
+
 ## Anchors
 
 Place parts relative to other parts instead of computing coordinates:
@@ -63,4 +82,4 @@ eye_l  = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.08)
 figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 ```
 
-Work from big to small: main masses first, check the views, then junctions and detail.
+Work from big to small: main masses first, check the views, then junctions, then sculpting and detail.

@@ -24,6 +24,7 @@
 <main>
   <section class="viewport" id="viewport" aria-label="3D viewport">
     <canvas id="canvas"></canvas>
+    <canvas id="canvas-sdf" hidden></canvas>
     <div class="tools">
       <label>View
         <select id="opt-mode">
@@ -31,6 +32,12 @@
           <option value="clay">Clay</option>
           <option value="silhouette">Silhouette</option>
           <option value="curvature">Curvature</option>
+        </select>
+      </label>
+      <label id="surface" title="Exact draws the model itself on the GPU; Mesh draws the triangles an export would have" hidden>Surface
+        <select id="opt-surface">
+          <option value="exact">Exact</option>
+          <option value="mesh">Mesh</option>
         </select>
       </label>
       <label><input type="checkbox" id="opt-wire"> Wireframe</label>

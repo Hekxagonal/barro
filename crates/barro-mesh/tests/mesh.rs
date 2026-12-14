@@ -13,7 +13,7 @@ fn two_spheres(k: f32) -> Program {
 fn sphere_mesh_is_watertight_and_has_the_right_volume() {
     let r = 0.8f32;
     let program = Program::compile(&Node::sphere(Vec3::new(0.3, -0.2, 1.0), r, 0));
-    let mesh = extract(&program, MeshOptions { resolution: 64 });
+    let mesh = extract(&program, MeshOptions::new(64));
     assert!(mesh.is_watertight());
     let expected = 4.0 / 3.0 * std::f64::consts::PI * (r as f64).powi(3);
     let volume = mesh.signed_volume();
@@ -27,7 +27,7 @@ fn sphere_mesh_is_watertight_and_has_the_right_volume() {
 #[test]
 fn vertices_lie_on_the_surface() {
     let program = two_spheres(0.3);
-    let options = MeshOptions { resolution: 64 };
+    let options = MeshOptions::new(64);
     let mesh = extract(&program, options);
     let cell = program.bounds().size().max_element() / options.resolution as f32;
     for p in &mesh.positions {
@@ -39,7 +39,7 @@ fn vertices_lie_on_the_surface() {
 #[test]
 fn normals_point_outwards_and_are_unit() {
     let program = Program::compile(&Node::sphere(Vec3::ZERO, 1.0, 0));
-    let mesh = extract(&program, MeshOptions { resolution: 32 });
+    let mesh = extract(&program, MeshOptions::new(32));
     for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
         let (p, n) = (Vec3::from(*p), Vec3::from(*n));
         assert!((n.length() - 1.0).abs() < 1e-3);
@@ -51,7 +51,7 @@ fn normals_point_outwards_and_are_unit() {
 fn blended_spheres_are_one_watertight_piece() {
     for k in [0.0, 0.15, 0.4] {
         for resolution in [24, 64, 128] {
-            let mesh = extract(&two_spheres(k), MeshOptions { resolution });
+            let mesh = extract(&two_spheres(k), MeshOptions::new(resolution));
             assert!(mesh.is_watertight(), "k={k} resolution={resolution}");
             assert!(mesh.signed_volume() > 0.0);
         }
@@ -71,7 +71,7 @@ fn ellipsoid_and_sphere_blend_is_watertight() {
 
 #[test]
 fn every_vertex_has_a_part() {
-    let mesh = extract(&two_spheres(0.3), MeshOptions { resolution: 48 });
+    let mesh = extract(&two_spheres(0.3), MeshOptions::new(48));
     assert_eq!(mesh.parts.len(), mesh.positions.len());
     assert_eq!(mesh.normals.len(), mesh.positions.len());
     assert!(mesh.parts.contains(&0));
@@ -90,7 +90,7 @@ mod export {
             Vec3::new(0.5, 1.0, 0.75),
             0,
         ));
-        extract(&program, MeshOptions { resolution: 48 })
+        extract(&program, MeshOptions::new(48))
     }
 
     fn f32_at(bytes: &[u8], offset: usize) -> f32 {
@@ -231,7 +231,7 @@ fn every_shape_of_the_language_meshes_watertight() {
     let node = Node::blend(node.clone(), node.mirrored_x(), 0.0);
     let program = Program::compile(&node);
     for resolution in [48, 128] {
-        let mesh = extract(&program, MeshOptions { resolution });
+        let mesh = extract(&program, MeshOptions::new(resolution));
         assert!(mesh.is_watertight(), "resolution {resolution}");
         assert!(
             mesh.parts.contains(&2),
@@ -269,7 +269,7 @@ fn edge_defects_tell_a_hole_from_a_pinch() {
 #[test]
 fn a_shifted_grid_gives_the_same_shape() {
     let program = Program::compile(&Node::sphere(Vec3::ZERO, 1.0, 0));
-    let options = MeshOptions { resolution: 40 };
+    let options = MeshOptions::new(40);
     let sphere = 4.0 / 3.0 * std::f64::consts::PI;
     for shift in [Vec3::ZERO, Vec3::splat(0.37), Vec3::new(0.9, 0.1, 0.5)] {
         let mesh = barro_mesh::extract_shifted(&program, options, shift);
@@ -309,7 +309,7 @@ fn touching_shapes_never_leave_a_pinched_edge() {
     for (i, node) in touching_shapes().iter().enumerate() {
         let program = Program::compile(node);
         for resolution in (16..=120).step_by(4) {
-            let mesh = extract(&program, MeshOptions { resolution });
+            let mesh = extract(&program, MeshOptions::new(resolution));
             assert_eq!(
                 mesh.edge_defects(),
                 (0, 0),
@@ -336,7 +336,7 @@ fn real_scenes_mesh_clean_at_any_resolution() {
             let model = barro_lang::build(&parsed.definitions()).expect("the scene builds");
             let program = Program::compile(&model.root.expect("the scene has a shape"));
             for resolution in (24..=200).step_by(8) {
-                let mesh = extract(&program, MeshOptions { resolution });
+                let mesh = extract(&program, MeshOptions::new(resolution));
                 assert_eq!(
                     mesh.edge_defects(),
                     (0, 0),
@@ -348,4 +348,177 @@ fn real_scenes_mesh_clean_at_any_resolution() {
         }
     }
     assert!(seen >= 6, "found {seen} scenes");
+}
+
+use barro_mesh::{decimate, Mesh};
+use barro_sdf::Vec3A;
+
+/// Mean and largest distance from the vertices to the surface.
+fn off_surface(mesh: &Mesh, program: &Program) -> (f32, f32) {
+    let distances = mesh
+        .positions
+        .iter()
+        .map(|p| program.eval(Vec3A::from(*p)).abs());
+    let (sum, worst) = distances.fold((0.0, 0.0f32), |(sum, worst), d| (sum + d, worst.max(d)));
+    (sum / mesh.positions.len() as f32, worst)
+}
+
+/// A ball cut flat, with a hard junction and a groove: edges to keep sharp.
+fn edged() -> Program {
+    let ball = Node::blend(
+        Node::sphere(Vec3::ZERO, 1.0, 0),
+        Node::sphere(Vec3::new(0.9, 0.6, 0.0), 0.5, 1),
+        0.0,
+    );
+    let grooved = Node::brush(
+        ball,
+        barro_sdf::Brush::Crease,
+        vec![Vec3::new(-0.5, 0.3, 0.812), Vec3::new(0.0, 0.3, 0.954)],
+        0.15,
+        0.05,
+        Vec3::Z,
+    );
+    Program::compile(&Node::flat_base(grooved, -0.6))
+}
+
+#[test]
+fn sharp_vertices_sit_on_the_surface_where_smooth_ones_cut_the_corner() {
+    let program = edged();
+    for resolution in [32, 64, 96] {
+        let smooth = extract(&program, MeshOptions::new(resolution));
+        let sharp = extract(
+            &program,
+            MeshOptions {
+                resolution,
+                sharp: true,
+            },
+        );
+        assert_eq!(sharp.edge_defects(), (0, 0), "at resolution {resolution}");
+        assert_eq!(sharp.indices, smooth.indices, "only the vertices move");
+        let (smooth_mean, smooth_worst) = off_surface(&smooth, &program);
+        let (sharp_mean, sharp_worst) = off_surface(&sharp, &program);
+        assert!(
+            sharp_mean < 0.1 * smooth_mean && sharp_worst < smooth_worst,
+            "at {resolution}: sharp {sharp_mean} / {sharp_worst}, smooth {smooth_mean} / {smooth_worst}"
+        );
+    }
+}
+
+#[test]
+fn real_scenes_mesh_clean_with_sharp_vertices() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for folder in [root.join("../../examples"), root.join("tests/scenes")] {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "barro") {
+                continue;
+            }
+            let parsed = barro_lang::parse(&std::fs::read_to_string(&path).unwrap());
+            let model = barro_lang::build(&parsed.definitions()).expect("the scene builds");
+            let program = Program::compile(&model.root.expect("the scene has a shape"));
+            for resolution in (24..=200).step_by(44) {
+                let options = MeshOptions {
+                    resolution,
+                    sharp: true,
+                };
+                let mesh = extract(&program, options);
+                assert_eq!(
+                    mesh.edge_defects(),
+                    (0, 0),
+                    "{} at resolution {resolution}",
+                    path.display()
+                );
+                assert!(mesh.signed_volume() > 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn decimation_keeps_the_shape_closed_with_a_fraction_of_the_triangles() {
+    for program in [two_spheres(0.3), edged()] {
+        let options = MeshOptions {
+            resolution: 96,
+            sharp: true,
+        };
+        let full = extract(&program, options);
+        let cell = program.bounds().size().max_element() / 96.0;
+        for share in [0.5, 0.2, 0.05] {
+            let target = (full.triangle_count() as f32 * share) as usize;
+            let mut thin = decimate(&full, target);
+            assert!(
+                thin.triangle_count() <= target + 2 && thin.triangle_count() > target / 2,
+                "asked for {target}, got {}",
+                thin.triangle_count()
+            );
+            assert_eq!(thin.edge_defects(), (0, 0), "at {share}");
+            assert_eq!(thin.positions.len(), thin.normals.len());
+            assert_eq!(thin.positions.len(), thin.parts.len());
+            let (before, after) = (full.signed_volume(), thin.signed_volume());
+            assert!(
+                (after - before).abs() < 0.01 * before,
+                "at {share}: the volume went from {before} to {after}"
+            );
+            thin.refit(&program, cell);
+            assert_eq!(thin.edge_defects(), (0, 0), "at {share}, refitted");
+            let (mean, _) = off_surface(&thin, &program);
+            assert!(mean < 0.02 * cell, "at {share}: vertices are {mean} off");
+        }
+        // Nothing to do when the mesh is already under the budget.
+        assert_eq!(decimate(&full, full.triangle_count()).indices, full.indices);
+    }
+}
+
+#[test]
+fn decimation_takes_from_flat_areas_first() {
+    // A ball with one flat face: after thinning, the flat face has few
+    // vertices left and the round part has most of them.
+    let program = Program::compile(&Node::flat_base(Node::sphere(Vec3::ZERO, 1.0, 0), 0.0));
+    let full = extract(
+        &program,
+        MeshOptions {
+            resolution: 80,
+            sharp: true,
+        },
+    );
+    let on_face = |mesh: &Mesh| {
+        let inside = |p: &&[f32; 3]| p[1] < 1e-3 && p[0].hypot(p[2]) < 0.9;
+        mesh.positions.iter().filter(inside).count() as f32 / mesh.positions.len() as f32
+    };
+    let thin = decimate(&full, full.triangle_count() / 5);
+    assert!(on_face(&full) > 0.2);
+    assert!(
+        on_face(&thin) < 0.02,
+        "{} of the vertices are still on the flat face",
+        on_face(&thin)
+    );
+}
+
+#[test]
+fn export_thins_a_mesh_over_the_budget() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    let program = two_spheres(0.3);
+    let folder = std::env::temp_dir().join(format!("barro-thin-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let options = |max_triangles| ExportOptions {
+        format: Format::Stl,
+        height_mm: 40.0,
+        resolution: 120,
+        max_triangles,
+    };
+    let full = export(&program, &folder.join("full.stl"), options(None)).unwrap();
+    let thin = export(&program, &folder.join("thin.stl"), options(Some(8000))).unwrap();
+    assert!(full.watertight && thin.watertight);
+    assert_eq!(full.thinned_from, None);
+    assert_eq!(thin.thinned_from, Some(full.triangles));
+    assert!(thin.triangles <= 8002 && thin.bytes < full.bytes / 3);
+    assert_eq!(thin.size_mm[2], 40.0);
+    let roomy = export(
+        &program,
+        &folder.join("roomy.stl"),
+        options(Some(10_000_000)),
+    )
+    .unwrap();
+    assert_eq!(roomy.thinned_from, None);
+    std::fs::remove_dir_all(&folder).unwrap();
 }

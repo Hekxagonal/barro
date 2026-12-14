@@ -379,6 +379,163 @@ fn spec_examples_are_valid() {
         script += &format!("s{i} = {line}\n");
     }
     assert_eq!(model(&script).nodes.len(), 6);
+    // And the one-line deformations, each over a part of the kind it names.
+    let sculpting = barro_lang::SPEC
+        .split("## Sculpting")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .nth(1)
+        .unwrap();
+    let mut script = String::from(
+        "tail = sweep(from: (0, 0, 0), dir: back, len: 1.5, radius[0.2, 0.08])
+body = ellipsoid(at: (0, 1, 0), size[0.6, 1, 0.3])
+leg = capsule(from: (0.5, 1, 0), to: (0.5, 0, 0), radius[0.2, 0.2])
+head = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
+foot = ellipsoid(at: (0.5, 0, 0.1), size[0.25, 0.15, 0.4])
+rock = sphere(at: (3, 0, 0), r: 1)
+",
+    );
+    let lines: Vec<&str> = sculpting.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 8);
+    for (i, line) in lines.iter().enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    let m = model(&script);
+    assert!(m.warnings.len() == 1, "{:#?}", m.warnings);
+    // Every deformation the spec shows changes the shape it is given.
+    for (i, line) in lines.iter().enumerate() {
+        let base = line.split(['(', ',']).nth(1).unwrap().trim();
+        let node = |name: &str| {
+            let at = m.parts.iter().position(|p| p == name).unwrap();
+            Program::compile(m.nodes[at].as_ref().unwrap())
+        };
+        let (before, after) = (node(base), node(&format!("s{i}")));
+        let b = before.bounds().expanded(0.1);
+        let changed = (0..4000).any(|j| {
+            let t = Vec3A::new(
+                (j % 16) as f32 / 15.0,
+                (j / 16 % 16) as f32 / 15.0,
+                (j / 256) as f32 / 15.0,
+            );
+            let p = Vec3A::from(b.min) + Vec3A::from(b.size()) * t;
+            (before.eval(p) - after.eval(p)).abs() > 1e-4
+        });
+        assert!(changed, "`{line}` left the shape as it was");
+    }
+}
+
+#[test]
+fn a_bent_limb_keeps_its_anchors() {
+    let p = program(
+        "tail = sweep(from: (0, 0, 0), dir: up, len: 2, radius[0.2])
+curled = bend(tail, angle: 90, towards: front)
+tip = sphere(at: curled.end, r: 0.3)
+all = blend(curled, tip, k: 0)",
+    );
+    // A quarter of a circle as long as the tail was: the tip is here.
+    let r = 2.0 / std::f32::consts::FRAC_PI_2;
+    assert!((p.eval(Vec3A::new(0.0, r, r)) + 0.3).abs() < 1e-3);
+    assert!(inside(&p, 0.0, 0.0, 0.0));
+    assert!(!inside(&p, 0.0, 2.0, 0.0));
+    // A negative angle bends the other way.
+    let back = program(
+        "tail = sweep(from: (0, 0, 0), dir: up, len: 2, radius[0.2])
+curled = bend(tail, angle: -90, towards: front)",
+    );
+    assert!(inside(&back, 0.0, r, -r));
+}
+
+#[test]
+fn twist_and_taper_follow_the_height_of_a_shape_without_a_centre_line() {
+    let p = program(
+        "block = ellipsoid(at: (0, 1, 0), size[0.6, 1, 0.2])
+turned = twist(block, angle: 90)",
+    );
+    // The top has turned a quarter: wide along Z now, thin along X.
+    assert!(inside(&p, 0.0, 1.6, 0.35) && !inside(&p, 0.35, 1.6, 0.0));
+    assert!(inside(&p, 0.35, 0.4, 0.0) && !inside(&p, 0.0, 0.4, 0.35));
+
+    let p = program(
+        "post = capsule(from: (0, 0, 0), to: (0, 2, 0), radius[0.4, 0.4])
+thin = taper(post, to: 0.5)",
+    );
+    assert!(inside(&p, 0.35, 0.0, 0.0) && !inside(&p, 0.3, 2.0, 0.0));
+    assert!(inside(&p, 0.15, 2.0, 0.0));
+}
+
+#[test]
+fn a_stroke_follows_the_surface() {
+    // The ends are on the box of the head, well in front of its surface, and
+    // a straight line between them would dive under it.
+    let source = "head = sphere(at: (0, 0, 0), r: 1)
+mouth = crease(head, from: head.local(-0.6, -0.3, 1), to: head.local(0.6, -0.3, 1), r: 0.1, by: 0.04)";
+    let (head, creased) = (program("head = sphere(r: 1)"), program(source));
+    for i in 0..=10 {
+        let x = -0.5 + i as f32 * 0.1;
+        // The point of the head right behind this point of the stroke.
+        let on = Vec3A::new(x, -0.3, 1.0).normalize();
+        assert!(head.eval(on).abs() < 1e-5);
+        let depth = creased.eval(on);
+        assert!(depth > 0.03, "the groove is only {depth} deep at x = {x}");
+    }
+    // Away from the stroke the head is untouched.
+    assert_eq!(creased.eval(Vec3A::new(0.0, 1.0, 0.0)), 0.0);
+}
+
+#[test]
+fn deformations_say_how_to_fix() {
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    let head = "head = sphere(r: 1)\n";
+    let tail = "tail = sweep(from: (0, 0, 0), dir: up, len: 1, radius[0.3])\n";
+    let with = |base: &str, line: &str| message(&format!("{base}x = {line}"));
+    assert!(with(tail, "bend(tail)").contains("needs `angle` (in degrees)"));
+    assert!(with(tail, "bend(tail, angle: 170)").contains("keep the angle under"));
+    assert!(with(tail, "bend(tail, angle: 30, towards: up)").contains("along the axis"));
+    assert!(with(tail, "twist(tail, angle: 3000)").contains("keep it under"));
+    assert!(with(tail, "taper(tail)").contains("needs `to`"));
+    assert!(with(tail, "taper(tail, to: 0)").contains("from 0.05 to 20"));
+    assert!(with(tail, "twist(tail, angle: 30, towards: up)").contains("no argument `towards`"));
+    assert!(with(tail, "twist(angle: 30)").contains("takes one shape, got 0"));
+    assert!(with(head, "crease(head, r: 0.1)").contains("either `at` (a dab) or `from` and `to`"));
+    assert!(with(head, "crease(head, at: head.front)").contains("needs `r`"));
+    assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0.2)")
+        .contains("use `by: 0.040` at most"));
+    assert!(with(head, "pinch(head, at: head.front, r: 0.1, by: -0.01)")
+        .contains("only `inflate` takes a negative one"));
+    assert!(with(
+        head,
+        "flatten(head, from: head.top, to: head.front, r: 0.1)"
+    )
+    .contains("`flatten` needs `at`"));
+    assert!(with(head, "noise(head, scale: 0.1, amp: 0.2)").contains("at most 0.050"));
+    assert!(with(head, "nose(head)").contains("did you mean `noise`?"));
+
+    // A dent on one side, mirrored, is filled by the copy: say so.
+    let m = model(
+        "head = sphere(r: 1)
+dent = inflate(head, at: head.local(0.6, 0, 0.8), r: 0.3, by: -0.1)
+both = mirror_x(dent)",
+    );
+    assert_eq!(m.warnings.len(), 1);
+    assert!(m.warnings[0]
+        .message
+        .contains("fills what the brush removed"));
+    assert_eq!(m.warnings[0].part.as_deref(), Some("both"));
+    let bump = model(
+        "head = sphere(r: 1)
+bump = inflate(head, at: head.local(0.6, 0, 0.8), r: 0.3, by: 0.1)
+both = mirror_x(bump)",
+    );
+    assert!(bump.warnings.is_empty());
 }
 
 #[test]

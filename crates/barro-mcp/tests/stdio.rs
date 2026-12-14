@@ -156,6 +156,23 @@ fn an_agent_can_model_look_and_export() {
     assert!(dir.join("___escape.stl").is_file(), "{text}");
     assert!(!dir.parent().unwrap().join("escape.stl").exists());
 
+    // A budget of triangles thins the mesh and says so.
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "obj", "height_mm": 50, "name": "thin", "triangles": 1500}),
+    );
+    assert!(
+        !error && text.contains("(thinned from ") && text.contains("watertight"),
+        "{text}"
+    );
+    let count: usize = text
+        .split(" triangles")
+        .next()
+        .and_then(|before| before.rsplit(['\n', ' ']).next())
+        .and_then(|n| n.parse().ok())
+        .expect("a number of triangles");
+    assert!(count <= 1500, "{text}");
+
     // Measuring: two round balls do not sit on the bed, and say so.
     let (error, text, _) = client.call("inspect", json!({"height_mm": 50}));
     assert!(!error && text.starts_with("1 thing to fix:"), "{text}");

@@ -2,7 +2,9 @@
 //!
 //! The viewer only subscribes to the events of `barro-core`; the core does not
 //! know it exists. Small events travel as JSON, meshes as binary frames that
-//! the page reads straight into typed arrays. Only the newest revision is
+//! the page reads straight into typed arrays. Every revision also goes out at
+//! once as the program of its distance field, a few kilobytes that a page
+//! with a GPU draws exactly, without waiting for the mesh. Only the newest revision is
 //! meshed as it arrives: evals that come while a mesh is being built replace
 //! each other. An older revision is meshed when a page asks to see it.
 
@@ -29,6 +31,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{broadcast, watch};
 
 pub use frame::encode as encode_frame;
+pub use frame::encode_sdf as encode_sdf_frame;
 
 pub const DEFAULT_PORT: u16 = 7777;
 
@@ -87,6 +90,8 @@ struct Shared {
     history: Mutex<(u64, VecDeque<Arc<str>>)>,
     messages: broadcast::Sender<Arc<str>>,
     mesh: watch::Sender<Option<Bytes>>,
+    /// The newest revision as a program.
+    sdf: watch::Sender<Option<Bytes>>,
     resolution: u32,
     revisions: Mutex<VecDeque<Arc<Revision>>>,
     built: Mutex<HashMap<u32, Built>>,
@@ -129,6 +134,7 @@ pub async fn start(
         history: Mutex::new((0, VecDeque::new())),
         messages: broadcast::channel(256).0,
         mesh: watch::channel(None).0,
+        sdf: watch::channel(None).0,
         resolution: options.resolution,
         revisions: Mutex::new(VecDeque::new()),
         built: Mutex::new(HashMap::new()),
@@ -141,6 +147,7 @@ pub async fn start(
     let app = Router::new()
         .route("/ws", get(upgrade))
         .route("/mesh/{revision}", get(old_mesh))
+        .route("/sdf/{revision}", get(old_sdf))
         .route("/inspect/{revision}", get(old_inspect))
         .fallback(asset)
         .with_state(shared);
@@ -186,6 +193,8 @@ async fn pump(
                     }
                     revisions.push_back(revision.clone());
                 }
+                let program = frame::encode_sdf(revision.id, revision.program.as_deref());
+                shared.sdf.send_replace(Some(Bytes::from(program)));
                 let _ = latest.send(Some(revision));
             }
             Ok(Event::EvalFailed { script, errors }) => {
@@ -203,7 +212,7 @@ fn build(revision: &Revision, resolution: u32) -> Built {
     let started = Instant::now();
     let (mesh, colors, curvature) = match &revision.program {
         Some(program) => {
-            let mesh = barro_mesh::extract(program, MeshOptions { resolution });
+            let mesh = barro_mesh::extract(program, MeshOptions::new(resolution));
             let colors = palette::vertex_colors(program, &mesh);
             let curvature = palette::curvature_colors(program, &mesh);
             (mesh, colors, curvature)
@@ -323,6 +332,24 @@ async fn old_mesh(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Res
     }
 }
 
+async fn old_sdf(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Response {
+    let revision = {
+        let revisions = shared.revisions.lock().unwrap();
+        revisions.iter().find(|r| r.id == id).cloned()
+    };
+    match revision {
+        Some(revision) => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            frame::encode_sdf(id, revision.program.as_deref()),
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, GONE).into_response(),
+    }
+}
+
 async fn old_inspect(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Response {
     match built(&shared, id).await {
         Some(built) => (
@@ -360,6 +387,7 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
     // page drops what it gets twice by `seq`.
     let mut messages = shared.messages.subscribe();
     let mut mesh = shared.mesh.subscribe();
+    let mut sdf = shared.sdf.subscribe();
     let history: Vec<Arc<str>> = shared.history.lock().unwrap().1.iter().cloned().collect();
 
     let hello = json!({
@@ -377,6 +405,12 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
             .await
             .is_err()
         {
+            return;
+        }
+    }
+    let current = sdf.borrow_and_update().clone();
+    if let Some(frame) = current {
+        if socket.send(Message::Binary(frame)).await.is_err() {
             return;
         }
     }
@@ -409,6 +443,17 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
                     }
                 }
             }
+            changed = sdf.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let frame = sdf.borrow_and_update().clone();
+                if let Some(frame) = frame {
+                    if socket.send(Message::Binary(frame)).await.is_err() {
+                        break;
+                    }
+                }
+            }
             incoming = socket.recv() => match incoming {
                 // Read-only: whatever the page sends is ignored.
                 Some(Ok(_)) => {}
@@ -431,6 +476,7 @@ async fn asset(uri: Uri) -> Response {
         Some("js") => "text/javascript; charset=utf-8",
         Some("css") => "text/css; charset=utf-8",
         Some("svg") => "image/svg+xml",
+        Some("wgsl") => "text/wgsl; charset=utf-8",
         _ => "text/plain; charset=utf-8",
     };
     (

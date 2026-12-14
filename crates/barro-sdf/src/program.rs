@@ -2,11 +2,30 @@
 
 use glam::{Vec3, Vec3A};
 
-use crate::{ops, Aabb, Node, PartId};
+use crate::{ops, Aabb, Brush, Local, Node, PartId, Warp};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
 pub const MAX_DEPTH: usize = 32;
+
+/// Most deformations that can be nested inside each other, see [`Node::warps`].
+pub const MAX_WARPS: usize = 8;
+
+/// A program as plain numbers, for an evaluator that is not this one (the
+/// viewer's shader). Every instruction is sixteen numbers: the opcode, the
+/// part, two values and three groups of four. `cones` has twelve per cone
+/// and then twelve per segment of a brush stroke (start, one over the length
+/// squared, the way to the other end).
+/// The layout of each instruction is in `Program::bytecode`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bytecode {
+    pub ops: Vec<f32>,
+    pub cones: Vec<f32>,
+    /// A sweep whose box is farther than `band / min_scale + slack` cannot
+    /// change a value below `band`: the distance to the box will do.
+    pub slack: f32,
+    pub min_scale: f32,
+}
 
 /// Two spheres and the cone tangent to both, ready to be evaluated.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +69,15 @@ impl Cone {
         }
     }
 
+    /// Start and length, axis and start radius, end radius, sine and cosine.
+    fn numbers(&self) -> [f32; 12] {
+        let (a, axis) = (self.a.to_array(), self.axis.to_array());
+        [
+            a[0], a[1], a[2], self.len, axis[0], axis[1], axis[2], self.ra, self.rb, self.sin,
+            self.cos, 0.0,
+        ]
+    }
+
     /// Exact distance.
     #[inline]
     fn distance(&self, p: Vec3A) -> f32 {
@@ -65,6 +93,15 @@ impl Cone {
             x * self.cos + y * self.sin - self.ra
         }
     }
+}
+
+/// One straight piece of the stroke of a brush.
+#[derive(Clone, Copy, Debug)]
+struct Segment {
+    from: Vec3A,
+    /// To the other end, and one over its length squared (zero for a dab).
+    along: Vec3A,
+    inv_len2: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -108,6 +145,35 @@ enum Op {
     Hollow {
         wall: f32,
     },
+    /// What follows, up to the matching [`Op::Pop`], is evaluated at the
+    /// point this warp sends the current point to.
+    Push {
+        local: Local,
+        len: f32,
+        warp: Warp,
+    },
+    /// Like [`Op::Push`], at the point reflected across `x = 0`.
+    PushMirror,
+    /// Back to the point before the matching push.
+    Pop,
+    /// Moves the surface of the top of the stack near a stroke: `count`
+    /// segments of the program, starting at `first`.
+    Brush {
+        brush: Brush,
+        first: u32,
+        count: u32,
+        /// First point of the stroke.
+        from: Vec3A,
+        radius: f32,
+        amount: f32,
+        normal: Vec3A,
+    },
+    /// Adds a fine relief to the top of the stack.
+    Noise {
+        inv_scale: f32,
+        amp: f32,
+        seed: u32,
+    },
 }
 
 /// Distance at a point and the part whose surface is the closest there.
@@ -123,10 +189,15 @@ pub struct Sample {
 pub struct Program {
     ops: Vec<Op>,
     cones: Vec<Cone>,
+    segments: Vec<Segment>,
     bounds: Aabb,
     step_scale: f32,
     /// Widest blend of the program.
     max_k: f32,
+    /// How far the brushes and the relief can move the surface.
+    moved: f32,
+    /// Smallest scale of a taper: distances inside it are that much bigger.
+    min_scale: f32,
 }
 
 impl Program {
@@ -136,19 +207,147 @@ impl Program {
         let mut program = Program {
             ops: Vec::new(),
             cones: Vec::new(),
+            segments: Vec::new(),
             bounds: root.bounds(),
             step_scale: 1.0,
             max_k: 0.0,
+            moved: 0.0,
+            min_scale: 1.0,
         };
+        assert!(root.warps() <= MAX_WARPS, "too many nested deformations");
         program.emit(root);
-        if program
-            .ops
-            .iter()
-            .any(|op| matches!(op, Op::Ellipsoid { .. }))
-        {
-            program.step_scale = 0.7;
-        }
+        program.step_scale = (1.0 / stretch(root)).max(0.1);
+        program.moved = moved(root);
         program
+    }
+
+    /// How far the brushes and the relief of the program can move the
+    /// surface, where the most of them pile up. The field away from them is a distance, give or
+    /// take [`Program::step_scale`]; near them it can be off by this much.
+    pub fn moved(&self) -> f32 {
+        self.moved
+    }
+
+    /// The program as plain numbers. Each instruction is
+    /// `[opcode, part, s0, s1, a.xyzw, b.xyzw, c.xyzw]`:
+    ///
+    /// | opcode | instruction | s0, s1 | a | b | c |
+    /// | --- | --- | --- | --- | --- | --- |
+    /// | 1 | sphere | | centre, radius | | |
+    /// | 2 | ellipsoid | | centre, smallest radius | 1 / radii | |
+    /// | 3 | cone | | start, length | axis, start radius | end radius, sin, cos |
+    /// | 4 | sweep | first cone, count | box min | box max | |
+    /// | 5, 6 | blend, carve | k | | | |
+    /// | 7, 8 | flat base, hollow | y or wall | | | |
+    /// | 9, 10, 11 | twist, bend, taper | length, angle or `from` | origin, `to` | side | axis |
+    /// | 12, 13 | mirror, pop | | | | |
+    /// | 14, 15 | brush (adds to the distance), flatten | radius, amount | first segment, count | first point | normal |
+    /// | 16 | noise | 1 / scale, height | seed | | |
+    pub fn bytecode(&self) -> Bytecode {
+        let mut ops = Vec::with_capacity(self.ops.len() * 16);
+        for op in &self.ops {
+            let mut r = [0.0f32; 16];
+            let v3 = |r: &mut [f32; 16], at: usize, v: Vec3A| {
+                r[at..at + 3].copy_from_slice(&v.to_array());
+            };
+            match *op {
+                Op::Sphere {
+                    center,
+                    radius,
+                    part,
+                } => {
+                    (r[0], r[1], r[7]) = (1.0, part as f32, radius);
+                    v3(&mut r, 4, center);
+                }
+                Op::Ellipsoid {
+                    center,
+                    inv_radii,
+                    min_radius,
+                    part,
+                } => {
+                    (r[0], r[1], r[7]) = (2.0, part as f32, min_radius);
+                    v3(&mut r, 4, center);
+                    v3(&mut r, 8, inv_radii);
+                }
+                Op::Cone { cone, part } => {
+                    (r[0], r[1]) = (3.0, part as f32);
+                    r[4..16].copy_from_slice(&cone.numbers());
+                }
+                Op::Sweep {
+                    first,
+                    count,
+                    min,
+                    max,
+                    part,
+                } => {
+                    (r[0], r[1], r[2], r[3]) = (4.0, part as f32, first as f32, count as f32);
+                    v3(&mut r, 4, min);
+                    v3(&mut r, 8, max);
+                }
+                Op::Blend { k } => (r[0], r[2]) = (5.0, k),
+                Op::Carve { k } => (r[0], r[2]) = (6.0, k),
+                Op::FlatBase { y } => (r[0], r[2]) = (7.0, y),
+                Op::Hollow { wall } => (r[0], r[2]) = (8.0, wall),
+                Op::Push { local, len, warp } => {
+                    let (code, s1, w) = match warp {
+                        Warp::Twist { angle } => (9.0, angle, 0.0),
+                        Warp::Bend { angle } => (10.0, angle, 0.0),
+                        Warp::Taper { from, to } => (11.0, from, to),
+                    };
+                    (r[0], r[2], r[3], r[7]) = (code, len, s1, w);
+                    v3(&mut r, 4, local.origin);
+                    v3(&mut r, 8, local.x);
+                    v3(&mut r, 12, local.y);
+                }
+                Op::PushMirror => r[0] = 12.0,
+                Op::Pop => r[0] = 13.0,
+                Op::Brush {
+                    brush,
+                    first,
+                    count,
+                    from,
+                    radius,
+                    amount,
+                    normal,
+                } => {
+                    // The shader tells a soft falloff from a pointed one by
+                    // the part slot, which a brush does not use.
+                    (r[0], r[1]) = match brush {
+                        Brush::Flatten => (15.0, 0.0),
+                        Brush::Inflate => (14.0, 0.0),
+                        Brush::Pinch | Brush::Crease => (14.0, 1.0),
+                    };
+                    (r[2], r[3]) = (radius, amount);
+                    // The segments go after the cones, in the same list.
+                    (r[4], r[5]) = ((self.cones.len() as u32 + first) as f32, count as f32);
+                    v3(&mut r, 8, from);
+                    v3(&mut r, 12, normal);
+                }
+                Op::Noise {
+                    inv_scale,
+                    amp,
+                    seed,
+                } => (r[0], r[2], r[3], r[4]) = (16.0, inv_scale, amp, seed as f32),
+            }
+            ops.extend_from_slice(&r);
+        }
+        let segments = self.segments.iter().flat_map(|s| {
+            let (a, b) = (s.from.to_array(), s.along.to_array());
+            [
+                a[0], a[1], a[2], s.inv_len2, b[0], b[1], b[2], 0.0, 0.0, 0.0, 0.0, 0.0,
+            ]
+        });
+        Bytecode {
+            slack: (1.25 * self.max_k + self.moved) / self.min_scale,
+            min_scale: self.min_scale,
+            ops,
+            cones: self
+                .cones
+                .iter()
+                .flat_map(Cone::numbers)
+                .chain(segments)
+                .collect(),
+        }
     }
 
     /// Box that contains the whole surface.
@@ -158,7 +357,8 @@ impl Program {
 
     /// Fraction of the returned distance that is safe to advance along a ray.
     /// `1.0` when every primitive is an exact distance; lower when some are
-    /// estimates that can overshoot.
+    /// estimates that can overshoot, or when a warp stretches space. Brushes
+    /// and relief are not counted here: see [`Program::moved`].
     pub fn step_scale(&self) -> f32 {
         self.step_scale
     }
@@ -235,7 +435,11 @@ impl Program {
         mix: impl Fn(T, T, f32) -> T,
     ) -> (f32, T) {
         // A sweep farther than this cannot change any value below `band`.
-        let far = band + 1.25 * self.max_k;
+        let far = (band + 1.25 * self.max_k + self.moved) / self.min_scale;
+        let mut p = p;
+        // The point and the scale of distances before each open warp.
+        let mut warps = [(Vec3A::ZERO, 1.0f32); MAX_WARPS];
+        let mut open = 0;
         let share = |k: f32, gap: f32| {
             if k > 0.0 {
                 let h = (k - gap).max(0.0) / k;
@@ -316,6 +520,75 @@ impl Program {
                     let d = stack[top - 1].0;
                     stack[top - 1].0 = d.max(-(d + wall));
                 }
+                Op::Push { local, len, warp } => {
+                    let (q, scale) = warp.inverse(local.to_local(p), len);
+                    warps[open] = (p, scale);
+                    open += 1;
+                    p = local.to_world(q);
+                }
+                Op::PushMirror => {
+                    warps[open] = (p, 1.0);
+                    open += 1;
+                    p.x = -p.x;
+                }
+                Op::Pop => {
+                    open -= 1;
+                    let (before, scale) = warps[open];
+                    p = before;
+                    stack[top - 1].0 *= scale;
+                }
+                Op::Brush {
+                    brush,
+                    first,
+                    count,
+                    from,
+                    radius,
+                    amount,
+                    normal,
+                } => {
+                    let pa = p - from;
+                    let d = &mut stack[top - 1].0;
+                    if brush == Brush::Flatten {
+                        // A disc on the plane, fading out a little above it.
+                        let above = pa.dot(normal);
+                        let t = (pa - normal * above).length() / radius;
+                        let high = (above / radius - 1.0) * 2.0;
+                        if t < 1.0 && high < 1.0 {
+                            let high = high.max(0.0);
+                            let fade = 1.0 - high * high * (3.0 - 2.0 * high);
+                            let soft = (1.0 - t * t) * (1.0 - t * t) * fade;
+                            *d += soft * (d.max(above + amount) - *d);
+                        }
+                    } else {
+                        let nearest = self.segments[first as usize..(first + count) as usize]
+                            .iter()
+                            .fold(f32::MAX, |nearest, s| {
+                                let pa = p - s.from;
+                                let on = s.along * (pa.dot(s.along) * s.inv_len2).clamp(0.0, 1.0);
+                                nearest.min((pa - on).length_squared())
+                            });
+                        let t = nearest.sqrt() / radius;
+                        if t < 1.0 {
+                            // Round at the stroke for a bump, pointed for a
+                            // ridge or a groove.
+                            let u = 1.0 - if brush == Brush::Inflate { t * t } else { t };
+                            *d += amount * u * u;
+                        }
+                    }
+                }
+                Op::Noise {
+                    inv_scale,
+                    amp,
+                    seed,
+                } => {
+                    let d = &mut stack[top - 1].0;
+                    // Too far for the relief to matter, or to change the sign.
+                    if d.abs() <= far {
+                        *d += amp * ops::noise(p * inv_scale, seed);
+                    } else {
+                        *d -= amp.abs().copysign(*d);
+                    }
+                }
             }
         }
         stack[0]
@@ -388,6 +661,162 @@ impl Program {
                 self.emit(a);
                 self.ops.push(Op::Hollow { wall: *wall });
             }
+            Node::Warp {
+                a,
+                warp,
+                origin,
+                axis,
+                side,
+                len,
+            } => {
+                let local = Local::new(*origin, *axis, *side);
+                if let Warp::Taper { from, to } = *warp {
+                    self.min_scale = self.min_scale.min(from.min(to));
+                }
+                self.ops.push(Op::Push {
+                    local,
+                    len: *len,
+                    warp: *warp,
+                });
+                self.emit(a);
+                self.ops.push(Op::Pop);
+            }
+            Node::MirrorX { a } => {
+                self.ops.push(Op::PushMirror);
+                self.emit(a);
+                self.ops.push(Op::Pop);
+            }
+            Node::Brush {
+                a,
+                brush,
+                points,
+                radius,
+                amount,
+                normal,
+            } => {
+                self.emit(a);
+                let first = self.segments.len() as u32;
+                let segment = |from: Vec3, to: Vec3| {
+                    let along = Vec3A::from(to - from);
+                    let len2 = along.length_squared();
+                    Segment {
+                        from: from.into(),
+                        along,
+                        inv_len2: if len2 > 1e-12 { 1.0 / len2 } else { 0.0 },
+                    }
+                };
+                if points.len() == 1 {
+                    self.segments.push(segment(points[0], points[0]));
+                }
+                self.segments
+                    .extend(points.windows(2).map(|w| segment(w[0], w[1])));
+                let amount = push(*brush, *amount, *radius);
+                self.ops.push(Op::Brush {
+                    brush: *brush,
+                    first,
+                    count: self.segments.len() as u32 - first,
+                    from: points[0].into(),
+                    radius: *radius,
+                    amount,
+                    normal: (*normal).into(),
+                });
+            }
+            Node::Noise {
+                a,
+                scale,
+                amp,
+                seed,
+            } => {
+                self.emit(a);
+                self.ops.push(Op::Noise {
+                    inv_scale: 1.0 / scale,
+                    amp: *amp,
+                    seed: *seed,
+                });
+            }
         }
+    }
+}
+
+/// How much faster than the distance the field of `node` can change: one for
+/// exact distances, more under a warp, which moves its point faster than the
+/// point it is given. Warps inside each other multiply; side by side, the
+/// worst one counts.
+fn stretch(node: &Node) -> f32 {
+    match node {
+        Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } => 1.0,
+        // An estimate that can be this much over the distance.
+        Node::Ellipsoid { .. } => 1.0 / 0.7,
+        Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => stretch(a).max(stretch(b)),
+        Node::FlatBase { a, .. }
+        | Node::Hollow { a, .. }
+        | Node::MirrorX { a }
+        | Node::Brush { a, .. }
+        | Node::Noise { a, .. } => stretch(a),
+        Node::Warp {
+            a,
+            warp,
+            origin,
+            axis,
+            side,
+            len,
+        } => {
+            let local = Local::new(*origin, *axis, *side);
+            // How far the shape reaches from the axis, and towards the side.
+            let reach = a
+                .bounds()
+                .corners()
+                .iter()
+                .map(|c| local.to_local((*c).into()))
+                .fold(Vec3A::ZERO, |reach, q| {
+                    reach.max(Vec3A::new(q.x.hypot(q.z), q.x, 0.0))
+                });
+            let own = match *warp {
+                Warp::Twist { angle } => (1.0 + (angle * reach.x / len).powi(2)).sqrt(),
+                Warp::Bend { angle } => {
+                    let radius = len / angle;
+                    radius / (radius - reach.y).max(0.25 * radius)
+                }
+                Warp::Taper { from, to } => {
+                    (1.0 + ((to - from) * reach.x / (len * from.min(to))).powi(2)).sqrt()
+                }
+            };
+            own * stretch(a)
+        }
+    }
+}
+
+/// What a brush adds to the distance at its stroke: positive pushes the
+/// surface in. The falloff is measured from where the surface ends up, so the
+/// push is that much stronger than `amount` for the surface to move by
+/// `amount` there.
+fn push(brush: Brush, amount: f32, radius: f32) -> f32 {
+    let ratio = (amount.abs() / radius).min(0.4);
+    match brush {
+        Brush::Inflate => -amount / (1.0 - ratio * ratio).powi(2),
+        Brush::Pinch => -amount / (1.0 - ratio).powi(2),
+        Brush::Crease => amount / (1.0 - ratio).powi(2),
+        Brush::Flatten => amount,
+    }
+}
+
+/// How far from the field of its primitives the field of `node` can be:
+/// what its brushes and its relief add, one on top of the other.
+fn moved(node: &Node) -> f32 {
+    match node {
+        Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => moved(a).max(moved(b)),
+        Node::FlatBase { a, .. }
+        | Node::Hollow { a, .. }
+        | Node::MirrorX { a }
+        | Node::Warp { a, .. } => moved(a),
+        Node::Brush {
+            a,
+            brush,
+            radius,
+            amount,
+            ..
+        } => moved(a) + push(*brush, *amount, *radius).abs(),
+        Node::Noise { a, amp, .. } => moved(a) + amp.abs(),
+        _ => 0.0,
     }
 }

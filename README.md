@@ -4,17 +4,17 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md).
 
-## Status: phase 2 (feedback and print checks)
+## Status: phase 3 (sculpting)
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow` and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
-- export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres;
+- export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
-- meshing with Surface Nets;
-- a live viewer in the browser, with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
+- meshing with Surface Nets over a pruned grid, with Dual Contouring vertices in the exported mesh so that creases stay sharp;
+- a live viewer in the browser that draws the model itself on the GPU (raymarching in WGSL, with the mesh as the fallback and for the wireframe), with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
 Both examples below were modelled through the MCP tools, looking at the views between steps: [examples/mushroom.barro](examples/mushroom.barro) and [examples/fish.barro](examples/fish.barro).
@@ -23,7 +23,7 @@ Both examples below were modelled through the MCP tools, looking at the views be
 | --- | --- |
 | ![Four views of the mushroom](docs/img/mushroom.png) | ![Four views of the fish](docs/img/fish.png) |
 
-Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, an operation to engrave a line.
+Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh.
 
 ## With an agent (MCP)
 
@@ -68,7 +68,7 @@ To write the image and a mesh ready for a slicer:
 cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, and `--inspect` prints the measures and the print checks as JSON.
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
 
 ## The language
 
@@ -92,13 +92,13 @@ The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.
 
 | Crate | Does |
 | --- | --- |
-| `barro-sdf` | primitives, `smin` and the stack bytecode that evaluates the field |
+| `barro-sdf` | primitives, `smin`, deformations, brushes, noise and the stack bytecode that evaluates the field |
 | `barro-lang` | parser, AST and the construction of the SDF graph, with its errors |
 | `barro-core` | scene, revisions, rollback and the event channel |
-| `barro-mesh` | Surface Nets and the export to STL, 3MF, GLB and OBJ |
+| `barro-mesh` | Surface Nets, Dual Contouring vertices, decimation and the export to STL, 3MF, GLB and OBJ |
 | `barro-render` | raymarching on the CPU |
 | `barro-inspect` | measures and print checks, read from the field and a mesh of it |
-| `barro-viewer` | local, read-only page that listens to the core's events |
+| `barro-viewer` | local, read-only page that listens to the core's events and draws the field on the GPU |
 | `barro-cli` | the `barro` command |
 | `barro-mcp` | the MCP server, over stdio |
 

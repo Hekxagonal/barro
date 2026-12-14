@@ -172,7 +172,7 @@ pub fn inspect(
     options: Options,
 ) -> Option<Report> {
     let resolution = options.resolution.clamp(24, 256);
-    let mesh = extract(program, MeshOptions { resolution });
+    let mesh = extract(program, MeshOptions::new(resolution));
     if mesh.is_empty() {
         return None;
     }

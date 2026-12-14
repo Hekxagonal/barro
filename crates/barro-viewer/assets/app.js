@@ -1,9 +1,15 @@
 // Barro viewer: read-only. Listens to the engine over a WebSocket, shows the
 // newest revision in 3D, the checks of the model and the log of every eval.
 // Older revisions are asked for over HTTP when the timeline is used.
+//
+// The model is drawn in one of two ways. Exact: the program of its distance
+// field runs on the GPU (sdf.js), which shows the true surface as soon as the
+// eval ends. Mesh: the triangles the engine sends a moment later, the only
+// way without WebGPU, and the one used for the wireframe and for comparing.
 
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
+import { createRenderer, describe, isProgram } from '/sdf.js';
 
 const $ = (id) => document.getElementById(id);
 const nf = new Intl.NumberFormat('en-US');
@@ -49,6 +55,13 @@ scene.add(model, wire, other);
 const controls = new OrbitControls(camera, canvas);
 controls.addEventListener('change', draw);
 
+// The GPU renderer, when this browser has one; `exact` says it is in use.
+const sdfCanvas = $('canvas-sdf');
+let gpu = null;
+let exact = false;
+// Rays cost more than triangles: this many pixels at most, stretched to fit.
+const EXACT_PIXELS = 1.4e6;
+
 let pending = false;
 function draw() {
   if (pending) return;
@@ -56,6 +69,10 @@ function draw() {
   requestAnimationFrame(() => {
     pending = false;
     renderer.render(scene, camera);
+    if (exact) {
+      const scale = Math.min(1, Math.sqrt(EXACT_PIXELS / (canvas.width * canvas.height)));
+      gpu.render(camera, mode(), Math.max(1, Math.round(canvas.width * scale)), Math.max(1, Math.round(canvas.height * scale)));
+    }
   });
 }
 
@@ -69,12 +86,10 @@ new ResizeObserver(() => {
 }).observe(viewport);
 
 let framed = false;
+const extent = new THREE.Box3(); // of what is shown
 function frame() {
   const sphere = new THREE.Sphere();
-  const box = new THREE.Box3();
-  for (const mesh of [model, other]) {
-    if (mesh.visible) box.union(new THREE.Box3().setFromObject(mesh));
-  }
+  const box = extent;
   if (box.isEmpty()) return;
   box.getBoundingSphere(sphere);
   if (!(sphere.radius > 0)) return;
@@ -101,7 +116,8 @@ const SRGB_TO_LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
 let live = 0;
 let shown = null;
 let compared = null;
-const frames = new Map(); // revision -> ArrayBuffer
+const frames = new Map(); // revision -> ArrayBuffer of the mesh
+const programs = new Map(); // revision -> ArrayBuffer of the distance field
 const reports = new Map(); // revision -> report of the checks, or null
 const legends = new Map(); // revision -> parts of the legend
 const KEPT = 16;
@@ -176,20 +192,66 @@ async function frameOf(rev) {
   return buffer;
 }
 
-function keep(rev, buffer) {
-  frames.set(rev, buffer);
-  for (const old of frames.keys()) {
-    if (frames.size <= KEPT) break;
-    if (old !== rev && old !== (shown ?? live) && old !== compared) frames.delete(old);
+function keep(rev, buffer, kept = frames) {
+  kept.set(rev, buffer);
+  for (const old of kept.keys()) {
+    if (kept.size <= KEPT) break;
+    if (old !== rev && old !== (shown ?? live) && old !== compared) kept.delete(old);
   }
+}
+
+async function programOf(rev) {
+  if (programs.has(rev)) return programs.get(rev);
+  const response = await fetch(`/sdf/${rev}`).catch(() => null);
+  if (!response?.ok) return null;
+  const buffer = await response.arrayBuffer();
+  if (!isProgram(buffer)) return null;
+  keep(rev, buffer, programs);
+  return buffer;
+}
+
+// The grid sits on y = 0 and grows with what is shown, in round steps.
+function fitGrid(radius) {
+  const reach = Math.max(Math.abs(extent.min.x), Math.abs(extent.max.x), Math.abs(extent.min.z), Math.abs(extent.max.z), 0.5);
+  grid.scale.setScalar(Math.ceil(reach * 2.4));
+  axes.scale.setScalar(Math.max(radius * 0.35, 0.1));
+}
+
+function showExact(rev, program) {
+  const info = describe(program);
+  gpu.setProgram(program);
+  exact = !info.empty;
+  sdfCanvas.hidden = !exact;
+  model.visible = other.visible = false;
+  $('caption').hidden = true;
+  $('hint').hidden = !info.empty;
+  $('hint').textContent = 'The scene is empty.';
+  if (!info.empty) {
+    extent.set(new THREE.Vector3(...info.min), new THREE.Vector3(...info.max));
+    fitGrid(extent.getBoundingSphere(new THREE.Sphere()).radius);
+  }
+  applyMode();
+  showLegend(rev);
+  showChecks(rev);
+  showTimeline();
+  if (!info.empty && (!framed || show.layout !== '')) frame();
+  show.layout = '';
+  draw();
 }
 
 let showing = 0; // guards against an older request finishing last
 async function show() {
   const turn = ++showing;
   const rev = shown ?? live;
+  if (gpu && !gpu.lost && $('opt-surface').value === 'exact' && !$('opt-wire').checked && !compared) {
+    const program = await programOf(rev);
+    if (turn !== showing) return;
+    if (program) return showExact(rev, program);
+  }
   const [main, side] = await Promise.all([frameOf(rev), compared ? frameOf(compared) : null]);
   if (turn !== showing) return;
+  exact = false;
+  sdfCanvas.hidden = true;
   const geometry = main && geometryOf(main);
   if (!geometry) {
     if (rev) $('hint').textContent = `Revision ${rev} is no longer kept by the viewer.`;
@@ -219,12 +281,9 @@ async function show() {
   caption.textContent = `left: revision ${compared} · right: revision ${rev}`;
 
   if (!empty) {
-    // The grid sits on y = 0 and grows with what is shown, in round steps.
-    const box = new THREE.Box3().setFromObject(model);
-    if (other.visible) box.union(new THREE.Box3().setFromObject(other));
-    const reach = Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z), 0.5);
-    grid.scale.setScalar(Math.ceil(reach * 2.4));
-    axes.scale.setScalar(Math.max(geometry.boundingSphere.radius * 0.35, 0.1));
+    extent.setFromObject(model);
+    if (other.visible) extent.union(new THREE.Box3().setFromObject(other));
+    fitGrid(geometry.boundingSphere.radius);
   }
   applyMode();
   showLegend(rev);
@@ -249,7 +308,9 @@ function showLegend(rev) {
 }
 
 $('opt-mode').addEventListener('change', applyMode);
-$('opt-wire').addEventListener('change', applyMode);
+// The wireframe is of the mesh: asking for it changes what is drawn.
+$('opt-wire').addEventListener('change', show);
+$('opt-surface').addEventListener('change', show);
 $('btn-frame').addEventListener('click', frame);
 window.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLSelectElement) return;
@@ -411,6 +472,8 @@ function onMessage(m) {
       $('stats').hidden = false;
       $('stat-rev').textContent = m.rev;
       $('stat-eval').textContent = ms(m.eval_ms);
+      // The exact surface does not wait for the mesh.
+      if (gpu && shown === null) show();
       break;
     }
     case 'error': {
@@ -462,7 +525,14 @@ function connect() {
   socket.onmessage = (event) => {
     if (typeof event.data !== 'string') {
       const rev = revisionOf(event.data);
+      if (isProgram(event.data)) {
+        keep(rev, event.data, programs);
+        if (gpu && shown === null && rev === live) show();
+        return;
+      }
       keep(rev, event.data);
+      // The exact surface is already on screen; the mesh changes nothing.
+      if (exact && !compared) return;
       // Following the newest: show it. Looking at an older one: stay there.
       if (shown === null || compared === rev) show();
       return;
@@ -487,3 +557,10 @@ function connect() {
 
 connect();
 draw();
+
+createRenderer(sdfCanvas).then((made) => {
+  if (!made) return;
+  gpu = made;
+  $('surface').hidden = false;
+  if (live) show();
+});

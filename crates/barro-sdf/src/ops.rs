@@ -46,3 +46,47 @@ pub fn smin(a: f32, b: f32, k: f32) -> f32 {
 pub fn smax(a: f32, b: f32, k: f32) -> f32 {
     -smin(-a, -b, k)
 }
+
+/// Mixes the corner of a lattice cell into 32 well-spread bits.
+#[inline]
+fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^ (h >> 15)
+}
+
+/// Gradient noise (Perlin's): smooth, zero on the lattice points, between -1
+/// and 1, with bumps about one unit wide. The same `seed` gives the same
+/// relief. The viewer's shader computes the very same function.
+pub fn noise(p: Vec3A, seed: u32) -> f32 {
+    let cell = p.floor();
+    let f = p - cell;
+    let (x, y, z) = (cell.x as i32, cell.y as i32, cell.z as i32);
+    // Dot product of the offset with one of twelve directions.
+    let grad = |dx: i32, dy: i32, dz: i32| {
+        let h = hash(x + dx, y + dy, z + dz, seed) & 15;
+        let d = f - Vec3A::new(dx as f32, dy as f32, dz as f32);
+        let u = if h < 8 { d.x } else { d.y };
+        let v = if h < 4 {
+            d.y
+        } else if h == 12 || h == 14 {
+            d.x
+        } else {
+            d.z
+        };
+        (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+    };
+    let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let x00 = lerp(grad(0, 0, 0), grad(1, 0, 0), t.x);
+    let x10 = lerp(grad(0, 1, 0), grad(1, 1, 0), t.x);
+    let x01 = lerp(grad(0, 0, 1), grad(1, 0, 1), t.x);
+    let x11 = lerp(grad(0, 1, 1), grad(1, 1, 1), t.x);
+    lerp(lerp(x00, x10, t.y), lerp(x01, x11, t.y), t.z)
+}

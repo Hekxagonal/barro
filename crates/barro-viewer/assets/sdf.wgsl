@@ -1,0 +1,405 @@
+// Draws the model straight from its distance field: one ray per pixel walks
+// the field until it meets the surface. No mesh.
+//
+// The field is the program the engine compiled, sent as plain numbers; `map`
+// below runs it the way `barro_sdf::Program::run` does. The two must agree:
+// a change to one is a change to the other. The layout of an instruction is
+// documented in `Program::bytecode`.
+
+struct Uniforms {
+  world_from_clip: mat4x4f,
+  cam_pos: vec4f,   // w: what to show (0 clay, 1 parts, 2 silhouette, 3 curvature)
+  cam_right: vec4f, // w: number of instructions
+  cam_up: vec4f,    // w: step scale
+  cam_dir: vec4f,   // w: how far brushes and relief move the surface
+  box_min: vec4f,   // w: slack of the sweep boxes
+  box_max: vec4f,   // w: 1 / smallest taper scale
+  screen: vec4f,    // width, height, angle of a pixel, unused
+}
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> ops: array<vec4f>;
+@group(0) @binding(2) var<storage, read> records: array<vec4f>;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  // One triangle that covers the screen.
+  let x = f32(i32(i & 1u) * 4 - 1);
+  let y = f32(i32(i >> 1u) * 4 - 1);
+  return vec4f(x, y, 0.0, 1.0);
+}
+
+const TAU = 6.2831853;
+
+// The colours of `barro_render::part_color`, in the same order.
+fn part_color(part: f32) -> vec3f {
+  var palette = array<vec3f, 12>(
+    vec3f(0.851, 0.541, 0.373), vec3f(0.373, 0.620, 0.851), vec3f(0.561, 0.749, 0.416),
+    vec3f(0.788, 0.498, 0.769), vec3f(0.878, 0.741, 0.333), vec3f(0.345, 0.741, 0.690),
+    vec3f(0.851, 0.435, 0.490), vec3f(0.553, 0.561, 0.878), vec3f(0.722, 0.627, 0.478),
+    vec3f(0.435, 0.769, 0.549), vec3f(0.890, 0.608, 0.659), vec3f(0.604, 0.702, 0.788),
+  );
+  return pow(palette[i32(part) % 12], vec3f(2.2));
+}
+
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+  if (k <= 0.0) {
+    return min(a, b);
+  }
+  let h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+
+// How much of the other side of a blend shows: 0 away from the fillet, 1/2
+// in its middle.
+fn share(k: f32, gap: f32) -> f32 {
+  if (k <= 0.0) {
+    return 0.0;
+  }
+  let h = max(k - gap, 0.0) / k;
+  return 0.5 * h * h;
+}
+
+// Two spheres and the cone tangent to both.
+// a: start and length; b: axis and start radius; c: end radius, sine, cosine.
+fn cone(p: vec3f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
+  let pa = p - a.xyz;
+  let y = dot(pa, b.xyz);
+  let x = length(pa - b.xyz * y);
+  let k = y * c.z - x * c.y;
+  if (k < 0.0) {
+    return length(pa) - b.w;
+  }
+  if (k > c.z * a.w) {
+    return length(pa - b.xyz * a.w) - c.x;
+  }
+  return x * c.z + y * c.y - b.w;
+}
+
+fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+  var h = (bitcast<u32>(x) * 0x8da6b343u) ^ (bitcast<u32>(y) * 0xd8163841u)
+    ^ (bitcast<u32>(z) * 0xcb1ab31fu) ^ (seed * 0x9e3779b9u);
+  h ^= h >> 15u;
+  h *= 0x2c1b3c6du;
+  h ^= h >> 12u;
+  h *= 0x297a2d39u;
+  return h ^ (h >> 15u);
+}
+
+fn gradient(cell: vec3i, f: vec3f, corner: vec3i, seed: u32) -> f32 {
+  let h = hash(cell.x + corner.x, cell.y + corner.y, cell.z + corner.z, seed) & 15u;
+  let d = f - vec3f(corner);
+  let a = select(d.y, d.x, h < 8u);
+  let b = select(select(d.z, d.x, h == 12u || h == 14u), d.y, h < 4u);
+  return select(-a, a, (h & 1u) == 0u) + select(-b, b, (h & 2u) == 0u);
+}
+
+// Gradient noise, the same as `barro_sdf::noise`.
+fn noise(p: vec3f, seed: u32) -> f32 {
+  let lattice = floor(p);
+  let f = p - lattice;
+  let cell = vec3i(lattice);
+  let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let x00 = mix(gradient(cell, f, vec3i(0, 0, 0), seed), gradient(cell, f, vec3i(1, 0, 0), seed), t.x);
+  let x10 = mix(gradient(cell, f, vec3i(0, 1, 0), seed), gradient(cell, f, vec3i(1, 1, 0), seed), t.x);
+  let x01 = mix(gradient(cell, f, vec3i(0, 0, 1), seed), gradient(cell, f, vec3i(1, 0, 1), seed), t.x);
+  let x11 = mix(gradient(cell, f, vec3i(0, 1, 1), seed), gradient(cell, f, vec3i(1, 1, 1), seed), t.x);
+  return mix(mix(x00, x10, t.y), mix(x01, x11, t.y), t.z);
+}
+
+// Where a warp takes its point from, in the frame of the warp (x across,
+// y along the axis). Returns the point and how much distances scale there.
+fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
+  if (code == 9) {
+    let angle = -s1 * clamp(q.y / len, 0.0, 1.0);
+    let s = sin(angle);
+    let c = cos(angle);
+    return vec4f(q.x * c - q.z * s, q.y, q.x * s + q.z * c, 1.0);
+  }
+  if (code == 10) {
+    let radius = len / s1;
+    let dx = radius - q.x;
+    let dy = q.y;
+    var phi = atan2(dy, dx);
+    if (phi < 0.0) {
+      // Behind the base or past the tip, whichever is closer around.
+      let turn = phi + TAU;
+      if (turn - s1 < TAU - turn) {
+        phi = turn;
+      } else {
+        return vec4f(q, 1.0);
+      }
+    }
+    if (phi <= s1) {
+      return vec4f(radius - length(vec2f(dx, dy)), phi * radius, q.z, 1.0);
+    }
+    let s = sin(s1);
+    let c = cos(s1);
+    return vec4f(radius - (dx * c + dy * s), len + dy * c - dx * s, q.z, 1.0);
+  }
+  let scale = s1 + (to - s1) * clamp(q.y / len, 0.0, 1.0);
+  return vec4f(q.x / scale, q.y, q.z / scale, scale);
+}
+
+// The field at `p`: rgb is the colour of the parts there, w the distance.
+// Exact wherever the distance is below `band`; farther away it keeps its
+// sign and is never beyond the true distance.
+fn map(start: vec3f, band: f32) -> vec4f {
+  var stack: array<vec4f, 32>;
+  var warps: array<vec4f, 8>;
+  var top = 0;
+  var open = 0;
+  var p = start;
+  let far = band * u.box_max.w + u.box_min.w;
+  let count = i32(u.cam_right.w);
+  for (var i = 0; i < count; i++) {
+    let h = ops[4 * i];
+    let a = ops[4 * i + 1];
+    let b = ops[4 * i + 2];
+    let c = ops[4 * i + 3];
+    let code = i32(h.x);
+    switch code {
+      case 1 {
+        stack[top] = vec4f(part_color(h.y), length(p - a.xyz) - a.w);
+        top++;
+      }
+      case 2 {
+        let q = p - a.xyz;
+        let k0 = length(q * b.xyz);
+        let k1 = length(q * b.xyz * b.xyz);
+        var d = -a.w;
+        if (k1 >= 1e-12) {
+          d = k0 * (k0 - 1.0) / k1;
+        }
+        stack[top] = vec4f(part_color(h.y), d);
+        top++;
+      }
+      case 3 {
+        stack[top] = vec4f(part_color(h.y), cone(p, a, b, c));
+        top++;
+      }
+      case 4 {
+        // Far from the box of the sweep, the distance to the box will do.
+        var d = length(max(max(a.xyz - p, p - b.xyz), vec3f(0.0)));
+        if (d <= far) {
+          d = 3.4e38;
+          let first = i32(h.z);
+          for (var j = first; j < first + i32(h.w); j++) {
+            d = min(d, cone(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+          }
+        }
+        stack[top] = vec4f(part_color(h.y), d);
+        top++;
+      }
+      case 5 {
+        let y = stack[top - 1];
+        let x = stack[top - 2];
+        top--;
+        var near = y;
+        var other = x;
+        if (x.w <= y.w) {
+          near = x;
+          other = y;
+        }
+        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(h.z, other.w - near.w)), smin(x.w, y.w, h.z));
+      }
+      case 6 {
+        let y = stack[top - 1];
+        let x = stack[top - 2];
+        top--;
+        // Inside the cavity the surface belongs to the carving shape.
+        let cut = vec4f(y.rgb, -y.w);
+        var near = cut;
+        var other = x;
+        if (x.w >= cut.w) {
+          near = x;
+          other = cut;
+        }
+        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(h.z, near.w - other.w)), -smin(-x.w, -cut.w, h.z));
+      }
+      case 7 {
+        stack[top - 1].w = max(stack[top - 1].w, h.z - p.y);
+      }
+      case 8 {
+        let d = stack[top - 1].w;
+        stack[top - 1].w = max(d, -(d + h.z));
+      }
+      case 9, 10, 11 {
+        let x = b.xyz;
+        let y = c.xyz;
+        let z = cross(x, y);
+        let local = p - a.xyz;
+        let q = unwarp(code, vec3f(dot(local, x), dot(local, y), dot(local, z)), h.z, h.w, a.w);
+        warps[open] = vec4f(p, q.w);
+        open++;
+        p = a.xyz + x * q.x + y * q.y + z * q.z;
+      }
+      case 12 {
+        warps[open] = vec4f(p, 1.0);
+        open++;
+        p.x = -p.x;
+      }
+      case 13 {
+        open--;
+        p = warps[open].xyz;
+        stack[top - 1].w *= warps[open].w;
+      }
+      case 14 {
+        // A stroke: the closest of its segments.
+        var nearest = 3.4e38;
+        let first = i32(a.x);
+        for (var j = first; j < first + i32(a.y); j++) {
+          let begin = records[3 * j];
+          let along = records[3 * j + 1].xyz;
+          let pa = p - begin.xyz;
+          let on = along * clamp(dot(pa, along) * begin.w, 0.0, 1.0);
+          nearest = min(nearest, dot(pa - on, pa - on));
+        }
+        let t = sqrt(nearest) / h.z;
+        if (t < 1.0) {
+          // Round at the stroke for a bump, pointed for a ridge or a groove.
+          let v = 1.0 - select(t * t, t, h.y > 0.5);
+          stack[top - 1].w += h.w * v * v;
+        }
+      }
+      case 15 {
+        // A disc on the plane, fading out a little above it.
+        let pa = p - b.xyz;
+        let above = dot(pa, c.xyz);
+        let t = length(pa - c.xyz * above) / h.z;
+        let high = (above / h.z - 1.0) * 2.0;
+        if (t < 1.0 && high < 1.0) {
+          let g = max(high, 0.0);
+          let soft = (1.0 - t * t) * (1.0 - t * t) * (1.0 - g * g * (3.0 - 2.0 * g));
+          let d = stack[top - 1].w;
+          stack[top - 1].w = d + soft * (max(d, above + h.w) - d);
+        }
+      }
+      case 16 {
+        let d = stack[top - 1].w;
+        if (abs(d) <= far) {
+          stack[top - 1].w = d + h.w * noise(p * h.z, u32(a.x));
+        } else {
+          stack[top - 1].w = d - abs(h.w) * sign(d);
+        }
+      }
+      default {
+      }
+    }
+  }
+  return stack[0];
+}
+
+fn normal_at(p: vec3f, h: f32) -> vec3f {
+  // Four samples at the corners of a tetrahedron.
+  let k = vec2f(1.0, -1.0);
+  return normalize(
+    k.xyy * map(p + k.xyy * h, 3.4e38).w + k.yyx * map(p + k.yyx * h, 3.4e38).w
+      + k.yxy * map(p + k.yxy * h, 3.4e38).w + k.xxx * map(p + k.xxx * h, 3.4e38).w,
+  );
+}
+
+@fragment
+fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
+  let ndc = vec2f(frag.x / u.screen.x * 2.0 - 1.0, 1.0 - frag.y / u.screen.y * 2.0);
+  let near = u.world_from_clip * vec4f(ndc, -1.0, 1.0);
+  let far = u.world_from_clip * vec4f(ndc, 1.0, 1.0);
+  let origin = near.xyz / near.w;
+  let dir = normalize(far.xyz / far.w - origin);
+
+  // Only the stretch of the ray inside the box of the model can hit it.
+  let safe = select(dir, vec3f(1e-9), abs(dir) < vec3f(1e-9));
+  let t0 = (u.box_min.xyz - origin) / safe;
+  let t1 = (u.box_max.xyz - origin) / safe;
+  let lo = min(t0, t1);
+  let hi = max(t0, t1);
+  let enter = max(max(lo.x, lo.y), max(lo.z, 0.0));
+  let leave = min(min(hi.x, hi.y), hi.z);
+  if (leave <= enter) {
+    return vec4f(0.0);
+  }
+
+  let scale = u.cam_up.w;
+  var t = enter;
+  var before = enter;
+  var hit = false;
+  var eps = 1e-5;
+  for (var i = 0; i < 200; i++) {
+    eps = max(t * u.screen.z * 0.5, 1e-6);
+    let d = map(origin + dir * t, eps * 4.0).w;
+    if (d < 0.0 && t > before) {
+      // A brush or the relief raised the surface inside the step: it is
+      // between the last point outside and this one.
+      var inside = t;
+      for (var j = 0; j < 10; j++) {
+        let middle = 0.5 * (before + inside);
+        if (map(origin + dir * middle, eps * 4.0).w < 0.0) {
+          inside = middle;
+        } else {
+          before = middle;
+        }
+      }
+      t = before;
+      hit = true;
+      break;
+    }
+    if (d < eps) {
+      hit = true;
+      break;
+    }
+    before = t;
+    t += d * scale;
+    if (t > leave) {
+      break;
+    }
+  }
+  if (!hit) {
+    return vec4f(0.0);
+  }
+
+  let mode = i32(u.cam_pos.w);
+  if (mode == 2) {
+    return vec4f(0.0, 0.0, 0.0, 1.0);
+  }
+  let p = origin + dir * t;
+  let h = max(eps * 2.0, 1e-5);
+  let n = normal_at(p, h);
+  let radius = 0.5 * length(u.box_max.xyz - u.box_min.xyz);
+
+  // The light of the renders the agent sees: fixed to the camera, a key from
+  // the upper left, a soft fill from the other side, sky and ground.
+  let up = u.cam_up.xyz;
+  let right = u.cam_right.xyz;
+  let view = u.cam_dir.xyz;
+  let key = normalize(up * 0.75 - right * 0.45 - view * 0.8);
+  let fill = normalize(right * 0.8 - up * 0.2 - view * 0.5);
+  let diffuse = max(dot(n, key), 0.0) * 0.62 + max(dot(n, fill), 0.0) * 0.16;
+  let ambient = 0.24 + 0.10 * dot(n, up);
+  // How much less room there is along the normal than free space would have.
+  var occlusion = 0.0;
+  var weight = 1.0;
+  for (var i = 1; i <= 5; i++) {
+    let reach = radius * 0.06 * f32(i);
+    occlusion += max(reach - map(p + n * reach, 3.4e38).w, 0.0) / reach * weight;
+    weight *= 0.6;
+  }
+  let light = (ambient + diffuse) * clamp(1.0 - occlusion * 0.45, 0.0, 1.0);
+
+  var color = vec3f(0.72, 0.58, 0.49) * light * 1.12;
+  if (mode == 1) {
+    color = map(p, 3.4e38).rgb * light * 1.25;
+  } else if (mode == 3) {
+    // The Laplacian of a distance field is twice the mean curvature: ridges
+    // in red, creases in blue, in model radii.
+    let s = h * 2.0;
+    var sum = -6.0 * map(p, 3.4e38).w;
+    sum += map(p + vec3f(s, 0.0, 0.0), 3.4e38).w + map(p - vec3f(s, 0.0, 0.0), 3.4e38).w;
+    sum += map(p + vec3f(0.0, s, 0.0), 3.4e38).w + map(p - vec3f(0.0, s, 0.0), 3.4e38).w;
+    sum += map(p + vec3f(0.0, 0.0, s), 3.4e38).w + map(p - vec3f(0.0, 0.0, s), 3.4e38).w;
+    let bend = tanh(sum / (s * s) * 0.5 * radius / 14.0);
+    let flat = vec3f(0.62);
+    let tint = select(vec3f(0.08, 0.22, 0.85), vec3f(0.85, 0.12, 0.08), bend >= 0.0);
+    color = mix(flat, tint, abs(bend)) * (0.55 + 0.45 * light);
+  }
+  return vec4f(pow(clamp(color, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2)), 1.0);
+}

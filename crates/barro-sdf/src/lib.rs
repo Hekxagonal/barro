@@ -8,17 +8,47 @@
 //! Axes follow the Barro convention: X right, Y up, +Z is the front of the model.
 
 mod aabb;
+mod grid;
 mod ops;
 mod program;
 
 pub use aabb::Aabb;
 pub use glam::{Vec3, Vec3A};
-pub use ops::{ellipsoid, smax, smin, sphere};
-pub use program::{Program, Sample, MAX_DEPTH};
+pub use grid::sample_grid;
+pub use ops::{ellipsoid, noise, smax, smin, sphere};
+pub use program::{Bytecode, Program, Sample, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
 /// part that created it, so the surface can be coloured and inspected by part.
 pub type PartId = u16;
+
+/// How a [`Node::Warp`] moves the shape. Every warp works along an axis that
+/// starts at the base of the shape and is `len` long.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Warp {
+    /// Turns the shape around the axis: nothing at the base, `angle` radians
+    /// at the tip.
+    Twist { angle: f32 },
+    /// Curves the axis into an arc of `angle` radians (more than zero) towards
+    /// the side; the base stays where it is.
+    Bend { angle: f32 },
+    /// Scales the section across the axis, from `from` at the base to `to` at
+    /// the tip. Both are more than zero.
+    Taper { from: f32, to: f32 },
+}
+
+/// What a [`Node::Brush`] does to the surface near its stroke.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brush {
+    /// Swells the surface into a soft bump (a dent with a negative amount).
+    Inflate,
+    /// Presses the surface down to a plane.
+    Flatten,
+    /// Raises a sharp ridge.
+    Pinch,
+    /// Cuts a sharp groove.
+    Crease,
+}
 
 /// A shape, as a tree. Built by `barro-lang`, consumed by [`Program::compile`].
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +85,182 @@ pub enum Node {
     FlatBase { a: Box<Node>, y: f32 },
     /// A shell of `a`: what is deeper than `wall` under the surface is removed.
     Hollow { a: Box<Node>, wall: f32 },
+    /// `a` deformed along an axis. `axis` and `side` are unit vectors at a
+    /// right angle; `origin` is the base of the axis.
+    Warp {
+        a: Box<Node>,
+        warp: Warp,
+        origin: Vec3,
+        axis: Vec3,
+        side: Vec3,
+        len: f32,
+    },
+    /// `a` reflected across the plane `x = 0`.
+    MirrorX { a: Box<Node> },
+    /// `a` with the surface moved within `radius` of a stroke: the line
+    /// through `points` (one point for a dab; at least one). `amount` is how
+    /// far the surface moves at the stroke; `normal` is the way out of the
+    /// surface at the first point, for [`Brush::Flatten`].
+    Brush {
+        a: Box<Node>,
+        brush: Brush,
+        points: Vec<Vec3>,
+        radius: f32,
+        amount: f32,
+        normal: Vec3,
+    },
+    /// `a` with a fine relief: bumps about `scale` wide and `amp` high.
+    Noise {
+        a: Box<Node>,
+        scale: f32,
+        amp: f32,
+        seed: u32,
+    },
+}
+
+/// The frame of a warp: `x` is the side, `y` the axis.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Local {
+    pub origin: Vec3A,
+    pub x: Vec3A,
+    pub y: Vec3A,
+    pub z: Vec3A,
+}
+
+impl Local {
+    pub fn new(origin: Vec3, axis: Vec3, side: Vec3) -> Local {
+        let (x, y) = (Vec3A::from(side), Vec3A::from(axis));
+        Local {
+            origin: origin.into(),
+            x,
+            y,
+            z: x.cross(y),
+        }
+    }
+
+    #[inline]
+    pub fn to_local(self, p: Vec3A) -> Vec3A {
+        let d = p - self.origin;
+        Vec3A::new(d.dot(self.x), d.dot(self.y), d.dot(self.z))
+    }
+
+    #[inline]
+    pub fn to_world(self, q: Vec3A) -> Vec3A {
+        self.origin + self.x * q.x + self.y * q.y + self.z * q.z
+    }
+
+    /// Box of `bounds` in this frame.
+    fn local_box(&self, bounds: &Aabb) -> (Vec3A, Vec3A) {
+        let mut min = Vec3A::splat(f32::MAX);
+        let mut max = Vec3A::splat(f32::MIN);
+        for corner in bounds.corners() {
+            let q = self.to_local(corner.into());
+            min = min.min(q);
+            max = max.max(q);
+        }
+        (min, max)
+    }
+
+    /// Box, in the world, of the points `points` gives in this frame.
+    fn world_box(&self, points: impl Iterator<Item = Vec3A>) -> Aabb {
+        let mut min = Vec3A::splat(f32::MAX);
+        let mut max = Vec3A::splat(f32::MIN);
+        for q in points {
+            let p = self.to_world(q);
+            min = min.min(p);
+            max = max.max(p);
+        }
+        Aabb::new(min.into(), max.into())
+    }
+}
+
+/// The eight corners of the box from `min` to `max`.
+fn corners(min: Vec3A, max: Vec3A) -> impl Iterator<Item = Vec3A> {
+    (0..8).map(move |i| {
+        Vec3A::new(
+            if i & 1 == 0 { min.x } else { max.x },
+            if i & 2 == 0 { min.y } else { max.y },
+            if i & 4 == 0 { min.z } else { max.z },
+        )
+    })
+}
+
+impl Warp {
+    /// Where the point `c` of the shape goes, in the frame of the warp.
+    pub(crate) fn forward(&self, c: Vec3A, len: f32) -> Vec3A {
+        match *self {
+            Warp::Twist { angle } => {
+                let (sin, cos) = (angle * (c.y / len).clamp(0.0, 1.0)).sin_cos();
+                Vec3A::new(c.x * cos - c.z * sin, c.y, c.x * sin + c.z * cos)
+            }
+            Warp::Bend { angle } => {
+                if c.y <= 0.0 {
+                    return c;
+                }
+                let radius = len / angle;
+                let (sin, cos) = (c.y.min(len) / radius).sin_cos();
+                let past = (c.y - len).max(0.0);
+                Vec3A::new(
+                    radius - (radius - c.x) * cos + past * sin,
+                    (radius - c.x) * sin + past * cos,
+                    c.z,
+                )
+            }
+            Warp::Taper { from, to } => {
+                let s = from + (to - from) * (c.y / len).clamp(0.0, 1.0);
+                Vec3A::new(c.x * s, c.y, c.z * s)
+            }
+        }
+    }
+
+    /// The point of the shape that ends up at `q`: the inverse of
+    /// [`Warp::forward`]. Also returns how much the warp scales distances
+    /// there.
+    #[inline]
+    pub(crate) fn inverse(&self, q: Vec3A, len: f32) -> (Vec3A, f32) {
+        match *self {
+            Warp::Twist { angle } => {
+                let (sin, cos) = (-angle * (q.y / len).clamp(0.0, 1.0)).sin_cos();
+                (
+                    Vec3A::new(q.x * cos - q.z * sin, q.y, q.x * sin + q.z * cos),
+                    1.0,
+                )
+            }
+            Warp::Bend { angle } => {
+                let radius = len / angle;
+                let (dx, dy) = (radius - q.x, q.y);
+                let mut phi = dy.atan2(dx);
+                if phi < 0.0 {
+                    // Behind the base or past the tip, whichever is closer
+                    // around the circle.
+                    let turn = phi + std::f32::consts::TAU;
+                    if turn - angle < std::f32::consts::TAU - turn {
+                        phi = turn;
+                    } else {
+                        return (q, 1.0);
+                    }
+                }
+                if phi <= angle {
+                    let rho = (dx * dx + dy * dy).sqrt();
+                    (Vec3A::new(radius - rho, phi * radius, q.z), 1.0)
+                } else {
+                    let (sin, cos) = angle.sin_cos();
+                    (
+                        Vec3A::new(
+                            radius - (dx * cos + dy * sin),
+                            len + dy * cos - dx * sin,
+                            q.z,
+                        ),
+                        1.0,
+                    )
+                }
+            }
+            Warp::Taper { from, to } => {
+                let s = from + (to - from) * (q.y / len).clamp(0.0, 1.0);
+                (Vec3A::new(q.x / s, q.y, q.z / s), s)
+            }
+        }
+    }
 }
 
 impl Node {
@@ -110,6 +316,48 @@ impl Node {
         }
     }
 
+    /// `a` deformed by `warp` along the axis that starts at `origin` and is
+    /// `len` long. `axis` and `side` must be unit vectors at a right angle.
+    pub fn warp(a: Node, warp: Warp, origin: Vec3, axis: Vec3, side: Vec3, len: f32) -> Self {
+        debug_assert!(len > 0.0);
+        Node::Warp {
+            a: Box::new(a),
+            warp,
+            origin,
+            axis,
+            side,
+            len,
+        }
+    }
+
+    pub fn brush(
+        a: Node,
+        brush: Brush,
+        points: Vec<Vec3>,
+        radius: f32,
+        amount: f32,
+        normal: Vec3,
+    ) -> Self {
+        debug_assert!(!points.is_empty());
+        Node::Brush {
+            a: Box::new(a),
+            brush,
+            points,
+            radius,
+            amount,
+            normal,
+        }
+    }
+
+    pub fn noise(a: Node, scale: f32, amp: f32, seed: u32) -> Self {
+        Node::Noise {
+            a: Box::new(a),
+            scale,
+            amp,
+            seed,
+        }
+    }
+
     /// Box that contains the whole surface of this node.
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
@@ -130,6 +378,80 @@ impl Node {
                 bounds.min.y = bounds.min.y.max(*y).min(bounds.max.y);
                 bounds
             }
+            Node::Warp {
+                a,
+                warp,
+                origin,
+                axis,
+                side,
+                len,
+            } => {
+                let local = Local::new(*origin, *axis, *side);
+                let (min, max) = local.local_box(&a.bounds());
+                match warp {
+                    Warp::Twist { .. } => {
+                        let reach = min.abs().max(max.abs());
+                        let r = reach.x.hypot(reach.z);
+                        local.world_box(corners(Vec3A::new(-r, min.y, -r), Vec3A::new(r, max.y, r)))
+                    }
+                    Warp::Taper { from, to } => {
+                        // The section is scaled by something between the two.
+                        let (lo, hi) = (from.min(*to), from.max(*to));
+                        let low = (min * lo).min(min * hi);
+                        let high = (max * lo).max(max * hi);
+                        local.world_box(corners(
+                            Vec3A::new(low.x, min.y, low.z),
+                            Vec3A::new(high.x, max.y, high.z),
+                        ))
+                    }
+                    Warp::Bend { .. } => {
+                        // The box bent, sampled finely along the axis.
+                        const STEPS: usize = 32;
+                        let points = (0..=STEPS).flat_map(|i| {
+                            let y = min.y + (max.y - min.y) * i as f32 / STEPS as f32;
+                            corners(Vec3A::new(min.x, y, min.z), Vec3A::new(max.x, y, max.z))
+                        });
+                        let bent = local.world_box(points.map(|c| warp.forward(c, *len)));
+                        bent.expanded(0.02 * bent.size().max_element())
+                    }
+                }
+            }
+            Node::MirrorX { a } => {
+                let b = a.bounds();
+                Aabb::new(
+                    Vec3::new(-b.max.x, b.min.y, b.min.z),
+                    Vec3::new(-b.min.x, b.max.y, b.max.z),
+                )
+            }
+            Node::Brush {
+                a,
+                brush,
+                points,
+                radius,
+                amount,
+                ..
+            } => {
+                let bounds = a.bounds();
+                let grows = match brush {
+                    Brush::Inflate | Brush::Pinch => amount.max(0.0),
+                    Brush::Flatten | Brush::Crease => 0.0,
+                };
+                if grows == 0.0 {
+                    return bounds;
+                }
+                // Only what is near the stroke can grow.
+                let stroke = points
+                    .iter()
+                    .map(|p| Aabb::new(*p, *p))
+                    .reduce(|a, b| a.union(&b))
+                    .unwrap_or(bounds)
+                    .expanded(*radius);
+                match stroke.intersection(&bounds.expanded(grows)) {
+                    Some(grown) => bounds.union(&grown),
+                    None => bounds,
+                }
+            }
+            Node::Noise { a, amp, .. } => a.bounds().expanded(amp.abs()),
         }
     }
 
@@ -157,6 +479,45 @@ impl Node {
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
             Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),
+            Node::MirrorX { a } => (**a).clone(),
+            // A deformation is reflected as a whole.
+            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } => Node::MirrorX {
+                a: Box::new(self.clone()),
+            },
+        }
+    }
+
+    /// Where this node moves the point `p` of the shape it deforms: for a
+    /// warp, where that point of `a` ends up; for any other node, `p`.
+    pub fn moved(&self, p: Vec3) -> Vec3 {
+        match self {
+            Node::Warp {
+                warp,
+                origin,
+                axis,
+                side,
+                len,
+                ..
+            } => {
+                let local = Local::new(*origin, *axis, *side);
+                local
+                    .to_world(warp.forward(local.to_local(p.into()), *len))
+                    .into()
+            }
+            _ => p,
+        }
+    }
+
+    /// Deformations nested inside each other. Must not exceed [`MAX_WARPS`].
+    pub fn warps(&self) -> usize {
+        match self {
+            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => a.warps().max(b.warps()),
+            Node::FlatBase { a, .. }
+            | Node::Hollow { a, .. }
+            | Node::Brush { a, .. }
+            | Node::Noise { a, .. } => a.warps(),
+            Node::Warp { a, .. } | Node::MirrorX { a } => a.warps() + 1,
+            _ => 0,
         }
     }
 
@@ -173,7 +534,12 @@ impl Node {
                 }
             }
             Node::Carve { a, b, .. } => a.depth().max(b.depth() + 1),
-            Node::FlatBase { a, .. } | Node::Hollow { a, .. } => a.depth(),
+            Node::FlatBase { a, .. }
+            | Node::Hollow { a, .. }
+            | Node::Warp { a, .. }
+            | Node::MirrorX { a }
+            | Node::Brush { a, .. }
+            | Node::Noise { a, .. } => a.depth(),
             _ => 1,
         }
     }

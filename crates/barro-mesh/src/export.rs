@@ -57,12 +57,17 @@ pub struct ExportOptions {
     pub height_mm: f32,
     /// Grid cells along the longest side of the model.
     pub resolution: u32,
+    /// Most triangles the file may have. A mesh with more is thinned where
+    /// the surface is flat; `None` keeps every triangle of the grid.
+    pub max_triangles: Option<usize>,
 }
 
 /// What was written.
 #[derive(Clone, Debug)]
 pub struct Report {
     pub triangles: usize,
+    /// Triangles the mesh had before it was thinned, when it was.
+    pub thinned_from: Option<usize>,
     pub vertices: usize,
     /// Closed, consistently oriented and not touching itself: ready to slice.
     pub watertight: bool,
@@ -91,6 +96,7 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
     ];
     let mesh_options = MeshOptions {
         resolution: options.resolution,
+        sharp: true,
     };
     let mut best: Option<(Mesh, (usize, usize))> = None;
     for shift in SHIFTS {
@@ -103,11 +109,26 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
             break;
         }
     }
-    let (mesh, (open_edges, pinched_edges)) = best.expect("at least one placement was tried");
+    let (mut mesh, (mut open_edges, mut pinched_edges)) =
+        best.expect("at least one placement was tried");
+    let mut thinned_from = None;
+    if let Some(budget) = options.max_triangles.filter(|b| *b < mesh.triangle_count()) {
+        let mut thin = crate::decimate(&mesh, budget);
+        // Back onto the surface, by less than the cell the vertices came from.
+        let cell = program.bounds().size().max_element() / options.resolution.max(1) as f32;
+        thin.refit(program, cell);
+        let defects = thin.edge_defects();
+        // Thinning must not cost a clean mesh.
+        if defects <= (open_edges, pinched_edges) && thin.triangle_count() < mesh.triangle_count() {
+            thinned_from = Some(mesh.triangle_count());
+            (mesh, (open_edges, pinched_edges)) = (thin, defects);
+        }
+    }
     let (bytes, size_mm) = encode(&mesh, options.format, options.height_mm)?;
     std::fs::write(path, &bytes)?;
     Ok(Report {
         triangles: mesh.triangle_count(),
+        thinned_from,
         vertices: mesh.positions.len(),
         watertight: open_edges == 0 && pinched_edges == 0,
         open_edges,

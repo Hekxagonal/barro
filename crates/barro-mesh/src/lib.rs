@@ -1,16 +1,23 @@
 //! Mesh extraction: turns a compiled SDF into a triangle mesh.
 //!
-//! Phase 0 samples the field on one uniform grid and runs Surface Nets over it.
-//! The mesh only appears at the end of the pipeline; nothing upstream knows
-//! about triangles.
+//! The field is sampled on one uniform grid, skipping the blocks the surface
+//! does not reach, and Surface Nets runs over it. With `sharp`, every vertex
+//! is then placed as Dual Contouring does, so creases and cut edges stay
+//! crisp. [`decimate`] thins the result where the surface is flat. The mesh
+//! only appears at the end of the pipeline; nothing upstream knows about
+//! triangles.
 
+mod decimate;
 pub mod export;
+
+pub use decimate::decimate;
 
 use std::collections::HashMap;
 
-use barro_sdf::{PartId, Program, Vec3, Vec3A};
+use barro_sdf::{sample_grid, PartId, Program, Vec3, Vec3A};
 use fast_surface_nets::ndshape::{RuntimeShape, Shape};
 use fast_surface_nets::{surface_nets, SurfaceNetsBuffer};
+use glam::Mat3A;
 use rayon::prelude::*;
 
 /// Indexed triangle mesh. Triangles are counter-clockwise seen from outside.
@@ -28,11 +35,26 @@ pub struct Mesh {
 pub struct MeshOptions {
     /// Grid cells along the longest side of the model's bounding box.
     pub resolution: u32,
+    /// Places each vertex where the planes of the surface around it meet
+    /// (Dual Contouring) instead of at the average of the crossings (Surface
+    /// Nets). Keeps creases, ridges and cut edges sharp, for about twice the
+    /// time.
+    pub sharp: bool,
+}
+
+impl MeshOptions {
+    /// Smooth vertices at `resolution` cells along the longest side.
+    pub fn new(resolution: u32) -> Self {
+        Self {
+            resolution,
+            sharp: false,
+        }
+    }
 }
 
 impl Default for MeshOptions {
     fn default() -> Self {
-        Self { resolution: 96 }
+        Self::new(96)
     }
 }
 
@@ -68,22 +90,10 @@ pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> 
     let dims = dims.min(glam::UVec3::splat(MAX_SAMPLES_PER_AXIS));
     let (nx, ny, nz) = (dims.x as usize, dims.y as usize, dims.z as usize);
 
-    // Sample the field, one Z slab per task.
     // Surface Nets only reads the values of the cells the surface crosses.
     let band = 3.0 * cell;
     let origin_a = Vec3A::from(origin);
-    let mut field = vec![0.0f32; nx * ny * nz];
-    field
-        .par_chunks_mut(nx * ny)
-        .enumerate()
-        .for_each(|(z, slab)| {
-            for y in 0..ny {
-                for x in 0..nx {
-                    let p = origin_a + Vec3A::new(x as f32, y as f32, z as f32) * cell;
-                    slab[x + nx * y] = program.eval_near(p, band);
-                }
-            }
-        });
+    let mut field = sample_grid(program, origin_a, cell, [nx, ny, nz], band);
 
     separate_touching_sheets(&mut field, [nx, ny, nz], cell);
 
@@ -98,11 +108,31 @@ pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> 
         &mut buffer,
     );
 
-    let positions: Vec<[f32; 3]> = buffer
-        .positions
-        .iter()
-        .map(|p| (origin_a + Vec3A::from(*p) * cell).to_array())
-        .collect();
+    let positions: Vec<[f32; 3]> = if options.sharp {
+        let hermite = Hermite {
+            program,
+            field: &field,
+            nx,
+            ny,
+            origin: origin_a,
+            cell,
+        };
+        buffer
+            .surface_points
+            .par_iter()
+            .zip(&buffer.positions)
+            .map(|(corner, smooth)| {
+                let smooth = origin_a + Vec3A::from(*smooth) * cell;
+                hermite.vertex(*corner, smooth).to_array()
+            })
+            .collect()
+    } else {
+        buffer
+            .positions
+            .iter()
+            .map(|p| (origin_a + Vec3A::from(*p) * cell).to_array())
+            .collect()
+    };
 
     // Normals and parts come from the field itself, not from the grid, so
     // shading stays smooth at any resolution.
@@ -125,7 +155,132 @@ pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> 
     }
 }
 
+/// The sampled field, to place a vertex from the crossings of its cell.
+struct Hermite<'a> {
+    program: &'a Program,
+    field: &'a [f32],
+    nx: usize,
+    ny: usize,
+    origin: Vec3A,
+    cell: f32,
+}
+
+impl Hermite<'_> {
+    /// The vertex of the cell whose lowest corner is `corner`: the point
+    /// closest to the tangent planes of the surface where it crosses the
+    /// edges of the cell. `smooth` is where Surface Nets put it.
+    fn vertex(&self, corner: [u32; 3], smooth: Vec3A) -> Vec3A {
+        const EDGES: [(usize, usize); 12] = [
+            (0, 1),
+            (2, 3),
+            (4, 5),
+            (6, 7),
+            (0, 2),
+            (1, 3),
+            (4, 6),
+            (5, 7),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ];
+        let [x, y, z] = corner.map(|c| c as usize);
+        let corners: [(Vec3A, f32); 8] = std::array::from_fn(|i| {
+            let (dx, dy, dz) = (i & 1, i >> 1 & 1, i >> 2);
+            let value = self.field[x + dx + self.nx * (y + dy + self.ny * (z + dz))];
+            let at = Vec3A::new((x + dx) as f32, (y + dy) as f32, (z + dz) as f32);
+            (self.origin + at * self.cell, value)
+        });
+
+        let mut hits = [(Vec3A::ZERO, Vec3A::ZERO); 12];
+        let mut count = 0;
+        for (a, b) in EDGES {
+            let ((mut lo, mut f_lo), (mut hi, mut f_hi)) = (corners[a], corners[b]);
+            if (f_lo < 0.0) == (f_hi < 0.0) {
+                continue;
+            }
+            // Where the surface crosses the edge: the straight guess, then
+            // two looks at the field itself.
+            let mut p = lo + (hi - lo) * (f_lo / (f_lo - f_hi));
+            for _ in 0..2 {
+                let f = self.program.eval(p);
+                if (f < 0.0) == (f_lo < 0.0) {
+                    (lo, f_lo) = (p, f);
+                } else {
+                    (hi, f_hi) = (p, f);
+                }
+                if f_lo == f_hi {
+                    break;
+                }
+                p = lo + (hi - lo) * (f_lo / (f_lo - f_hi));
+            }
+            hits[count] = (p, self.program.normal(p, self.cell * 0.05));
+            count += 1;
+        }
+        if count == 0 {
+            return smooth;
+        }
+        let hits = &hits[..count];
+        let mass = hits.iter().map(|(p, _)| *p).sum::<Vec3A>() / count as f32;
+
+        // Least squares: the point closest to every plane, pulled a little
+        // towards the middle of the crossings so it stays put where the planes
+        // do not pin it down (a flat area, or along a straight edge).
+        const PULL: f32 = 0.1;
+        let mut a = Mat3A::from_diagonal(glam::Vec3::splat(PULL));
+        let mut b = Vec3A::ZERO;
+        for (p, n) in hits {
+            a += Mat3A::from_cols(*n * n.x, *n * n.y, *n * n.z);
+            b += *n * n.dot(*p - mass);
+        }
+        let mut vertex = mass + a.inverse() * b;
+        if !vertex.is_finite() {
+            return smooth;
+        }
+        // Each vertex stays in its own cell, so faces cannot cross.
+        let (low, high) = (corners[0].0, corners[7].0);
+        vertex = vertex.clamp(low, high);
+        // Tangent planes meet a little outside a round surface (and inside a
+        // hollow one): one step back onto it. On an edge the point is already
+        // on the surface and stays.
+        let d = self.program.eval(vertex);
+        if d.abs() < self.cell {
+            vertex -= self.program.normal(vertex, self.cell * 0.05) * d;
+        }
+        vertex.clamp(low, high)
+    }
+}
+
 impl Mesh {
+    /// Moves every vertex onto the surface of `program` and takes the normal
+    /// and the part from the field there. For a mesh whose vertices were
+    /// moved, such as one that went through [`decimate`]. No vertex moves by
+    /// more than `reach`.
+    pub fn refit(&mut self, program: &Program, reach: f32) {
+        let eps = reach * 0.25;
+        let fitted: Vec<([f32; 3], [f32; 3], PartId)> = self
+            .positions
+            .par_iter()
+            .map(|p| {
+                let mut p = Vec3A::from(*p);
+                let d = program.eval(p);
+                if d.abs() < reach {
+                    p -= program.normal(p, eps) * d;
+                }
+                (
+                    p.to_array(),
+                    program.normal(p, eps).to_array(),
+                    program.sample(p).part,
+                )
+            })
+            .collect();
+        for (i, (position, normal, part)) in fitted.into_iter().enumerate() {
+            self.positions[i] = position;
+            self.normals[i] = normal;
+            self.parts[i] = part;
+        }
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
     }

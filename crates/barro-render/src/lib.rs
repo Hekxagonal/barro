@@ -124,6 +124,8 @@ impl Default for RenderOptions {
 const BACKGROUND: [f32; 3] = [0.93, 0.93, 0.92];
 const CLAY: [f32; 3] = [0.72, 0.58, 0.49];
 const MAX_STEPS: u32 = 256;
+/// Side, in pixels, of the blocks that share one wide ray.
+const TILE: usize = 8;
 
 /// Half side of the square that frames the model in `view`, with a margin.
 fn fit(program: &Program, view: View) -> f32 {
@@ -172,6 +174,20 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
         mode: options.mode,
     };
 
+    // One wide ray per block of pixels first: it says where the rays of the
+    // block can start, or that none of them hits anything.
+    let tiles = (size as usize).div_ceil(TILE);
+    let reach = pixel * TILE as f32 * std::f32::consts::FRAC_1_SQRT_2;
+    let starts: Vec<f32> = (0..tiles * tiles)
+        .into_par_iter()
+        .map(|i| {
+            let (tx, ty) = (i % tiles, i / tiles);
+            let u = (tx as f32 + 0.5) * TILE as f32 * pixel - half;
+            let v = half - (ty as f32 + 0.5) * TILE as f32 * pixel;
+            camera.clear(program, camera.origin + right * u + up * v, reach)
+        })
+        .collect();
+
     let row_len = size as usize * 3;
     image
         .as_mut()
@@ -179,6 +195,16 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
         .enumerate()
         .for_each(|(y, row)| {
             for x in 0..size as usize {
+                let start = starts[x / TILE + tiles * (y / TILE)];
+                if start.is_infinite() {
+                    let empty = if camera.mode == Mode::Silhouette {
+                        [1.0; 3]
+                    } else {
+                        BACKGROUND
+                    };
+                    row[x * 3..x * 3 + 3].copy_from_slice(&to_rgb(empty).0);
+                    continue;
+                }
                 let mut acc = [0.0f32; 3];
                 for sy in 0..ss {
                     for sx in 0..ss {
@@ -186,8 +212,8 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
                         let fy = y as f32 + (sy as f32 + 0.5) / ss as f32;
                         let u = fx * pixel - half;
                         let v = half - fy * pixel;
-                        let c =
-                            camera.shade(program, camera.origin + right * u + up * v, up, right);
+                        let origin = camera.origin + right * u + up * v;
+                        let c = camera.shade(program, origin, start, up, right);
                         for i in 0..3 {
                             acc[i] += c[i];
                         }
@@ -298,8 +324,15 @@ struct Camera {
 }
 
 impl Camera {
-    fn shade(&self, program: &Program, origin: Vec3A, up: Vec3A, right: Vec3A) -> [f32; 3] {
-        let hit = self.trace(program, origin);
+    fn shade(
+        &self,
+        program: &Program,
+        origin: Vec3A,
+        start: f32,
+        up: Vec3A,
+        right: Vec3A,
+    ) -> [f32; 3] {
+        let hit = self.trace(program, origin, start);
         if self.mode == Mode::Silhouette {
             return if hit.is_some() { [0.0; 3] } else { [1.0; 3] };
         }
@@ -337,16 +370,59 @@ impl Camera {
         }
     }
 
-    /// Sphere tracing along the camera direction. Returns the hit point.
-    fn trace(&self, program: &Program, origin: Vec3A) -> Option<Vec3A> {
+    /// How far every ray within `reach` of the one from `origin` can go
+    /// before it may touch the surface; infinite when none of them can.
+    ///
+    /// A sample `d` away from the surface clears a ball of that radius, and
+    /// the rays around cross that ball for `sqrt(d^2 - reach^2)` on each side
+    /// of the sample.
+    fn clear(&self, program: &Program, origin: Vec3A, reach: f32) -> f32 {
         let scale = program.step_scale();
+        // Brushes and relief can bring the surface closer than the field
+        // away from them says.
+        let hidden = 2.0 * program.moved();
+        let band = 2.0 * reach / scale + hidden;
         let mut t = 0.0;
         for _ in 0..MAX_STEPS {
+            let d = (program.eval_near(origin + self.dir * t, band) - hidden) * scale;
+            if d <= reach {
+                return t;
+            }
+            t += (d * d - reach * reach).sqrt();
+            if t > self.far {
+                return f32::INFINITY;
+            }
+        }
+        t
+    }
+
+    /// Sphere tracing along the camera direction, from `start` on. Returns
+    /// the hit point.
+    fn trace(&self, program: &Program, origin: Vec3A, start: f32) -> Option<Vec3A> {
+        let scale = program.step_scale();
+        let band = self.hit_eps * 4.0;
+        let (mut before, mut t) = (start, start);
+        for _ in 0..MAX_STEPS {
             let p = origin + self.dir * t;
-            let d = program.eval_near(p, self.hit_eps * 4.0);
+            let d = program.eval_near(p, band);
+            if d < 0.0 && t > before {
+                // A brush or the relief raised the surface inside the step:
+                // it is between the last point outside and this one.
+                let (mut out, mut inside) = (before, t);
+                for _ in 0..12 {
+                    let middle = 0.5 * (out + inside);
+                    if program.eval_near(origin + self.dir * middle, band) < 0.0 {
+                        inside = middle;
+                    } else {
+                        out = middle;
+                    }
+                }
+                return Some(origin + self.dir * out);
+            }
             if d < self.hit_eps {
                 return Some(p);
             }
+            before = t;
             t += d * scale;
             if t > self.far {
                 return None;

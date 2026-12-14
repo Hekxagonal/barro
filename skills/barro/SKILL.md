@@ -20,8 +20,9 @@ Barro turns a short script of named, smoothly joined parts into a closed mesh. Y
 4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
-6. **Make it printable.** End the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
-7. **Export** as `3mf` or `stl` at that height.
+6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch` along `from:`/`to:`; a mouth, an eyelid or the line between two toes is `crease`. `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.
+7. **Make it printable.** End the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
+8. **Export** as `3mf` or `stl` at that height. The file has at most 100,000 triangles unless `triangles` says otherwise; detail is kept where the surface curves.
 
 If a change made things worse, `history` with `action: "diff"` shows both versions side by side and `action: "revert"` goes back.
 
@@ -33,7 +34,9 @@ If a change made things worse, `history` with `action: "diff"` shows both versio
 - `up`, `down`, `left`, `right`, `front` and `back` are directions and cannot name a part. Name sides with a suffix: `leg_front`, `leg_hind`, `ear_l`, `fin_back`.
 - A part cannot use itself. Give every result a new name (`body2 = blend(body, tail)` is wrong if you meant to keep `body`; write `torso`, then `body = blend(torso, tail)`).
 - Keep exactly one final shape that nothing else uses. Join loose ends with `blend`.
-- Embossed detail (spots, brows, scales) is a small shape blended with a small `k`. Engraved detail (mouth, eye socket, groove) is a small shape carved out. To draw a line, carve a thin `sweep` or flat `ellipsoid`, not a large shape that removes a whole region.
+- Embossed detail (spots, scales, a nose) is a small shape blended with a small `k`. Engraved detail with a shape of its own (an eye socket, a nostril) is a small shape carved out. A line on the surface, raised or sunk, is a brush: `pinch` or `crease` with `from:` and `to:` follows the surface between the two points.
+- Deform a part before joining it, and say where from: `bend(tail, angle: 60, towards: up)` bends the tail alone, and what is placed at `tail.end` follows the bent tip. Bending the whole body moves everything in it.
+- Brush the mirrored model, not one half: `mirror_x` joins a shape with its copy, and the copy fills what a `crease` or `flatten` removed. A brush on the middle line, or two brushes after `mirror_x`, is the way.
 - Features need to survive the printer: at 60 mm tall, anything thinner than about 2% of the height will be under 1.2 mm.
 
 ## Fixing what `inspect` lists

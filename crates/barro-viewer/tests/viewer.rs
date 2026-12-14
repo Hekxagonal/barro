@@ -33,7 +33,8 @@ async fn listen(
             .unwrap();
         match message {
             Message::Text(text) => texts.push(serde_json::from_str(text.as_str()).unwrap()),
-            Message::Binary(frame) => frames.push(frame.to_vec()),
+            // The frames of the model as a program have their own test.
+            Message::Binary(frame) if frame.starts_with(b"BARR") => frames.push(frame.to_vec()),
             _ => {}
         }
     }
@@ -193,6 +194,8 @@ async fn serves_the_page_and_refuses_other_origins() {
     for (path, needle) in [
         ("/", "<title>Barro</title>"),
         ("/app.js", "OrbitControls"),
+        ("/sdf.js", "createRenderer"),
+        ("/sdf.wgsl", "@fragment"),
         ("/vendor/three.module.min.js", "three.core.min.js"),
     ] {
         let body = http_get(port, path).await;
@@ -204,6 +207,67 @@ async fn serves_the_page_and_refuses_other_origins() {
         assert!(body.contains(needle), "{path}");
     }
     assert!(http_get(port, "/nope.js").await.starts_with("HTTP/1.1 404"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_goes_out_as_a_program_before_its_mesh() {
+    let mut engine = Engine::new();
+    let viewer = start(
+        engine.subscribe(),
+        ViewerOptions {
+            port: 0,
+            resolution: 160,
+        },
+    )
+    .await
+    .unwrap();
+    let port = viewer.addr.port();
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
+        .await
+        .unwrap();
+    engine
+        .eval(&format!(
+            "{SCENE}\nrough = noise(both, scale: 0.2, amp: 0.02)"
+        ))
+        .unwrap();
+    let mut binaries = Vec::new();
+    while binaries.len() < 2 {
+        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("the viewer went silent")
+            .unwrap()
+            .unwrap();
+        if let Message::Binary(frame) = message {
+            binaries.push(frame.to_vec());
+        }
+    }
+    let frame = &binaries[0];
+    assert_eq!(&frame[..4], b"BSDF", "the program comes first");
+    assert_eq!(&binaries[1][..4], b"BARR");
+    assert_eq!(u32_at(frame, 4), 1);
+    let (ops, records) = (u32_at(frame, 8) as usize, u32_at(frame, 12) as usize);
+    // Two spheres, their blend and the relief.
+    assert_eq!((ops, records), (4, 0));
+    assert_eq!(frame.len(), 64 + ops * 64 + records * 48);
+    let f32_at = |offset: usize| f32::from_le_bytes(frame[offset..offset + 4].try_into().unwrap());
+    assert!(
+        f32_at(16) < -0.99 && f32_at(28) > 0.94,
+        "the box of the model"
+    );
+    assert_eq!(f32_at(40), 1.0, "nothing stretches space");
+    assert!(
+        (f32_at(44) - 0.02).abs() < 1e-6,
+        "the relief moves the surface"
+    );
+    assert_eq!(
+        f32_at(64 + 3 * 64),
+        16.0,
+        "the last instruction is the relief"
+    );
+
+    let body = http_get(port, "/sdf/1").await;
+    assert!(body.starts_with("HTTP/1.1 200") && body.contains("BSDF"));
+    assert!(http_get(port, "/sdf/9").await.starts_with("HTTP/1.1 404"));
 }
 
 async fn http_get(port: u16, path: &str) -> String {
@@ -248,4 +312,17 @@ async fn an_older_revision_can_still_be_asked_for() {
     assert!(mesh.starts_with("HTTP/1.1 200") && mesh.contains("BARR"));
     assert!(http_get(port, "/mesh/9").await.starts_with("HTTP/1.1 404"));
     assert!(http_get(port, "/mesh/x").await.starts_with("HTTP/1.1 400"));
+}
+
+#[test]
+fn the_shader_of_the_page_is_valid() {
+    let source = include_str!("../assets/sdf.wgsl");
+    let module = naga::front::wgsl::parse_str(source)
+        .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::empty(),
+    )
+    .validate(&module)
+    .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
 }

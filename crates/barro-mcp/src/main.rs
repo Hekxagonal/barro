@@ -46,7 +46,7 @@ Barro models organic shapes for 3D printing. You describe the model as named par
 How to work:
 1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
 2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on. `mode: \"silhouette\"` shows proportions, `\"parts\"` shows which part is which, `\"curvature\"` shows creases and bumps.
-3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail: first the masses and the silhouette, then the junctions, then the features that make the subject recognisable (a face, paws, fingers, fins).
+3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail: first the masses and the silhouette, then the junctions, then the features that make the subject recognisable (a face, paws, fingers, fins), then sculpting where a shape needs it (`bend` for a pose, `inflate`, `pinch` and `crease` for volumes and lines, `noise` for skin).
 4. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists. It only judges printing: a model with nothing to fix can still be unfinished.
 5. `export` when the views show a finished model, not only a printable one, and `inspect` has nothing to fix.
 
@@ -125,6 +125,9 @@ struct ExportParams {
     /// Mesh detail: grid cells along the longest side (32 to 512). Default 200.
     #[serde(default)]
     resolution: Option<u32>,
+    /// Most triangles in the file. Beyond it the mesh is thinned where the surface is flat, keeping the shape. Default 100000; 0 keeps every triangle.
+    #[serde(default)]
+    triangles: Option<usize>,
 }
 
 struct State {
@@ -519,6 +522,7 @@ impl Barro {
             format,
             height_mm: params.height_mm,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
+            max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
         };
         let temporary = self.temporary;
         self.run("export", move || {
@@ -529,12 +533,16 @@ impl Barro {
             match export(&program, &path, options) {
                 Ok(report) => {
                     let mut out = format!(
-                        "wrote {}\nsize: {:.1} x {:.1} x {:.1} mm (width, depth, height)\n{} triangles, {} bytes, {}",
+                        "wrote {}\nsize: {:.1} x {:.1} x {:.1} mm (width, depth, height)\n{} triangles{}, {} bytes, {}",
                         path.display(),
                         report.size_mm[0],
                         report.size_mm[1],
                         report.size_mm[2],
                         report.triangles,
+                        report
+                            .thinned_from
+                            .map(|from| format!(" (thinned from {from})"))
+                            .unwrap_or_default(),
                         report.bytes,
                         closure(&report)
                     );

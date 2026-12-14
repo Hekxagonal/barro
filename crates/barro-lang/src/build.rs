@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use barro_sdf::{Aabb, Node, PartId, Vec3, MAX_DEPTH};
+use barro_sdf::{Aabb, Brush, Node, PartId, Program, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS};
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
 use crate::diag::Diagnostic;
@@ -28,7 +28,21 @@ pub struct Model {
 }
 
 const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep"];
-const OPERATIONS: &[&str] = &["blend", "carve", "flat_base", "hollow", "mirror_x"];
+const OPERATIONS: &[&str] = &[
+    "blend",
+    "carve",
+    "flat_base",
+    "hollow",
+    "mirror_x",
+    "twist",
+    "bend",
+    "taper",
+    "inflate",
+    "flatten",
+    "pinch",
+    "crease",
+    "noise",
+];
 const ANCHORS: &[&str] = &[
     "top", "bottom", "left", "right", "front", "back", "center", "start", "end", "axis", "local",
 ];
@@ -64,6 +78,10 @@ impl Frame {
             extremes: DIRECTIONS.map(|(_, d)| center + d * half),
             axis: None,
         }
+    }
+
+    fn of_bounds(bounds: Aabb) -> Frame {
+        Frame::of_box(bounds.center(), bounds.size() * 0.5)
     }
 
     fn of_chain(node: &Node, points: Vec<(Vec3, f32)>) -> Frame {
@@ -174,6 +192,7 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
         state: vec![State::New; definitions.len()],
         used: vec![false; definitions.len()],
         errors: Vec::new(),
+        warnings: Vec::new(),
     };
     for (i, definition) in definitions.iter().enumerate() {
         let name = &definition.name;
@@ -212,7 +231,7 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             });
         }
     }
-    let mut warnings = Vec::new();
+    let mut warnings = std::mem::take(&mut builder.warnings);
     if roots.len() > 1 {
         warnings.push(
             Diagnostic::warning(format!(
@@ -246,6 +265,7 @@ struct Builder<'a> {
     state: Vec<State>,
     used: Vec<bool>,
     errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
 }
 
 /// Arguments of one call, consumed as the function reads them.
@@ -292,6 +312,15 @@ impl<'a> Builder<'a> {
         );
     }
 
+    fn warn(&mut self, def: usize, span: &Span, diagnostic: Diagnostic) {
+        let definition = &self.definitions[def];
+        self.warnings.push(
+            diagnostic
+                .part(definition.name.node.clone())
+                .at(&definition.source, span.clone()),
+        );
+    }
+
     fn definition(&mut self, i: usize) -> Option<Value> {
         match &self.state[i] {
             State::Done(value) => return Some(value.clone()),
@@ -309,6 +338,16 @@ impl<'a> Builder<'a> {
                     &expr.span,
                     Diagnostic::error("this shape nests too many operations inside each other")
                         .help("carve the pieces one at a time, each in its own named part"),
+                );
+                value = None;
+            } else if shape.node.warps() > MAX_WARPS {
+                self.error(
+                    i,
+                    &expr.span,
+                    Diagnostic::error(format!(
+                        "more than {MAX_WARPS} deformations (twist, bend, taper, mirror) inside each other"
+                    ))
+                    .help("deform the finished shape once instead of each piece on the way"),
                 );
                 value = None;
             }
@@ -800,10 +839,31 @@ impl<'a> Builder<'a> {
                 }
                 let shape = self.shape(args.positional[0], def);
                 let (shape, k) = (shape?, k?);
+                let removes = match &shape.node {
+                    Node::Brush { brush, amount, .. } => match brush {
+                        Brush::Crease | Brush::Flatten => true,
+                        Brush::Inflate => *amount < 0.0,
+                        Brush::Pinch => false,
+                    },
+                    _ => false,
+                };
+                if removes {
+                    self.warn(
+                        def,
+                        &expr.span,
+                        Diagnostic::warning(
+                            "`mirror_x` joins the shape with its copy, and the copy fills what the brush removed",
+                        )
+                        .help("apply the brush once more on the other side instead; `part.local(-u, v, w)` is the mirrored anchor"),
+                    );
+                }
                 let node = Node::blend(shape.node.clone(), shape.node.mirrored_x(), k);
                 let frame = shape.frame.union(&shape.frame.mirrored_x(), node.bounds());
                 Some(Shape { node, frame })
             }
+            "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
+            "inflate" | "flatten" | "pinch" | "crease" => self.brush(&mut args, expr, def),
+            "noise" => self.noise(&mut args, expr, def),
             other => {
                 let all: Vec<&str> = SHAPES.iter().chain(OPERATIONS).copied().collect();
                 let mut help = format!(
@@ -909,6 +969,433 @@ impl<'a> Builder<'a> {
         let node = Node::sweep(chain.clone(), part);
         let frame = Frame::of_chain(&node, chain);
         Some(Shape { node, frame })
+    }
+
+    /// `twist`, `bend` and `taper`: the shape deformed along an axis.
+    fn warp(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        let function = args.function;
+        let kind = function.node.as_str();
+        let example = match kind {
+            "twist" => "twist(body, angle: 30)",
+            "bend" => "bend(tail, angle: 40, towards: up)",
+            _ => "taper(leg, to: 0.6)",
+        };
+        let axis = args.take("axis");
+        let (angle, towards, from, to) = match kind {
+            "twist" => (args.take("angle"), None, None, None),
+            "bend" => (args.take("angle"), args.take("towards"), None, None),
+            _ => (None, None, args.take("from"), args.take("to")),
+        };
+        let accepted: &[&str] = match kind {
+            "twist" => &["angle", "axis"],
+            "bend" => &["angle", "towards", "axis"],
+            _ => &["to", "from", "axis"],
+        };
+        self.finish(args, accepted, def);
+        let shape = self.only_shape(args, expr, example, def);
+        let axis = match axis {
+            Some(value) => self.direction(value, "axis", def).map(Some),
+            None => Some(None),
+        };
+        let towards = match towards {
+            Some(value) => self
+                .direction(value, "towards", def)
+                .map(|d| Some((d, value))),
+            None => Some(None),
+        };
+        let degrees = if kind == "taper" {
+            Some(0.0)
+        } else {
+            match angle {
+                Some(value) => self.number(value, def),
+                None => {
+                    self.error(
+                        def,
+                        &function.span,
+                        Diagnostic::error(format!("`{kind}` needs `angle` (in degrees)"))
+                            .help(format!("example: {example}")),
+                    );
+                    None
+                }
+            }
+        };
+        let scales = if kind == "taper" {
+            let from = match from {
+                Some(value) => self.scale(value, def),
+                None => Some(1.0),
+            };
+            let to = match to {
+                Some(value) => self.scale(value, def),
+                None => {
+                    self.error(
+                        def,
+                        &function.span,
+                        Diagnostic::error("`taper` needs `to` (the scale at the tip)").help(
+                            format!(
+                                "example: {example}; `to: 0.6` leaves the tip at 60% of its width"
+                            ),
+                        ),
+                    );
+                    None
+                }
+            };
+            Some((from?, to?))
+        } else {
+            None
+        };
+        let (shape, axis, towards, degrees) = (shape?, axis?, towards?, degrees?);
+
+        // The axis: the centre line of a limb, or the height of anything else.
+        let bounds = shape.frame.bounds;
+        let (origin, dir, len) = match (axis, &shape.frame.axis) {
+            (None, Some(line)) if (line[line.len() - 1].0 - line[0].0).length() > 1e-5 => {
+                let chord = line[line.len() - 1].0 - line[0].0;
+                (line[0].0, chord.normalize(), chord.length())
+            }
+            (axis, _) => {
+                let dir = axis.unwrap_or(Vec3::Y);
+                let extent = dir.abs().dot(bounds.size());
+                (bounds.center() - dir * (extent * 0.5), dir, extent)
+            }
+        };
+        let mut side = match towards {
+            Some((towards, value)) => {
+                let across = towards - dir * towards.dot(dir);
+                if across.length() < 0.05 {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error("`towards` points along the axis of the bend")
+                            .help("pick a direction across the shape, such as `front`, `back`, `left` or `right`"),
+                    );
+                    return None;
+                }
+                across.normalize()
+            }
+            None if kind == "bend" && dir.z.abs() < 0.9 => (Vec3::Z - dir * dir.z).normalize(),
+            None => dir.any_orthonormal_vector(),
+        };
+
+        // How far the shape reaches from the axis, in all and towards the side.
+        let reach = |side: Vec3| {
+            let other = side.cross(dir);
+            bounds.corners().iter().fold((0.0f32, 0.0f32), |reach, c| {
+                let q = *c - origin;
+                let (x, z) = (q.dot(side), q.dot(other));
+                (reach.0.max(x.hypot(z)), reach.1.max(x))
+            })
+        };
+        let warp = match kind {
+            "twist" => {
+                let angle = degrees.to_radians();
+                let most = 4.9 * len / reach(side).0.max(1e-6);
+                if angle.abs() > most {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(format!(
+                            "a twist of {degrees} degrees is too much for a shape this thick"
+                        ))
+                        .help(format!(
+                            "keep it under {:.0} degrees, or twist a thinner part",
+                            most.to_degrees().floor()
+                        )),
+                    );
+                    return None;
+                }
+                Warp::Twist { angle }
+            }
+            "bend" => {
+                let mut angle = degrees.to_radians();
+                if angle < 0.0 {
+                    (angle, side) = (-angle, -side);
+                }
+                let thick = reach(side).1;
+                let most = (len / (1.25 * thick.max(1e-6))).min(std::f32::consts::PI);
+                if angle > most {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(format!(
+                            "a bend of {degrees} degrees is too tight: the shape would fold into itself"
+                        ))
+                        .help(format!(
+                            "keep the angle under {:.0} degrees, or bend a longer or thinner part",
+                            most.to_degrees().floor()
+                        )),
+                    );
+                    return None;
+                }
+                Warp::Bend { angle }
+            }
+            _ => {
+                let (from, to) = scales?;
+                Warp::Taper { from, to }
+            }
+        };
+        let unchanged = match warp {
+            Warp::Twist { angle } | Warp::Bend { angle } => angle.abs() < 1e-5,
+            Warp::Taper { from, to } => from == 1.0 && to == 1.0,
+        };
+        if unchanged || len < 1e-6 {
+            return Some(shape);
+        }
+
+        let node = Node::warp(shape.node, warp, origin, dir, side, len);
+        let frame = match &shape.frame.axis {
+            Some(line) => {
+                let moved = line
+                    .iter()
+                    .map(|(p, r)| {
+                        let scale = match warp {
+                            Warp::Taper { from, to } => {
+                                from + (to - from) * ((*p - origin).dot(dir) / len).clamp(0.0, 1.0)
+                            }
+                            _ => 1.0,
+                        };
+                        (node.moved(*p), r * scale)
+                    })
+                    .collect();
+                Frame::of_chain(&node, moved)
+            }
+            None => Frame::of_bounds(node.bounds()),
+        };
+        Some(Shape { node, frame })
+    }
+
+    /// `inflate`, `flatten`, `pinch` and `crease`: the surface moved near a
+    /// dab or a stroke, which is laid on the surface.
+    fn brush(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        let function = args.function;
+        let kind = function.node.as_str();
+        let (brush, example) = match kind {
+            "inflate" => (Brush::Inflate, "inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)"),
+            "flatten" => (Brush::Flatten, "flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)"),
+            "pinch" => (Brush::Pinch, "pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)"),
+            _ => (Brush::Crease, "crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)"),
+        };
+        let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
+        let (r, by) = (args.take("r"), args.take("by"));
+        self.finish(args, &["at", "from", "to", "r", "by"], def);
+        let shape = self.only_shape(args, expr, example, def);
+
+        let ends = match (at, from, to) {
+            (Some(at), None, None) => self.point(at, def).map(|p| (p, p)),
+            (None, Some(from), Some(to)) if brush != Brush::Flatten => {
+                let (from, to) = (self.point(from, def), self.point(to, def));
+                from.zip(to)
+            }
+            _ => {
+                let message = if brush == Brush::Flatten {
+                    "`flatten` needs `at` (the middle of the flat area)".to_string()
+                } else {
+                    format!("`{kind}` needs either `at` (a dab) or `from` and `to` (a stroke)")
+                };
+                self.error(
+                    def,
+                    &function.span,
+                    Diagnostic::error(message).help(format!("example: {example}")),
+                );
+                None
+            }
+        };
+        let radius = match r {
+            Some(value) => self.positive_number(value, "the radius `r` of the brush", def),
+            None => {
+                self.error(
+                    def,
+                    &function.span,
+                    Diagnostic::error(format!(
+                        "`{kind}` needs `r` (how far from the stroke the brush reaches)"
+                    ))
+                    .help(format!("example: {example}")),
+                );
+                None
+            }
+        };
+        let amount = match by {
+            Some(value) => self.number(value, def).map(|n| Some((n, value))),
+            None => Some(None),
+        };
+        let (shape, (from, to), radius, amount) = (shape?, ends?, radius?, amount?);
+        let amount = match amount {
+            None => 0.25 * radius,
+            Some((amount, value)) => {
+                let problem = if amount == 0.0 || (amount < 0.0 && brush != Brush::Inflate) {
+                    Some((
+                        format!("`by` must be greater than zero ({amount})"),
+                        "`by` is how far the surface moves at the stroke; only `inflate` takes a negative one, for a dent".to_string(),
+                    ))
+                } else if amount.abs() > 0.4 * radius + 1e-6 {
+                    Some((
+                        format!("moving the surface by {amount} is too much for a brush of radius {radius}"),
+                        format!("use `by: {:.3}` at most, or a wider brush", 0.4 * radius),
+                    ))
+                } else {
+                    None
+                };
+                if let Some((message, help)) = problem {
+                    self.error(def, &value.span, Diagnostic::error(message).help(help));
+                    return None;
+                }
+                amount
+            }
+        };
+
+        // The stroke follows the surface: every point of it is moved to the
+        // closest place on the shape.
+        let program = Program::compile(&shape.node);
+        let size = shape.frame.bounds.size().max_element().max(1e-6);
+        let eps = size * 1e-3;
+        let snap = |p: Vec3| {
+            let mut q = Vec3A::from(p);
+            for _ in 0..12 {
+                let d = program.eval(q);
+                if d.abs() < eps * 0.05 {
+                    break;
+                }
+                q -= program.normal(q, eps) * (d * program.step_scale());
+            }
+            q
+        };
+        let pieces = (((to - from).length() / (0.75 * radius)).ceil() as usize).clamp(1, 24);
+        let points: Vec<Vec3A> = if from == to {
+            vec![snap(from)]
+        } else {
+            (0..=pieces)
+                .map(|i| snap(from.lerp(to, i as f32 / pieces as f32)))
+                .collect()
+        };
+        if points
+            .iter()
+            .any(|p| program.eval(*p).abs() > 0.25 * radius)
+        {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error("the brush does not reach the surface of the shape").help(
+                    "anchor the stroke to the part it works on, such as `head.front` or `head.local(0.3, 0.2, 1)`",
+                ),
+            );
+            return None;
+        }
+        let normal = program.normal(points[0], eps);
+        let node = Node::brush(
+            shape.node,
+            brush,
+            points.into_iter().map(Vec3::from).collect(),
+            radius,
+            amount,
+            normal.into(),
+        );
+        let mut frame = shape.frame;
+        frame.bounds = node.bounds();
+        Some(Shape { node, frame })
+    }
+
+    /// `noise`: a fine relief all over the shape.
+    fn noise(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        const EXAMPLE: &str = "noise(rock, scale: 0.1, amp: 0.01)";
+        let (scale, amp, seed) = (args.take("scale"), args.take("amp"), args.take("seed"));
+        self.finish(args, &["scale", "amp", "seed"], def);
+        let shape = self.only_shape(args, expr, EXAMPLE, def);
+        let scale = match scale {
+            Some(value) => self.positive_number(value, "`scale`", def).map(Some),
+            None => Some(None),
+        };
+        let amp = match amp {
+            Some(value) => self
+                .positive_number(value, "`amp`", def)
+                .map(|n| Some((n, value))),
+            None => Some(None),
+        };
+        let seed = match seed {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let (shape, scale, amp, seed) = (shape?, scale?, amp?, seed?);
+        let scale = scale.unwrap_or(0.06 * shape.frame.bounds.size().max_element());
+        let amp = match amp {
+            Some((amp, value)) if amp > 0.5 * scale => {
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error(format!(
+                        "a relief {amp} high with bumps {scale} wide is too steep"
+                    ))
+                    .help(format!(
+                        "keep `amp` under half of `scale`: at most {:.3}",
+                        0.5 * scale
+                    )),
+                );
+                return None;
+            }
+            Some((amp, _)) => amp,
+            None => 0.12 * scale,
+        };
+        let node = Node::noise(shape.node, scale, amp, seed.abs().min(65_535.0) as u32);
+        let mut frame = shape.frame;
+        frame.bounds = node.bounds();
+        for (extreme, (_, d)) in frame.extremes.iter_mut().zip(DIRECTIONS) {
+            *extreme += d * amp;
+        }
+        Some(Shape { node, frame })
+    }
+
+    /// The single shape a deformation works on.
+    fn only_shape(
+        &mut self,
+        args: &Args<'a>,
+        expr: &Spanned<Expr>,
+        example: &str,
+        def: usize,
+    ) -> Option<Shape> {
+        if args.positional.len() != 1 {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error(format!(
+                    "`{}` takes one shape, got {}",
+                    args.function.node,
+                    args.positional.len()
+                ))
+                .help(format!("example: {example}")),
+            );
+            return None;
+        }
+        self.shape(args.positional[0], def)
+    }
+
+    /// A direction given as a point: any length but zero.
+    fn direction(&mut self, expr: &'a Spanned<Expr>, name: &str, def: usize) -> Option<Vec3> {
+        let direction = self.point(expr, def)?;
+        if direction.length() > 1e-6 {
+            return Some(direction.normalize());
+        }
+        self.error(
+            def,
+            &expr.span,
+            Diagnostic::error(format!("`{name}` cannot be zero")).help(
+                "use a direction: up, down, left, right, front, back, or a point such as (1, 1, 0)",
+            ),
+        );
+        None
+    }
+
+    /// A scale of `taper`: how wide the section gets, 1 being as it is.
+    fn scale(&mut self, expr: &'a Spanned<Expr>, def: usize) -> Option<f32> {
+        let scale = self.number(expr, def)?;
+        if (0.05..=20.0).contains(&scale) {
+            return Some(scale);
+        }
+        self.error(
+            def,
+            &expr.span,
+            Diagnostic::error(format!("a scale of {scale} is out of range")).help(
+                "the scale goes from 0.05 to 20: 1 keeps the width, 0.5 halves it, 2 doubles it",
+            ),
+        );
+        None
     }
 
     /// The positional arguments of an operation, which must be two or more shapes.

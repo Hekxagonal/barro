@@ -26,6 +26,22 @@ impl Aabb {
         }
     }
 
+    /// What the two boxes share; `None` when they do not touch.
+    pub fn intersection(&self, other: &Aabb) -> Option<Aabb> {
+        let (min, max) = (self.min.max(other.min), self.max.min(other.max));
+        (min.cmple(max).all()).then_some(Aabb { min, max })
+    }
+
+    pub fn corners(&self) -> [Vec3; 8] {
+        std::array::from_fn(|i| {
+            Vec3::new(
+                if i & 1 == 0 { self.min.x } else { self.max.x },
+                if i & 2 == 0 { self.min.y } else { self.max.y },
+                if i & 4 == 0 { self.min.z } else { self.max.z },
+            )
+        })
+    }
+
     pub fn expanded(&self, margin: f32) -> Aabb {
         Aabb {
             min: self.min - Vec3::splat(margin),
