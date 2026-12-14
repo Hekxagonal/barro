@@ -1,6 +1,6 @@
 # Barro: notes for agents
 
-Barro is a headless Rust engine that models organic shapes from structure and intent, driven by an agent. The plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); read the phase you are working on before changing anything.
+Barro is a headless Rust engine that models organic shapes from structure and intent, driven by an agent. The plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); read the phase you are working on before changing anything. Where the work stands, what is open and what the evaluation rounds showed is in [docs/status.md](docs/status.md): read it first, and update it when a phase moves, an open item closes or a round is run.
 
 ## Language
 
@@ -32,7 +32,20 @@ A change to the language is also made in `crates/barro-lang/spec.md`: that file 
 
 A change to the tools, to the language or to what the checks say is also reflected in `skills/barro/SKILL.md` when it changes how an agent should work.
 
+A change to how the field is computed is made in two places that must agree: `Program::run` in `crates/barro-sdf/src/program.rs` and `map` in `crates/barro-viewer/assets/sdf.wgsl`, which runs the same bytecode on the GPU. A new instruction also goes into `Program::bytecode` and its test. A test validates the shader, but only a browser shows that both draw the same model: compare Exact and Mesh in the viewer.
+
+A new operation that moves the surface or stretches space keeps the ray steps safe: warps go into `stretch`, brushes and relief into `moved`, both in `program.rs`, and the test `a_safe_step_never_crosses_a_deformed_surface` covers it.
+
 A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests/stdio.rs` talks to the real binary. The server never writes to standard output outside the protocol: messages for people go to standard error.
+
+## Agent evaluation
+
+`eval/run.py` starts paid model sessions: run it only when asked, and say what a round will cost before starting one (about 0.15 to 0.20 USD a session with Sonnet, 0.50 with Opus).
+
+- Build the release binaries first; the script uses `target/release`.
+- Keep rounds comparable: the same requests (`--only 1-5` so far), the same model and `--skill`, one new folder per round under `eval-runs/`. That folder is not versioned, so write the numbers of a round into `docs/status.md`.
+- To compare with an older engine, build that commit in a separate worktree and run its own copy of `eval/run.py` with `--out` pointing back here. Remove the worktree afterwards.
+- The report counts; it does not grade. Put the `view.png` of two rounds side by side and leave the shape grade to a person.
 
 ## Rules from the plan
 

@@ -2,7 +2,7 @@
 
 A headless Rust engine that models organic shapes from structure and intent, not from vertices. Whoever models describes parts, radii and smooth junctions; the engine computes the surface. The core is a signed distance field (SDF) with smooth unions, and the mesh only appears at the end.
 
-The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md).
+The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); what is done, what is open and what the evaluation has shown is in [docs/status.md](docs/status.md).
 
 ## Status: phase 3 (sculpting)
 
@@ -23,7 +23,31 @@ Both examples below were modelled through the MCP tools, looking at the views be
 | --- | --- |
 | ![Four views of the mushroom](docs/img/mushroom.png) | ![Four views of the fish](docs/img/fish.png) |
 
-Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh.
+Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
+
+### Sculpting
+
+Shapes give the masses; sculpting changes a shape that already exists:
+
+```
+tail0 = sweep(from: body.start, dir: back, len: 1.6, radius[0.25, 0.16, 0.06])
+tail  = bend(tail0, angle: 120, towards: up)                                  # curl it; what sits on tail.end follows
+snout = taper(head, to: 0.6, axis: front)                                     # narrow towards the front
+cheek = inflate(snout, at: snout.local(0.8, -0.2, 0.3), r: 0.25, by: 0.07)    # a soft bump
+mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -0.3, 0.9), r: 0.06, by: 0.02)
+skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
+```
+
+`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface (`from:`, `to:`), with a reach `r` and a depth `by`. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+
+### Live viewer
+
+The page draws the model in one of two ways, picked by "Surface" in the toolbar:
+
+- **Exact**, where the browser has WebGPU: the engine sends the program of the distance field (a few kilobytes) and a WGSL shader walks one ray per pixel through it. The true surface is on screen as soon as the eval ends.
+- **Mesh**: the triangles, sent a moment later. It is what a browser without WebGPU shows, and what the wireframe and the side by side comparison use.
+
+The shader takes a few seconds to compile when the page first loads; the mesh shows until then.
 
 ## With an agent (MCP)
 
@@ -61,6 +85,8 @@ cargo run --release -p barro-cli -- run examples/two-spheres.barro --viewer --wa
 ```
 
 Open the address it prints (`http://localhost:7777`) and edit the file: the page updates when you save. `--open` opens the browser for you and `--port` changes the port.
+
+`barro spec` prints the language reference and `barro eval-report <FOLDER>` the numbers of an evaluation round.
 
 To write the image and a mesh ready for a slicer:
 
@@ -110,6 +136,19 @@ cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
 
+What the tests cover, by crate:
+
+| Crate | Tests check |
+| --- | --- |
+| `barro-sdf` | distances of every primitive and operation, bounds, that `eval_near` agrees with `eval` near the surface, that a ray step never crosses a deformed surface, the bytecode layout |
+| `barro-lang` | parsing, anchors, every error message with its suggestion, and that every example of the spec builds and changes its shape |
+| `barro-core` | revisions, rollback, events |
+| `barro-mesh` | closed meshes on real scenes, sharp vertices, decimation (closed, volume kept, on the surface), the export formats and the triangle budget |
+| `barro-render` | views, modes, silhouettes |
+| `barro-inspect` | pieces, walls, overhangs, balance |
+| `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, and that the WGSL shader is valid |
+| `barro-mcp` | the five tools over stdio against the real binary |
+
 Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
@@ -118,10 +157,12 @@ Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ```
 cargo build --release -p barro-mcp -p barro-cli
-python eval/run.py --out eval-runs/first --model sonnet --only 1-5
+python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
 ```
 
-A change to the language is kept only if these numbers do not get worse.
+`--skill` gives the sessions the skill as extra instructions, `--model opus` changes who models, and `--dry-run` shows the commands without spending anything. Each request gets a folder with the scene, the exported file, the server's log and a picture of the four views, to grade shape side by side between rounds. `eval-runs/` is not versioned: the rounds run so far and what they showed are written down in [docs/status.md](docs/status.md).
+
+A change to the language is kept only if these numbers do not get worse. Compare rounds of the same model: the model that drives changes the result more than the engine does.
 
 ## License
 
