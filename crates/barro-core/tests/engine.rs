@@ -1,0 +1,144 @@
+use barro_core::{Engine, Event};
+use barro_sdf::Vec3A;
+
+const SCENE: &str = "a = sphere(at: (-0.4, 0, 0), r: 0.6)
+b = sphere(at: (0.45, 0.1, 0), r: 0.5)
+both = blend(a, b, k: 0.3)";
+
+#[test]
+fn eval_builds_on_the_scene_and_redefining_edits() {
+    let mut engine = Engine::new();
+    let r1 = engine.eval(SCENE).unwrap();
+    assert_eq!((r1.id, r1.roots.as_slice()), (1, &["both".to_string()][..]));
+    let far = Vec3A::new(1.4, 0.1, 0.0);
+    assert!(r1.program.as_ref().unwrap().eval(far) > 0.0);
+
+    // Only the changed part is sent; `both` follows it.
+    let r2 = engine
+        .eval("b = sphere(at: (0.45, 0.1, 0), r: 1.2)")
+        .unwrap();
+    assert_eq!(r2.id, 2);
+    assert_eq!(
+        r2.parts,
+        ["a", "b", "both"],
+        "a redefined part keeps its place"
+    );
+    assert_eq!(r2.roots, ["both"]);
+    assert!(r2.program.as_ref().unwrap().eval(far) < 0.0);
+}
+
+#[test]
+fn failed_eval_rolls_back() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    let errors = engine
+        .eval("c = sphere(r: 1)\nd = blend(c, nope)")
+        .unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(engine.revisions().len(), 1);
+    let scene = &engine.current().unwrap().scene;
+    assert!(
+        !scene.contains("c ="),
+        "nothing of the failed eval stays: {scene}"
+    );
+    // The next eval sees the scene as it was.
+    let r2 = engine
+        .eval("e = blend(both, sphere(at: (0, 1, 0), r: 0.3))")
+        .unwrap();
+    assert_eq!(r2.parts, ["a", "b", "both", "e"]);
+}
+
+#[test]
+fn self_reference_is_refused_and_the_old_definition_stays() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    let errors = engine.eval("both = blend(both, sphere(r: 2))").unwrap_err();
+    assert_eq!(errors[0].message, "`both` is used in its own definition");
+    assert!(engine
+        .current()
+        .unwrap()
+        .scene
+        .contains("both = blend(a, b, k: 0.3)"));
+}
+
+#[test]
+fn scene_text_rebuilds_the_same_scene() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    let r2 = engine
+        .eval("a = ellipsoid(at: (-0.4, 0, 0), size[0.6, 0.3, 0.3])  # flat")
+        .unwrap();
+    let mut other = Engine::new();
+    let again = other.eval(&r2.scene).unwrap();
+    assert_eq!(again.parts, r2.parts);
+    for p in [
+        Vec3A::ZERO,
+        Vec3A::new(-0.4, 0.5, 0.0),
+        Vec3A::new(2.0, 1.0, -1.0),
+    ] {
+        assert_eq!(
+            again.program.as_ref().unwrap().eval(p),
+            r2.program.as_ref().unwrap().eval(p)
+        );
+    }
+}
+
+#[test]
+fn load_replaces_the_scene() {
+    let mut engine = Engine::new();
+    engine.eval(SCENE).unwrap();
+    let r = engine.load("only = sphere(r: 1)").unwrap();
+    assert_eq!(r.parts, ["only"]);
+    // A failed load keeps the previous scene too.
+    assert!(engine.load("only = sphere(").is_err());
+    assert_eq!(engine.current().unwrap().parts, ["only"]);
+    let empty = engine.load("").unwrap();
+    assert!(empty.program.is_none());
+}
+
+#[test]
+fn duplicate_name_in_one_script_warns_and_the_last_wins() {
+    let mut engine = Engine::new();
+    let r = engine.eval("a = sphere(r: 1)\na = sphere(r: 2)").unwrap();
+    assert_eq!(r.parts, ["a"]);
+    assert_eq!(r.warnings.len(), 1);
+    assert!(r.program.as_ref().unwrap().eval(Vec3A::new(1.5, 0.0, 0.0)) < 0.0);
+}
+
+#[test]
+fn events_tell_what_happened() {
+    let mut engine = Engine::new();
+    let mut events = engine.subscribe();
+    engine.eval("a = sphere(r: 1)").unwrap();
+    engine.eval("a = sphere(r: )").unwrap_err();
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        seen.push(match event {
+            Event::EvalStarted { .. } => "started".to_string(),
+            Event::RevisionCreated {
+                revision, changed, ..
+            } => {
+                format!("revision {} {changed:?}", revision.id)
+            }
+            Event::EvalFailed { errors, .. } => format!("failed {}", errors.len()),
+        });
+    }
+    assert_eq!(
+        seen,
+        ["started", "revision 1 [\"a\"]", "started", "failed 1"]
+    );
+}
+
+#[test]
+fn same_script_gives_the_same_field() {
+    let build = || {
+        let mut engine = Engine::new();
+        engine.eval(SCENE).unwrap().program.clone().unwrap()
+    };
+    let (a, b) = (build(), build());
+    for i in 0..200 {
+        let t = i as f32 * 0.37;
+        let p = Vec3A::new(t.sin() * 1.5, (t * 1.3).cos(), (t * 0.7).sin());
+        assert_eq!(a.eval(p).to_bits(), b.eval(p).to_bits());
+    }
+}

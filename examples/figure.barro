@@ -1,0 +1,11 @@
+# A simple figure, using only the shapes of phase 0.
+# X to the right, Y up, Z to the front.
+
+body   = ellipsoid(at: (0, 0.75, 0), size[0.55, 0.75, 0.5])
+head   = sphere(at: (0, 1.85, 0.05), r: 0.42)
+nose   = sphere(at: (0, 1.82, 0.47), r: 0.09)
+foot_l = ellipsoid(at: (-0.28, 0.08, 0.18), size[0.2, 0.12, 0.32])
+foot_r = ellipsoid(at: (0.28, 0.08, 0.18), size[0.2, 0.12, 0.32])
+
+face   = blend(head, nose, k: 0.08)
+figure = blend(body, face, k: 0.25) |> blend(foot_l, foot_r, k: 0.12)

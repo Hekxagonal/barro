@@ -1,0 +1,186 @@
+//! The Barro engine.
+//!
+//! Holds the scene (the named definitions kept between one `eval` and the
+//! next), creates a revision per successful `eval` and publishes what happens
+//! on an event channel. It knows nothing about MCP, the CLI or the viewer:
+//! they all drive or listen to this same code.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use barro_lang::{build, parse, Definition, Diagnostic};
+use barro_sdf::Program;
+use tokio::sync::broadcast;
+
+pub use barro_lang::{Diagnostic as EngineDiagnostic, Severity};
+
+/// A state of the scene that evaluated without errors.
+#[derive(Clone, Debug)]
+pub struct Revision {
+    /// 1 for the first successful eval, then 2, 3...
+    pub id: u32,
+    /// The whole scene as a script: sending it to an empty engine rebuilds it.
+    pub scene: String,
+    /// Name of every part; a `PartId` of the program indexes this list.
+    pub parts: Vec<String>,
+    /// The parts no other part uses. With exactly one, it is the model.
+    pub roots: Vec<String>,
+    /// The compiled model; `None` when the scene is empty.
+    pub program: Option<Arc<Program>>,
+    pub warnings: Vec<Diagnostic>,
+    /// Time spent parsing, resolving and compiling, in milliseconds.
+    pub eval_ms: f64,
+}
+
+/// What the engine publishes. Listeners (the viewer) only read.
+#[derive(Clone, Debug)]
+pub enum Event {
+    EvalStarted {
+        script: String,
+    },
+    /// The eval was applied and created a revision.
+    RevisionCreated {
+        script: String,
+        /// Parts the script defined or redefined.
+        changed: Vec<String>,
+        revision: Arc<Revision>,
+    },
+    /// The eval was rolled back; the scene is as it was before.
+    EvalFailed {
+        script: String,
+        errors: Vec<Diagnostic>,
+    },
+}
+
+/// Capacity of the event channel. A listener that falls further behind than
+/// this loses the oldest events, never blocks the engine.
+const EVENT_CAPACITY: usize = 256;
+
+pub struct Engine {
+    scene: Vec<Definition>,
+    revisions: Vec<Arc<Revision>>,
+    events: broadcast::Sender<Event>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    pub fn new() -> Self {
+        Self {
+            scene: Vec::new(),
+            revisions: Vec::new(),
+            events: broadcast::channel(EVENT_CAPACITY).0,
+        }
+    }
+
+    /// Subscribes to the events of the engine, from now on.
+    pub fn subscribe(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    /// Runs a script on the current scene. A name that already exists is
+    /// redefined and everything that depends on it is recomputed. All or
+    /// nothing: on any error the scene does not change.
+    pub fn eval(&mut self, script: &str) -> Result<Arc<Revision>, Vec<Diagnostic>> {
+        let base = self.scene.clone();
+        self.apply(script, base)
+    }
+
+    /// Replaces the whole scene by a script, as when a `.barro` file is
+    /// opened. All or nothing, like [`Engine::eval`].
+    pub fn load(&mut self, script: &str) -> Result<Arc<Revision>, Vec<Diagnostic>> {
+        self.apply(script, Vec::new())
+    }
+
+    /// The latest revision, if any eval succeeded yet.
+    pub fn current(&self) -> Option<&Arc<Revision>> {
+        self.revisions.last()
+    }
+
+    pub fn revisions(&self) -> &[Arc<Revision>] {
+        &self.revisions
+    }
+
+    fn apply(
+        &mut self,
+        script: &str,
+        mut scene: Vec<Definition>,
+    ) -> Result<Arc<Revision>, Vec<Diagnostic>> {
+        let started = Instant::now();
+        self.publish(Event::EvalStarted {
+            script: script.to_string(),
+        });
+
+        let parsed = parse(script);
+        let mut changed: Vec<String> = Vec::new();
+        let mut warnings = Vec::new();
+        let result = if !parsed.errors.is_empty() {
+            Err(parsed.errors)
+        } else {
+            for definition in parsed.definitions {
+                let name = definition.name.node.clone();
+                if changed.contains(&name) {
+                    warnings.push(
+                        Diagnostic::warning(format!(
+                            "`{name}` is defined more than once in this script; the last one wins"
+                        ))
+                        .part(name.clone())
+                        .at(&definition.source, definition.name.span.clone()),
+                    );
+                } else {
+                    changed.push(name.clone());
+                }
+                // Redefining keeps the place of the part in the scene, so its
+                // id (and its colour in the viewer) does not change.
+                match scene.iter_mut().find(|d| d.name.node == name) {
+                    Some(existing) => *existing = definition,
+                    None => scene.push(definition),
+                }
+            }
+            build(&scene)
+        };
+
+        match result {
+            Ok(model) => {
+                warnings.extend(model.warnings);
+                let revision = Arc::new(Revision {
+                    id: self.revisions.len() as u32 + 1,
+                    scene: scene
+                        .iter()
+                        .map(|d| d.text())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    parts: model.parts,
+                    roots: model.roots,
+                    program: model.root.as_ref().map(|n| Arc::new(Program::compile(n))),
+                    warnings,
+                    eval_ms: started.elapsed().as_secs_f64() * 1000.0,
+                });
+                self.scene = scene;
+                self.revisions.push(revision.clone());
+                self.publish(Event::RevisionCreated {
+                    script: script.to_string(),
+                    changed,
+                    revision: revision.clone(),
+                });
+                Ok(revision)
+            }
+            Err(errors) => {
+                self.publish(Event::EvalFailed {
+                    script: script.to_string(),
+                    errors: errors.clone(),
+                });
+                Err(errors)
+            }
+        }
+    }
+
+    fn publish(&self, event: Event) {
+        // Nobody listening is the normal headless case.
+        let _ = self.events.send(event);
+    }
+}

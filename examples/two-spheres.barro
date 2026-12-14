@@ -1,0 +1,7 @@
+# Exit criterion of phase 0: two fused spheres, with no artifacts.
+# Run with:  barro run examples/two-spheres.barro --viewer --watch
+# and change the numbers: the page updates when you save.
+
+left  = sphere(at: (-0.42, 0.6, 0), r: 0.6)
+right = sphere(at: (0.45, 0.72, 0), r: 0.45)
+fused = blend(left, right, k: 0.3)

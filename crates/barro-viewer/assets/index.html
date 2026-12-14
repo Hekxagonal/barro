@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barro</title>
+<link rel="stylesheet" href="/style.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<header class="bar">
+  <h1>barro</h1>
+  <span class="status" id="status" data-state="connecting"><i></i><span>connecting</span></span>
+  <dl class="stats" id="stats" hidden>
+    <div><dt>revision</dt><dd id="stat-rev">–</dd></div>
+    <div><dt>triangles</dt><dd id="stat-tris">–</dd></div>
+    <div><dt>eval</dt><dd id="stat-eval">–</dd></div>
+    <div><dt>mesh</dt><dd id="stat-mesh">–</dd></div>
+  </dl>
+</header>
+
+<main>
+  <section class="viewport" id="viewport" aria-label="3D viewport">
+    <canvas id="canvas"></canvas>
+    <div class="tools">
+      <label><input type="checkbox" id="opt-parts" checked> Color by part</label>
+      <label><input type="checkbox" id="opt-wire"> Wireframe</label>
+      <button type="button" id="btn-frame" title="Frame the model (F)">Frame</button>
+    </div>
+    <p class="hint" id="hint">Waiting for the first eval.</p>
+    <ul class="legend" id="legend" aria-label="Parts"></ul>
+    <p class="axes">X right · Y up · Z front</p>
+  </section>
+
+  <aside class="log" aria-label="Log">
+    <h2>Log</h2>
+    <div class="entries" id="entries">
+      <p class="empty" id="log-empty">No eval yet. Every evaluated script shows up here, with its time and errors.</p>
+    </div>
+  </aside>
+</main>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

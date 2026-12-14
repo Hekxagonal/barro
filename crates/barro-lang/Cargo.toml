@@ -1,0 +1,12 @@
+[package]
+name = "barro-lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The Barro language: parser, AST and the builder that turns a script into an SDF graph."
+
+[dependencies]
+barro-sdf.workspace = true
+chumsky.workspace = true
+miette.workspace = true
+serde.workspace = true

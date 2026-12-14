@@ -1,0 +1,7 @@
+/target
+*.png
+!docs/**/*.png
+*.stl
+*.3mf
+*.glb
+*.obj

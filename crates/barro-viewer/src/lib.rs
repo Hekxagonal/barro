@@ -1,0 +1,326 @@
+//! Live viewer: a local, read-only page that shows what the engine is modelling.
+//!
+//! The viewer only subscribes to the events of `barro-core`; the core does not
+//! know it exists. Small events travel as JSON, meshes as binary frames that
+//! the page reads straight into typed arrays. Only the newest revision is
+//! meshed: evals that arrive while a mesh is being built replace each other.
+
+mod frame;
+mod palette;
+
+use std::collections::VecDeque;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use axum::body::Bytes;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use barro_core::{Event, Revision};
+use barro_mesh::MeshOptions;
+use rust_embed::RustEmbed;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, watch};
+
+pub use frame::encode as encode_frame;
+
+pub const DEFAULT_PORT: u16 = 7777;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewerOptions {
+    pub port: u16,
+    /// Grid cells along the longest side of the model in the preview mesh.
+    pub resolution: u32,
+}
+
+impl Default for ViewerOptions {
+    fn default() -> Self {
+        Self {
+            port: DEFAULT_PORT,
+            resolution: 112,
+        }
+    }
+}
+
+/// A running viewer.
+#[derive(Clone, Debug)]
+pub struct Viewer {
+    pub addr: SocketAddr,
+}
+
+impl Viewer {
+    pub fn url(&self) -> String {
+        format!("http://localhost:{}", self.addr.port())
+    }
+}
+
+#[derive(RustEmbed)]
+#[folder = "assets/"]
+struct Assets;
+
+/// Events kept for pages that connect (or reconnect) later.
+const HISTORY: usize = 300;
+
+struct Shared {
+    port: u16,
+    /// Tells the pages apart one run of the viewer from the next.
+    session: u64,
+    history: Mutex<(u64, VecDeque<Arc<str>>)>,
+    messages: broadcast::Sender<Arc<str>>,
+    mesh: watch::Sender<Option<Bytes>>,
+}
+
+impl Shared {
+    /// Stamps a message, keeps it in the history and sends it to every page.
+    fn publish(&self, mut message: Value) {
+        let mut history = self.history.lock().unwrap();
+        history.0 += 1;
+        message["seq"] = json!(history.0);
+        message["time"] = json!(now_ms());
+        let text: Arc<str> = message.to_string().into();
+        if history.1.len() == HISTORY {
+            history.1.pop_front();
+        }
+        history.1.push_back(text.clone());
+        let _ = self.messages.send(text);
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Starts the viewer on `localhost`, listening to `events`. Must be called
+/// inside a tokio runtime. Returns once the port is open.
+pub async fn start(
+    events: broadcast::Receiver<Event>,
+    options: ViewerOptions,
+) -> std::io::Result<Viewer> {
+    // Local only: the viewer is not meant to be reachable from other machines.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, options.port)).await?;
+    let addr = listener.local_addr()?;
+    let shared = Arc::new(Shared {
+        port: addr.port(),
+        session: now_ms(),
+        history: Mutex::new((0, VecDeque::new())),
+        messages: broadcast::channel(256).0,
+        mesh: watch::channel(None).0,
+    });
+
+    let (latest, latest_rx) = watch::channel::<Option<Arc<Revision>>>(None);
+    tokio::spawn(pump(events, shared.clone(), latest));
+    tokio::spawn(mesher(latest_rx, shared.clone(), options.resolution));
+
+    let app = Router::new()
+        .route("/ws", get(upgrade))
+        .fallback(asset)
+        .with_state(shared);
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(Viewer { addr })
+}
+
+/// Turns engine events into messages for the pages.
+async fn pump(
+    mut events: broadcast::Receiver<Event>,
+    shared: Arc<Shared>,
+    latest: watch::Sender<Option<Arc<Revision>>>,
+) {
+    loop {
+        match events.recv().await {
+            Ok(Event::EvalStarted { script }) => {
+                shared.publish(json!({ "type": "eval_started", "script": script }));
+            }
+            Ok(Event::RevisionCreated {
+                script,
+                changed,
+                revision,
+            }) => {
+                shared.publish(json!({
+                    "type": "revision",
+                    "rev": revision.id,
+                    "script": script,
+                    "changed": changed,
+                    "roots": revision.roots,
+                    "parts": revision.parts.len(),
+                    "empty": revision.program.is_none(),
+                    "warnings": revision.warnings,
+                    "eval_ms": revision.eval_ms,
+                }));
+                let _ = latest.send(Some(revision));
+            }
+            Ok(Event::EvalFailed { script, errors }) => {
+                shared.publish(json!({ "type": "error", "script": script, "errors": errors }));
+            }
+            // Falling behind only loses log lines; the next revision catches up.
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => break,
+        }
+    }
+}
+
+/// Builds the preview mesh of the newest revision, off the async threads.
+async fn mesher(
+    mut latest: watch::Receiver<Option<Arc<Revision>>>,
+    shared: Arc<Shared>,
+    resolution: u32,
+) {
+    while latest.changed().await.is_ok() {
+        // Whatever arrived while the previous mesh was being built is skipped.
+        let Some(revision) = latest.borrow_and_update().clone() else {
+            continue;
+        };
+        let built = tokio::task::spawn_blocking(move || {
+            let started = Instant::now();
+            let (mesh, colors) = match &revision.program {
+                Some(program) => {
+                    let mesh = barro_mesh::extract(program, MeshOptions { resolution });
+                    let colors = palette::vertex_colors(program, &mesh);
+                    (mesh, colors)
+                }
+                None => Default::default(),
+            };
+            let frame = frame::encode(revision.id, &mesh, &colors);
+            let mut used: Vec<u16> = mesh.parts.clone();
+            used.sort_unstable();
+            used.dedup();
+            let parts: Vec<Value> = used
+                .iter()
+                .filter_map(|&id| {
+                    let name = revision.parts.get(id as usize)?;
+                    Some(json!({ "name": name, "color": palette::hex(id) }))
+                })
+                .collect();
+            let message = json!({
+                "type": "mesh",
+                "rev": revision.id,
+                "triangles": mesh.triangle_count(),
+                "vertices": mesh.positions.len(),
+                "bytes": frame.len(),
+                "parts": parts,
+                "mesh_ms": started.elapsed().as_secs_f64() * 1000.0,
+            });
+            (Bytes::from(frame), message)
+        })
+        .await;
+        if let Ok((frame, message)) = built {
+            shared.publish(message);
+            // `send` would drop the frame while no page is connected.
+            shared.mesh.send_replace(Some(frame));
+        }
+    }
+}
+
+async fn upgrade(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    // A page of another site must not read the scene through this socket.
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let allowed = [
+            format!("http://localhost:{}", shared.port),
+            format!("http://127.0.0.1:{}", shared.port),
+        ];
+        if !allowed.iter().any(|a| origin.as_bytes() == a.as_bytes()) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+    }
+    ws.on_upgrade(move |socket| client(socket, shared))
+}
+
+async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
+    // Subscribe before reading the history, so nothing falls in between; the
+    // page drops what it gets twice by `seq`.
+    let mut messages = shared.messages.subscribe();
+    let mut mesh = shared.mesh.subscribe();
+    let history: Vec<Arc<str>> = shared.history.lock().unwrap().1.iter().cloned().collect();
+
+    let hello = json!({
+        "type": "hello",
+        "version": env!("CARGO_PKG_VERSION"),
+        "session": shared.session,
+    })
+    .to_string();
+    if socket.send(Message::Text(hello.into())).await.is_err() {
+        return;
+    }
+    for text in history {
+        if socket
+            .send(Message::Text(text.as_ref().into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+    }
+    let current = mesh.borrow_and_update().clone();
+    if let Some(frame) = current {
+        if socket.send(Message::Binary(frame)).await.is_err() {
+            return;
+        }
+    }
+
+    loop {
+        tokio::select! {
+            message = messages.recv() => match message {
+                Ok(text) => {
+                    if socket.send(Message::Text(text.as_ref().into())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
+            changed = mesh.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let frame = mesh.borrow_and_update().clone();
+                if let Some(frame) = frame {
+                    if socket.send(Message::Binary(frame)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+            incoming = socket.recv() => match incoming {
+                // Read-only: whatever the page sends is ignored.
+                Some(Ok(_)) => {}
+                _ => break,
+            },
+        }
+    }
+}
+
+async fn asset(uri: Uri) -> Response {
+    let path = match uri.path().trim_start_matches('/') {
+        "" => "index.html",
+        path => path,
+    };
+    let Some(file) = Assets::get(path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mime = match path.rsplit('.').next() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        _ => "text/plain; charset=utf-8",
+    };
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        file.data.into_owned(),
+    )
+        .into_response()
+}

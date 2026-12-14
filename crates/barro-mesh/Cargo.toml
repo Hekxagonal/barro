@@ -1,0 +1,12 @@
+[package]
+name = "barro-mesh"
+description = "Mesh extraction for Barro: turns a signed distance field into a triangle mesh."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+barro-sdf.workspace = true
+fast-surface-nets.workspace = true
+glam.workspace = true
+rayon.workspace = true

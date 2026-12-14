@@ -1,0 +1,216 @@
+use std::time::Duration;
+
+use barro_core::Engine;
+use barro_viewer::{start, ViewerOptions};
+use futures_util::StreamExt;
+use serde_json::Value;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::Message;
+
+const SCENE: &str = "a = sphere(at: (-0.4, 0, 0), r: 0.6)
+b = sphere(at: (0.45, 0.1, 0), r: 0.5)
+both = blend(a, b, k: 0.3)";
+
+const OPTIONS: ViewerOptions = ViewerOptions {
+    port: 0,
+    resolution: 32,
+};
+
+/// What a page receives until `done` says it has seen enough.
+async fn listen(
+    port: u16,
+    mut done: impl FnMut(&[Value], &[Vec<u8>]) -> bool,
+) -> (Vec<Value>, Vec<Vec<u8>>) {
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
+        .await
+        .unwrap();
+    let (mut texts, mut frames) = (Vec::new(), Vec::new());
+    while !done(&texts, &frames) {
+        let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+            .await
+            .expect("the viewer went silent")
+            .unwrap()
+            .unwrap();
+        match message {
+            Message::Text(text) => texts.push(serde_json::from_str(text.as_str()).unwrap()),
+            Message::Binary(frame) => frames.push(frame.to_vec()),
+            _ => {}
+        }
+    }
+    (texts, frames)
+}
+
+fn u32_at(frame: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(frame[offset..offset + 4].try_into().unwrap())
+}
+
+fn types(texts: &[Value]) -> Vec<&str> {
+    texts.iter().map(|m| m["type"].as_str().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn page_that_connects_late_gets_the_log_and_the_mesh() {
+    let mut engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    engine.eval(SCENE).unwrap();
+    // Let the mesh be built with no page connected.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
+    assert_eq!(types(&texts), ["hello", "eval_started", "revision", "mesh"]);
+    let mesh = &texts[3];
+    assert_eq!(mesh["rev"], 1);
+    let names: Vec<&str> = mesh["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["a", "b"], "only the parts that show on the surface");
+
+    let frame = &frames[0];
+    assert_eq!(&frame[..4], b"BARR");
+    assert_eq!(u32_at(frame, 4), 1);
+    let (vertices, indices) = (u32_at(frame, 8) as usize, u32_at(frame, 12) as usize);
+    assert!(vertices > 100 && indices % 3 == 0);
+    assert_eq!(frame.len(), 16 + vertices * 28 + indices * 4);
+    assert_eq!(mesh["triangles"], indices / 3);
+    assert_eq!(mesh["bytes"], frame.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connected_page_follows_evals_and_errors() {
+    let mut engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+    let page = tokio::spawn(listen(port, |texts, frames| {
+        frames.len() == 2 && types(texts).contains(&"error")
+    }));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    engine.eval(SCENE).unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    engine
+        .eval("b = sphere(at: (0.45, 0.1, 0), r: 0.9)")
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    engine.eval("c = blend(both, nope)").unwrap_err();
+
+    let (texts, frames) = page.await.unwrap();
+    assert_eq!(
+        types(&texts),
+        [
+            "hello",
+            "eval_started",
+            "revision",
+            "mesh",
+            "eval_started",
+            "revision",
+            "mesh",
+            "eval_started",
+            "error"
+        ]
+    );
+    assert_eq!((u32_at(&frames[0], 4), u32_at(&frames[1], 4)), (1, 2));
+    let error = &texts[8]["errors"][0];
+    assert_eq!(error["message"], "part `nope` does not exist");
+    assert_eq!(
+        (error["line"].as_u64(), error["part"].as_str()),
+        (Some(1), Some("c"))
+    );
+    let seqs: Vec<u64> = texts[1..]
+        .iter()
+        .map(|m| m["seq"].as_u64().unwrap())
+        .collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_newest_revision_is_meshed_after_a_burst() {
+    let mut engine = Engine::new();
+    let viewer = start(
+        engine.subscribe(),
+        ViewerOptions {
+            port: 0,
+            resolution: 160,
+        },
+    )
+    .await
+    .unwrap();
+    for i in 1..=30 {
+        engine
+            .eval(&format!(
+                "a = sphere(r: {})\nb = sphere(at: (1, 0, 0), r: 0.5)\nc = blend(a, b)",
+                i as f32 * 0.1
+            ))
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
+    assert_eq!(
+        u32_at(&frames[0], 4),
+        30,
+        "the page ends on the last revision"
+    );
+    let meshes = types(&texts).iter().filter(|t| **t == "mesh").count();
+    assert!(
+        meshes < 30,
+        "intermediate revisions are skipped, got {meshes} meshes"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serves_the_page_and_refuses_other_origins() {
+    let engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+
+    let mut request = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("Origin", "https://example.com".parse().unwrap());
+    assert!(tokio_tungstenite::connect_async(request).await.is_err());
+
+    let mut request = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "Origin",
+        format!("http://localhost:{port}").parse().unwrap(),
+    );
+    assert!(tokio_tungstenite::connect_async(request).await.is_ok());
+
+    for (path, needle) in [
+        ("/", "<title>Barro</title>"),
+        ("/app.js", "OrbitControls"),
+        ("/vendor/three.module.min.js", "three.core.min.js"),
+    ] {
+        let body = http_get(port, path).await;
+        assert!(
+            body.starts_with("HTTP/1.1 200"),
+            "{path}: {}",
+            &body[..body.len().min(80)]
+        );
+        assert!(body.contains(needle), "{path}");
+    }
+    assert!(http_get(port, "/nope.js").await.starts_with("HTTP/1.1 404"));
+}
+
+async fn http_get(port: u16, path: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    stream
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut body = Vec::new();
+    stream.read_to_end(&mut body).await.unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}

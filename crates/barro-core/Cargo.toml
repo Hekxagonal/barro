@@ -1,0 +1,11 @@
+[package]
+name = "barro-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Barro engine: the scene, its revisions, transactional eval and the event channel."
+
+[dependencies]
+barro-lang.workspace = true
+barro-sdf.workspace = true
+tokio = { workspace = true, features = ["sync"] }

@@ -1,0 +1,18 @@
+[package]
+name = "barro-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command line of Barro: runs a .barro script, renders it and shows it in the live viewer."
+
+[[bin]]
+name = "barro"
+path = "src/main.rs"
+
+[dependencies]
+barro-core.workspace = true
+barro-render.workspace = true
+barro-viewer.workspace = true
+clap.workspace = true
+notify.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "signal"] }

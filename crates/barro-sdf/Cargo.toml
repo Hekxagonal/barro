@@ -1,0 +1,12 @@
+[package]
+name = "barro-sdf"
+description = "Signed distance field core of Barro: primitives, smooth blends and a stack bytecode evaluator."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

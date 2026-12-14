@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/barro-sdf",
+    "crates/barro-mesh",
+    "crates/barro-render",
+    "crates/barro-lang",
+    "crates/barro-core",
+    "crates/barro-viewer",
+    "crates/barro-cli",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+barro-sdf = { path = "crates/barro-sdf" }
+barro-mesh = { path = "crates/barro-mesh" }
+barro-render = { path = "crates/barro-render" }
+barro-lang = { path = "crates/barro-lang" }
+barro-core = { path = "crates/barro-core" }
+barro-viewer = { path = "crates/barro-viewer" }
+
+glam = "0.30"
+rayon = "1.10"
+fast-surface-nets = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+chumsky = "0.10"
+miette = { version = "7", features = ["fancy"] }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false }
+axum = { version = "0.8", features = ["ws"] }
+rust-embed = "8"
+clap = { version = "4", features = ["derive"] }
+notify = "8"
+proptest = "1"
+
+# The SDF evaluator is the hot loop of everything; even debug builds need it fast
+# enough for the viewer to be usable.
+[profile.dev.package.barro-sdf]
+opt-level = 3
+[profile.dev.package.barro-mesh]
+opt-level = 3
+[profile.dev.package.barro-render]
+opt-level = 3
