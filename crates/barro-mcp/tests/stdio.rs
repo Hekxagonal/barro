@@ -204,6 +204,8 @@ fn an_agent_can_model_look_and_export() {
     let evals: Vec<&Value> = entries.iter().filter(|e| e["tool"] == "eval").collect();
     assert_eq!(evals.len(), 3);
     assert_eq!(evals.iter().filter(|e| e["ok"] == true).count(), 2);
+    let looks = entries.iter().filter(|e| e["images"] != 0).count();
+    assert!(looks >= 3, "every image the agent got is counted: {log}");
 
     let (error, text, _) = client.call("export", json!({"format": "step", "height_mm": 50}));
     assert!(error && text.contains("\"3mf\""), "{text}");

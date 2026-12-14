@@ -344,9 +344,10 @@ struct Session {
     inspects: u32,
     exports_ok: u32,
     seconds: f64,
-    /// Tokens of the agent session, when `eval/run.py` left its result next
-    /// to the log.
-    tokens: Option<u64>,
+    /// Tokens the agent wrote and what the session cost, when `eval/run.py`
+    /// left its result next to the log.
+    output_tokens: Option<u64>,
+    cost_usd: Option<f64>,
 }
 
 fn read_session(log: &Path) -> Option<Session> {
@@ -362,8 +363,11 @@ fn read_session(log: &Path) -> Option<Session> {
             Some("eval") => {
                 session.evals += 1;
                 session.evals_ok += ok as u32;
+                session.views += (entry["images"].as_u64().unwrap_or(0) > 0) as u32;
             }
+            // An eval that asked for the image is a look too.
             Some("view") => session.views += 1,
+            Some("history") => {}
             Some("inspect") => session.inspects += 1,
             Some("export") => session.exports_ok += ok as u32,
             _ => {}
@@ -377,14 +381,11 @@ fn read_session(log: &Path) -> Option<Session> {
     let result = std::fs::read_to_string(log.with_file_name("claude.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
-    if let Some(usage) = result.as_ref().and_then(|r| r["usage"].as_object()) {
-        session.tokens = Some(
-            usage
-                .iter()
-                .filter(|(name, _)| name.ends_with("_tokens"))
-                .filter_map(|(_, count)| count.as_u64())
-                .sum(),
-        );
+    // Input tokens are left out: nearly all of them are the client's own
+    // prompt read again from cache on every turn, which says nothing of Barro.
+    if let Some(result) = &result {
+        session.output_tokens = result["usage"]["output_tokens"].as_u64();
+        session.cost_usd = result["total_cost_usd"].as_f64();
     }
     (session.calls > 0).then_some(session)
 }
@@ -415,17 +416,17 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     println!(
-        "session                          evals  clean  views  inspects  exported  minutes   tokens"
+        "session                          evals  clean  looks  inspects  exported  minutes  out tokens    usd"
     );
     let (mut evals, mut clean, mut exported) = (0, 0, 0);
-    let (mut tokens, mut counted) = (0, 0);
+    let (mut tokens, mut cost, mut counted) = (0, 0.0, 0u64);
     for (dir, session) in &sessions {
         let name = dir.file_name().map_or_else(
             || dir.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
         println!(
-            "{name:<32} {:>5}  {:>5}  {:>5}  {:>8}  {:>8}  {:>7.1}  {:>7}",
+            "{name:<32} {:>5}  {:>5}  {:>5}  {:>8}  {:>8}  {:>7.1}  {:>10}  {:>5}",
             session.evals,
             session.evals_ok,
             session.views,
@@ -433,11 +434,15 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
             if session.exports_ok > 0 { "yes" } else { "no" },
             session.seconds / 60.0,
             session
-                .tokens
-                .map_or_else(|| "-".to_string(), |t| format!("{}k", t / 1000))
+                .output_tokens
+                .map_or_else(|| "-".to_string(), |t| t.to_string()),
+            session
+                .cost_usd
+                .map_or_else(|| "-".to_string(), |c| format!("{c:.2}"))
         );
-        if let Some(t) = session.tokens {
+        if let Some(t) = session.output_tokens {
             tokens += t;
+            cost += session.cost_usd.unwrap_or(0.0);
             counted += 1;
         }
         evals += session.evals;
@@ -461,8 +466,8 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
     );
     if let Some(average) = tokens.checked_div(counted) {
         println!(
-            "tokens per session: {}k on average, over {counted} sessions",
-            average / 1000
+            "per session, over {counted} sessions: {average} tokens written, {:.2} USD",
+            cost / counted as f64
         );
     }
     ExitCode::SUCCESS

@@ -723,11 +723,18 @@ impl Barro {
             .first()
             .and_then(|block| serde_json::to_value(block).ok())
             .and_then(|value| Some(value.get("text")?.as_str()?.lines().next()?.to_string()));
+        let images = result
+            .content
+            .iter()
+            .filter_map(|block| serde_json::to_value(block).ok())
+            .filter(|value| value["type"] == "image")
+            .count();
         let entry = json!({
             "at_ms": self.started.elapsed().as_millis() as u64,
             "tool": tool,
             "ok": !failed,
             "ms": started.elapsed().as_millis() as u64,
+            "images": images,
             "says": first_line,
         });
         let file = std::fs::OpenOptions::new()

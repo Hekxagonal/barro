@@ -114,7 +114,7 @@ Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, whether it was exported, and the tokens spent. Every session is a paid model run.
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
 
 ```
 cargo build --release -p barro-mcp -p barro-cli
