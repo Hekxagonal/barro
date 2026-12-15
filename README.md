@@ -4,7 +4,7 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); what is done, what is open and what the evaluation has shown is in [docs/status.md](docs/status.md).
 
-<a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno@2x.png" alt="Barro é um Projeto da comunidade Claude Builders Brasil" width="656"></a>
+<a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
 ## Status: phase 3 (sculpting)
 
