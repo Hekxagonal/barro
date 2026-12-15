@@ -44,7 +44,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
 - In the exact view the floor grid is always drawn behind the model, also when the camera looks from below.
 - No rotation of parts; an operation for it is not in any phase.
-- Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. **No round has measured this yet.**
+- Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. The first rounds with it (`review-sonnet`, `review-opus`) iterate and sculpt more; nobody has graded the shapes yet.
 
 ## Agent evaluation so far
 
@@ -73,6 +73,21 @@ What the rounds say:
 - **Five requests, one session each, is a small sample.** Differences of one model between rounds (a fish that came out flat, a cat without a tail) are within what two runs of the same setup differ by.
 
 The four comparable rounds (`detail`, `phase3-widen`, `phase2-opus`, `phase3-opus`) are drawn side by side in the [README](../README.md#rounds-compared); `python eval/compare.py` makes the sheets.
+
+### Isolated rounds
+
+A new series, not comparable with the table above: isolated sessions, the prompt without "what is left to improve", and the review of the shape in the instructions, the skill and the tools. Same five requests, 60 mm, `--skill`, engine `acff645`.
+
+| Round | Model | Scripts without error | Evals per session | Lines of the final script | Models with a brush | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `review-sonnet` | Sonnet | 16 of 17 | 3.4 | 18.2 | 4 of 5 | 2666 | 0.09 |
+| `review-opus` | Opus | 29 of 29 | 5.8 | 30.8 | 4 of 5 | 5542 | 0.30 |
+
+For reference, on the old setup Sonnet (`phase3-widen`) sent 2.2 evals and wrote 14.8 lines with a brush in 2 of 5 models, and Opus (`phase3-opus`) sent 4.4 and wrote 19.8 with a brush in 4 of 5. Isolation, prompt and instructions changed together, so the rounds do not say which one did it.
+
+- **The recipes are used.** Hind legs with a hock, mouths, toes, knuckles and nails showed up in both rounds.
+- **The review asked by `inspect` changes little.** It appeared in eight of ten sessions and only one (the mushroom of Sonnet) evaluated anything after it. Most of the gain seems to come from the instructions and the skill.
+- **The warning of `export` works, late.** The one session that got it looked at the model after exporting. Opus looked at the last revision before exporting in every session.
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 
