@@ -153,6 +153,7 @@ fn an_agent_can_model_look_and_export() {
         "{text}"
     );
     assert!(text.contains("x 50.0 mm"), "{text}");
+    assert!(!text.contains("nobody has looked"), "{text}");
     assert!(dir.join("___escape.stl").is_file(), "{text}");
     assert!(!dir.parent().unwrap().join("escape.stl").exists());
 
@@ -212,6 +213,32 @@ fn an_agent_can_model_look_and_export() {
     let (error, text, _) = client.call("history", json!({"action": "revert", "revision": 9}));
     assert!(error && text.contains("revisions go from 1 to 3"), "{text}");
 
+    // The scene of revision 1 was seen, so going back to it needs no new look;
+    // a change nobody looked at is said at export.
+    let export = json!({"format": "stl", "height_mm": 50, "resolution": 48});
+    let (_, text, _) = client.call("export", export.clone());
+    assert!(!text.contains("nobody has looked"), "{text}");
+    client.call("eval", json!({"script": "flat = flat_base(both, y: -0.8)"}));
+    let (error, text, _) = client.call("export", export.clone());
+    assert!(
+        !error && text.contains("nobody has looked at revision 4"),
+        "{text}"
+    );
+    // A model ready to print is asked for a review of its shape, once.
+    let (_, text, _) = client.call("inspect", json!({"height_mm": 50}));
+    assert!(
+        text.starts_with("nothing to fix for printing\nbefore exporting, review the shape"),
+        "{text}"
+    );
+    let (_, text, _) = client.call("inspect", json!({"height_mm": 50}));
+    assert!(
+        text.starts_with("nothing to fix for printing (this does not say"),
+        "{text}"
+    );
+    client.call("view", json!({"size": 128}));
+    let (_, text, _) = client.call("export", export);
+    assert!(!text.contains("nobody has looked"), "{text}");
+
     // Every call is in the session log, which the agent evaluation reads.
     let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
     let entries: Vec<Value> = log
@@ -219,8 +246,8 @@ fn an_agent_can_model_look_and_export() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     let evals: Vec<&Value> = entries.iter().filter(|e| e["tool"] == "eval").collect();
-    assert_eq!(evals.len(), 3);
-    assert_eq!(evals.iter().filter(|e| e["ok"] == true).count(), 2);
+    assert_eq!(evals.len(), 4);
+    assert_eq!(evals.iter().filter(|e| e["ok"] == true).count(), 3);
     let looks = entries.iter().filter(|e| e["images"] != 0).count();
     assert!(looks >= 3, "every image the agent got is counted: {log}");
 

@@ -437,6 +437,51 @@ rock = sphere(at: (3, 0, 0), r: 1)
 }
 
 #[test]
+fn the_recipes_of_the_skill_build_without_a_warning() {
+    let skill = include_str!("../../../skills/barro/SKILL.md");
+    let recipes = skill
+        .split("## Recipes for detail")
+        .nth(1)
+        .unwrap()
+        .split("\n## ")
+        .next()
+        .unwrap();
+    let scripts: Vec<&str> = recipes.split("```").skip(1).step_by(2).collect();
+    assert_eq!(scripts.len(), 3);
+    for script in scripts {
+        let m = model(script);
+        assert_eq!(m.roots.len(), 1, "{script}");
+        assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    }
+}
+
+#[test]
+fn a_stroke_may_start_in_an_earlier_groove() {
+    // The bottom of a groove has no normal to follow; the stroke still lands.
+    let m = model(
+        "head = ellipsoid(at: (0, 2, 0), size[0.22, 0.17, 0.2])
+lip = crease(head, from: head.local(0, 0.3, 1), to: head.local(0, -0.35, 1), r: 0.05, by: 0.018)
+mouth = crease(lip, from: head.local(0, -0.35, 1), to: head.local(0.75, -0.2, 0.6), r: 0.05, by: 0.018)
+cross = crease(mouth, from: head.local(-0.4, 0, 1), to: head.local(0.4, 0, 1), r: 0.05, by: 0.018)",
+    );
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+}
+
+#[test]
+fn mirroring_a_groove_warns_only_when_the_copy_fills_it() {
+    let paw = |x: f32| {
+        model(&format!(
+            "paw = sphere(at: ({x}, 0, 0), r: 0.5)
+toe = crease(paw, from: paw.local(0, 0.6, 0.8), to: paw.local(0, -0.6, 0.8), r: 0.1, by: 0.03)
+both = mirror_x(toe)"
+        ))
+        .warnings
+        .len()
+    };
+    assert_eq!((paw(1.0), paw(0.1)), (0, 1));
+}
+
+#[test]
 fn a_bent_limb_keeps_its_anchors() {
     let p = program(
         "tail = sweep(from: (0, 0, 0), dir: up, len: 2, radius[0.2])

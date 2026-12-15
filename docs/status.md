@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Written on 2026-12-14, at commit `d70b632`; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-15; update it when a phase moves.
 
 ## Phases
 
@@ -44,7 +44,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
 - In the exact view the floor grid is always drawn behind the model, also when the camera looks from below.
 - No rotation of parts; an operation for it is not in any phase.
-- Sonnet stops after about two evals even with the skill asking for rounds of detail. The next thing to try is in the instructions and in what the tools answer (for example `export` saying what a finished model usually still has), not more operations.
+- Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. **No round has measured this yet.**
 
 ## Agent evaluation so far
 
@@ -61,11 +61,14 @@ Every round ran requests 1 to 5 of `eval/requests.txt` (mushroom, fish, sitting 
 
 Every session of every round exported its model.
 
+**These rounds were not isolated.** The sessions also read the personal instructions, the memory and the `AGENTS.md` of the machine that ran them; two Opus sessions tried to open a work card and took five minutes to their first eval. The prompt also asked what was left to improve, which invites stopping with known defects. Both are fixed in `eval/run.py`, so new rounds start a new series: run a new baseline instead of comparing with this table.
+
 What the rounds say:
 
 - **The model that drives matters more than the engine.** Opus iterates two to three times as much as Sonnet and its models are clearly better, on either engine.
 - **Sculpting did not raise the shape, it shortened the work.** With Opus the pictures of phase 2 and phase 3 are of the same level; on phase 3 the hand took 19 parts instead of 34 and the dog 3 evals instead of 11, with no failed script.
 - **Sonnet barely sculpts.** Over three rounds on phase 3 it used a brush in four of fifteen models, and `bend` in three. Opus used brushes in four of five (`crease` and `inflate`; never `pinch`, `bend` or `noise`).
+- **Errors found while writing the recipes of the skill, and fixed:** a stroke that started in an earlier groove was refused as not reaching the surface, and `mirror_x` warned about a groove on a part that its copy does not touch.
 - **Errors that the rounds found and that are fixed:** a negative `by` now answers with the value to write; a brush deeper than 0.4 of its radius is widened with a warning instead of refused. No round has exercised the widening yet.
 - **Five requests, one session each, is a small sample.** Differences of one model between rounds (a fish that came out flat, a cat without a tail) are within what two runs of the same setup differ by.
 
@@ -73,6 +76,6 @@ The four comparable rounds (`detail`, `phase3-widen`, `phase2-opus`, `phase3-opu
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 
-## Checks at this commit
+## Checks at the last update
 
-`cargo test --workspace` (116 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was checked in a browser with WebGPU: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save.
+`cargo test --workspace` (119 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save.

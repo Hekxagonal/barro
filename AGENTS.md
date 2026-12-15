@@ -44,12 +44,14 @@ A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests
 
 - Build the release binaries first; the script uses `target/release`.
 - Keep rounds comparable: the same requests (`--only 1-5` so far), the same model and `--skill`, one new folder per round under `eval-runs/`. That folder is not versioned, so write the numbers of a round into `docs/status.md`.
-- To compare with an older engine, build that commit in a separate worktree and run its own copy of `eval/run.py` with `--out` pointing back here. Remove the worktree afterwards.
-- The report counts; it does not grade. Put the `view.png` of two rounds side by side and leave the shape grade to a person.
-- After every round, update the comparison in the same change:
-  1. write the round into the table of `docs/status.md`, which lists all of them;
-  2. if it has a comparable pair (same requests and `--skill`, with only the model or only the engine different), add it to `ROUNDS` and to the pairs at the end of `eval/compare.py`, replacing the round it supersedes, and run `python eval/compare.py`. It costs nothing: it only reads rounds already run;
-  3. look at both sheets (`docs/img/eval-models.png` and `docs/img/eval-phases.png`), then update the table and the conclusions under "Rounds compared" in the README. Take the numbers from `barro eval-report`, and rewrite a conclusion that no longer holds instead of adding one beside it.
+- To compare with an older engine, build that commit in a separate worktree and run the current `eval/run.py` with `--bin <worktree>/target/release`, so that both rounds use the same prompt and the same isolation. An older engine does not know newer operations: give it a skill that fits with `--skill <file>`. To measure the engine alone, port changes of instructions (the server's `INTRO`, what `inspect` and `export` answer, the skill) to the worktree first. Remove the worktree afterwards.
+- The sessions are isolated (`ISOLATION` in `eval/run.py`): no settings, `CLAUDE.md`, `AGENTS.md`, plugins, memory or built-in tools. Keep it that way; rounds up to `phase3-opus` were not isolated, so do not compare new rounds with them.
+- The report counts; it does not grade. Shape is graded by a person: `python eval/grade.py sheet --out eval-runs/<name> <round> <round>` draws the rounds without their names, and `score` reads the filled `grades.csv`. Do not fill it in yourself, and do not tell the person which letter is which round before they finish.
+- After every round, write it into the table of `docs/status.md`, which lists all of them.
+- Always ask the user before updating the comparison (the two sheets and "Rounds compared" in the README): say which round would go in and which one it would replace, and wait for a yes. Then:
+  1. if the round has a comparable pair (same requests and `--skill`, with only the model or only the engine different), add it to `ROUNDS` and to the pairs at the end of `eval/compare.py`, replacing the round it supersedes, and run `python eval/compare.py`. It costs nothing: it only reads rounds already run;
+  2. look at both sheets (`docs/img/eval-models.png` and `docs/img/eval-phases.png`), then update the table and the conclusions under "Rounds compared" in the README. Take the numbers from `barro eval-report`, and rewrite a conclusion that no longer holds instead of adding one beside it.
+- A comparison sheet never has more than 5 rows (one row is one request). When a round covers more requests, ask the user which 5 to show; the numbers of the whole round still go into `docs/status.md`.
 - The rounds live only on the machine that ran them. If a folder that `eval/compare.py` names is missing, keep the sheets as they are and say so; do not run a paid round to get it back.
 
 ## Rules from the plan

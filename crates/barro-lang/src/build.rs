@@ -847,7 +847,9 @@ impl<'a> Builder<'a> {
                     },
                     _ => false,
                 };
-                if removes {
+                // A shape all on one side does not meet its copy, so nothing is filled.
+                let bounds = shape.node.bounds();
+                if removes && bounds.min.x < 0.0 && bounds.max.x > 0.0 {
                     self.warn(
                         def,
                         &expr.span,
@@ -1277,9 +1279,9 @@ impl<'a> Builder<'a> {
         let program = Program::compile(&shape.node);
         let size = shape.frame.bounds.size().max_element().max(1e-6);
         let eps = size * 1e-3;
-        let snap = |p: Vec3| {
-            let mut q = Vec3A::from(p);
-            for _ in 0..12 {
+        let walk = |program: &Program, start: Vec3A| {
+            let mut q = start;
+            for _ in 0..64 {
                 let d = program.eval(q);
                 if d.abs() < eps * 0.05 {
                     break;
@@ -1287,6 +1289,24 @@ impl<'a> Builder<'a> {
                 q -= program.normal(q, eps) * (d * program.step_scale());
             }
             q
+        };
+        // The bottom of an earlier groove has no single normal, so a walk that
+        // ends there may never settle. The shape below the brushes is smooth:
+        // start from its surface, and stay there when the last bit fails.
+        let mut below = &shape.node;
+        while let Node::Brush { a, .. } | Node::Noise { a, .. } = below {
+            below = a;
+        }
+        let smooth = Program::compile(below);
+        let reach = 0.25 * radius + program.moved();
+        let snap = |p: Vec3| {
+            let start = walk(&smooth, Vec3A::from(p));
+            let end = walk(&program, start);
+            if program.eval(end).abs() < program.eval(start).abs() {
+                end
+            } else {
+                start
+            }
         };
         let pieces = (((to - from).length() / (0.75 * radius)).ceil() as usize).clamp(1, 24);
         let points: Vec<Vec3A> = if from == to {
@@ -1296,10 +1316,7 @@ impl<'a> Builder<'a> {
                 .map(|i| snap(from.lerp(to, i as f32 / pieces as f32)))
                 .collect()
         };
-        if points
-            .iter()
-            .any(|p| program.eval(*p).abs() > 0.25 * radius)
-        {
+        if points.iter().any(|p| program.eval(*p).abs() > reach) {
             self.error(
                 def,
                 &expr.span,

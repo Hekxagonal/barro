@@ -4,6 +4,7 @@
 //! it, `history` goes back and compares, `export` writes the mesh. Standard
 //! output belongs to the protocol: nothing else is ever printed there.
 
+use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -47,8 +48,9 @@ How to work:
 1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
 2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on. `mode: \"silhouette\"` shows proportions, `\"parts\"` shows which part is which, `\"curvature\"` shows creases and bumps.
 3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail: first the masses and the silhouette, then the junctions, then the features that make the subject recognisable (a face, paws, fingers, fins), then sculpting: `bend` or `taper` a limb before joining it, and brush the joined model (`inflate` for cheeks and bellies, `pinch` for brows and ridges, `crease` for mouths and folds) instead of adding more small shapes.
-4. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists. It only judges printing: a model with nothing to fix can still be unfinished.
-5. `export` when the views show a finished model, not only a printable one, and `inspect` has nothing to fix.
+4. Review the shape before you stop. Look at the last views and name the three things that most keep the model from looking like the subject. Fix the ones `eval` can fix and `view` again: a defect you could list for the user is one to fix now, not to report.
+5. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists. It only judges printing: a model with nothing to fix can still be unfinished.
+6. `export` when the views show a finished model, not only a printable one, and `inspect` has nothing to fix.
 
 An error changes nothing in the scene: fix what it says and send again. `history` lists the revisions, compares two of them and goes back to one when a change made things worse.
 
@@ -134,6 +136,10 @@ struct State {
     engine: Engine,
     /// Told the agent where the viewer is yet?
     viewer_announced: bool,
+    /// Scenes the agent got a picture of, as the whole model.
+    seen: HashSet<String>,
+    /// Asked the agent to review the shape yet?
+    review_asked: bool,
 }
 
 #[derive(Clone)]
@@ -242,6 +248,10 @@ fn safe_name(name: &str) -> String {
         cleaned
     }
 }
+
+/// Said once, when the model first has nothing to fix for printing: agents
+/// tend to export right after that.
+const REVIEW: &str = "before exporting, review the shape, which this check does not judge: look at the last views and name the three things that most keep the model from looking like the subject; fix what `eval` can fix, `view` again, then export";
 
 const GRID_LEGEND: &str = "views: front (top left), right side (top right), three-quarter (bottom left), top (bottom right). All four at the same scale. Y is up; in the front view +X is to the right.";
 
@@ -375,10 +385,13 @@ impl Barro {
                 return text(out);
             }
             match grid_image(&revision, None, 384, Mode::Clay) {
-                Ok(png) => CallToolResult::success(vec![
-                    ContentBlock::text(format!("{out}\n{GRID_LEGEND}")),
-                    image(&png),
-                ]),
+                Ok(png) => {
+                    this.mark_seen(&revision);
+                    CallToolResult::success(vec![
+                        ContentBlock::text(format!("{out}\n{GRID_LEGEND}")),
+                        image(&png),
+                    ])
+                }
                 Err(e) => text(format!("{out}\n{e}")),
             }
         })
@@ -405,9 +418,13 @@ impl Barro {
             },
         };
         let size = params.size.unwrap_or(384).clamp(128, 1024);
+        let this = self.clone();
         self.run("view", move || {
             match grid_image(&revision, params.part.as_deref(), size, mode) {
                 Ok(png) => {
+                    if params.part.is_none() {
+                        this.mark_seen(&revision);
+                    }
                     let what = match &params.part {
                         Some(part) => format!("part `{part}`"),
                         None => format!("revision {}", revision.id),
@@ -449,12 +466,14 @@ impl Barro {
                 .unwrap_or(barro_inspect::DEFAULT_MIN_WALL_MM),
             ..barro_inspect::Options::default()
         };
+        let this = self.clone();
         self.run("inspect", move || {
             let report = match measure(&revision, params.part.as_deref(), options) {
                 Ok(report) => report,
                 Err(e) => return failure(e),
             };
             let mut out = match report.issues.len() {
+                0 if params.part.is_none() && this.ask_for_review() => format!("nothing to fix for printing\n{REVIEW}"),
                 0 => "nothing to fix for printing (this does not say the model looks finished: check the views)".to_string(),
                 1 => "1 thing to fix:".to_string(),
                 n => format!("{n} things to fix:"),
@@ -525,6 +544,7 @@ impl Barro {
             max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
         };
         let temporary = self.temporary;
+        let unseen = params.part.is_none() && !self.was_seen(&revision);
         self.run("export", move || {
             let program = match revision.program_of(params.part.as_deref()) {
                 Ok(program) => program,
@@ -557,6 +577,12 @@ impl Barro {
                             revision.roots.len()
                         );
                     }
+                    if unseen {
+                        out += &format!(
+                            "\nwarning: nobody has looked at revision {}, the one in this file\n  fix: `view` it, and export again if something has to change",
+                            revision.id
+                        );
+                    }
                     if temporary {
                         out += "\nnote: this is a temporary folder that the system may clean; copy the file somewhere the user keeps things, or tell them the path";
                     }
@@ -573,6 +599,24 @@ impl Barro {
     fn current(&self) -> Option<Arc<Revision>> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.engine.current().cloned()
+    }
+
+    /// The agent got a picture of the whole model as it is in `revision`.
+    fn mark_seen(&self, revision: &Revision) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.seen.insert(revision.scene.clone());
+    }
+
+    fn was_seen(&self, revision: &Revision) -> bool {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.seen.contains(&revision.scene)
+    }
+
+    /// True the first time only: asked after every check, the review would
+    /// never end.
+    fn ask_for_review(&self) -> bool {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        !std::mem::replace(&mut state.review_asked, true)
     }
 
     fn save_scene(&self, revision: &Revision, out: &mut String) {
@@ -696,6 +740,8 @@ impl Barro {
             mode: Mode::Clay,
         };
         let picture = png(&render_compare(before, after, options));
+        self.mark_seen(&old);
+        self.mark_seen(&new);
         CallToolResult::success(vec![
             ContentBlock::text(format!(
                 "{out}\nimage: revision {} in the top row, revision {} in the bottom row; front on the left, three-quarter on the right; same scale.",
@@ -822,6 +868,8 @@ async fn main() -> std::process::ExitCode {
         state: Arc::new(Mutex::new(State {
             engine,
             viewer_announced: false,
+            seen: HashSet::new(),
+            review_asked: false,
         })),
         out_dir: Arc::new(out_dir),
         temporary,

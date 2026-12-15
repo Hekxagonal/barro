@@ -153,14 +153,23 @@ Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
 
 ```
 cargo build --release -p barro-mcp -p barro-cli
 python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
 ```
 
-`--skill` gives the sessions the skill as extra instructions, `--model opus` changes who models, and `--dry-run` shows the commands without spending anything. Each request gets a folder with the scene, the exported file, the server's log and a picture of the four views, to grade shape side by side between rounds. `eval-runs/` is not versioned: the rounds run so far and what they showed are written down in [docs/status.md](docs/status.md).
+`--skill` gives the sessions the skill as extra instructions, `--model opus` changes who models, `--bin <FOLDER>` runs another build of the engine, and `--dry-run` shows the commands without spending anything. Each request gets a folder with the scene, the exported file, the server's log and a picture of the four views, to grade shape side by side between rounds. `eval-runs/` is not versioned: the rounds run so far and what they showed are written down in [docs/status.md](docs/status.md).
+
+The counts say how the agent worked, not how good the shape is. For that a person grades the rounds without knowing which is which:
+
+```
+python eval/grade.py sheet --out eval-runs/grades-1 eval-runs/<round> eval-runs/<round>
+python eval/grade.py score eval-runs/grades-1
+```
+
+The first command draws the models side by side under letters, in an order that changes from row to row, and writes `grades.csv` to fill in with shape and smoothness from 1 to 5. The second one gives the mean of each round.
 
 #### Rounds compared
 
