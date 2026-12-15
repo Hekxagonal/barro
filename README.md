@@ -162,6 +162,39 @@ python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
 
 `--skill` gives the sessions the skill as extra instructions, `--model opus` changes who models, and `--dry-run` shows the commands without spending anything. Each request gets a folder with the scene, the exported file, the server's log and a picture of the four views, to grade shape side by side between rounds. `eval-runs/` is not versioned: the rounds run so far and what they showed are written down in [docs/status.md](docs/status.md).
 
+#### Rounds compared
+
+Four rounds so far are comparable: the same five requests, one session each, driven by two models on two engines. Every session exported its model.
+
+| Round | Model | Engine | Scripts without error | Evals per session | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `detail` | Sonnet | phase 2 (`9f6ea6a`) | 12 of 12 | 2.4 | 0.15 |
+| `phase3-widen` | Sonnet | phase 3 (`d70b632`) | 11 of 11 | 2.2 | 0.18 |
+| `phase2-opus` | Opus | phase 2 (`9f6ea6a`) | 28 of 30 | 6.0 | 0.51 |
+| `phase3-opus` | Opus | phase 3 (`d70b632`) | 22 of 22 | 4.4 | 0.49 |
+
+- **The model weighs more than the engine.** Opus sends 2 to 2.5 times as many scripts as Sonnet, adds more detail and costs about three times as much, on either engine.
+- **Phase 3 shortened the work; it did not visibly raise the shape.** With Opus the script of the hand went from 34 lines to 19 and the dog from 11 evals to 3, with pictures of the same level.
+- **Nobody has graded the shapes yet.** The counts measure the work of the agent, not the quality of the model, and one session per request is a small sample.
+
+Both sheets show the same four rounds, paired in two ways. Compare inside a pair: across pairs two things change at once.
+
+<details>
+<summary>Sonnet and Opus, on the same engine</summary>
+
+![The five requests modelled by Sonnet and by Opus, on the phase 2 and the phase 3 engine](docs/img/eval-models.png)
+
+</details>
+
+<details>
+<summary>Phase 2 and phase 3, with the same model</summary>
+
+![The five requests on the phase 2 and the phase 3 engine, with Sonnet and with Opus](docs/img/eval-phases.png)
+
+</details>
+
+`python eval/compare.py` draws both sheets again from the folders in `eval-runs/`, without running any session (it needs Pillow and the release build of `barro`).
+
 A change to the language is kept only if these numbers do not get worse. Compare rounds of the same model: the model that drives changes the result more than the engine does.
 
 ## License

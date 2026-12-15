@@ -69,6 +69,8 @@ What the rounds say:
 - **Errors that the rounds found and that are fixed:** a negative `by` now answers with the value to write; a brush deeper than 0.4 of its radius is widened with a warning instead of refused. No round has exercised the widening yet.
 - **Five requests, one session each, is a small sample.** Differences of one model between rounds (a fish that came out flat, a cat without a tail) are within what two runs of the same setup differ by.
 
+The four comparable rounds (`detail`, `phase3-widen`, `phase2-opus`, `phase3-opus`) are drawn side by side in the [README](../README.md#rounds-compared); `python eval/compare.py` makes the sheets.
+
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 
 ## Checks at this commit

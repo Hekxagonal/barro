@@ -46,6 +46,11 @@ A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests
 - Keep rounds comparable: the same requests (`--only 1-5` so far), the same model and `--skill`, one new folder per round under `eval-runs/`. That folder is not versioned, so write the numbers of a round into `docs/status.md`.
 - To compare with an older engine, build that commit in a separate worktree and run its own copy of `eval/run.py` with `--out` pointing back here. Remove the worktree afterwards.
 - The report counts; it does not grade. Put the `view.png` of two rounds side by side and leave the shape grade to a person.
+- After every round, update the comparison in the same change:
+  1. write the round into the table of `docs/status.md`, which lists all of them;
+  2. if it has a comparable pair (same requests and `--skill`, with only the model or only the engine different), add it to `ROUNDS` and to the pairs at the end of `eval/compare.py`, replacing the round it supersedes, and run `python eval/compare.py`. It costs nothing: it only reads rounds already run;
+  3. look at both sheets (`docs/img/eval-models.png` and `docs/img/eval-phases.png`), then update the table and the conclusions under "Rounds compared" in the README. Take the numbers from `barro eval-report`, and rewrite a conclusion that no longer holds instead of adding one beside it.
+- The rounds live only on the machine that ran them. If a folder that `eval/compare.py` names is missing, keep the sheets as they are and say so; do not run a paid round to get it back.
 
 ## Rules from the plan
 
