@@ -5,7 +5,7 @@ description: Model organic shapes for 3D printing with the Barro MCP tools (eval
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server's instructions; this is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: in the description of `eval`, and the part on sculpting in the server's instructions. This is how to use it well.
 
 ## Requirements
 

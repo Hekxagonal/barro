@@ -18,11 +18,12 @@ use barro_render::{part_color_name, png, render_compare, render_grid, Mode, Rend
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use base64::Engine as _;
 use clap::Parser;
+use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler, ServiceExt};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// MCP server of Barro: an agent models organic shapes, looks at them,
@@ -42,26 +43,51 @@ struct Cli {
 }
 
 const INTRO: &str = "\
-Barro models organic shapes for 3D printing. You describe the model as named parts joined smoothly; the engine turns it into a closed, printable mesh.
+Barro models organic shapes for 3D printing from named parts joined smoothly; the engine turns them into a closed mesh. The language is in the description of `eval`; how to sculpt is at the end of this text.
 
 How to work:
-1. `eval` a script with the main masses. It answers with the parts, the size of the model and any warning.
-2. `view` to look at it: one image with four views (front, side, three-quarter, top). Look before going on. `mode: \"silhouette\"` shows proportions, `\"parts\"` shows which part is which, `\"curvature\"` shows creases and bumps.
-3. `eval` only the parts that change; everything that uses them follows. Repeat 2 and 3 from big shapes to small detail: first the masses and the silhouette, then the junctions, then the features that make the subject recognisable (a face, paws, fingers, fins), then sculpting: `bend` or `taper` a limb before joining it, and brush the joined model (`inflate` for cheeks and bellies, `pinch` for brows and ridges, `crease` for mouths and folds) instead of adding more small shapes.
-4. Review the shape before you stop. Look at the last views and name the three things that most keep the model from looking like the subject. Fix the ones `eval` can fix and `view` again: a defect you could list for the user is one to fix now, not to report.
-5. `inspect` with the height in millimetres before exporting: it finds loose pieces, walls too thin to print, parts that would print in mid-air and a model that does not stand. Fix what it lists. It only judges printing: a model with nothing to fix can still be unfinished.
-6. `export` when the views show a finished model, not only a printable one, and `inspect` has nothing to fix.
+1. `eval` the main masses. Place parts with the anchors of other parts, not with computed coordinates.
+2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`).
+3. `eval` only the parts that change. Go from big to small: masses, junctions, then what makes the subject recognisable (a face, paws, fingers, fins), then sculpting on the joined model.
+4. Review before you stop: name the three things that most keep the model from looking like the subject, fix what `eval` can fix and `view` again. A defect you could list for the user is one to fix now.
+5. `inspect` with the height in millimetres and fix what it lists. It only judges printing.
+6. `export` when the views show a finished model and `inspect` has nothing to fix.
 
-An error changes nothing in the scene: fix what it says and send again. `history` lists the revisions, compares two of them and goes back to one when a change made things worse.
+An error changes nothing in the scene. `history` compares revisions and goes back to one.
 
-Limits to tell the user about when they matter:
-- Exported files and the saved scene are written to a folder on the machine where this server runs. If you cannot read files there, give the user the path instead of promising the file.
-- The live viewer, when enabled, is a page served only to the machine where this server runs.
-- Colours, textures, rigging and animation are out of scope: the output is one solid shape.
+Tell the user when it matters: files go to a folder on the machine where this server runs (give the path if you cannot read it); the live viewer is only reachable from that machine; the output is one solid shape, without colour, texture or rig.
 
 ";
 
-#[derive(Debug, Deserialize, JsonSchema)]
+/// Claude Code cuts the instructions of a server and the description of a tool
+/// at this many characters, without telling the agent. The language reference
+/// is split between the two so that all of it arrives.
+#[cfg(test)]
+const CLIENT_LIMIT: usize = 4096;
+
+/// The reference in two pieces: the section on sculpting, and all the rest.
+fn split_spec() -> (String, String) {
+    let mut sculpting = String::new();
+    let mut language = String::new();
+    let mut inside = false;
+    for line in barro_lang::SPEC.split_inclusive('\n') {
+        if line.starts_with("## ") {
+            inside = line.trim_end() == "## Sculpting";
+        }
+        if inside {
+            sculpting.push_str(line);
+        } else {
+            language.push_str(line);
+        }
+    }
+    (sculpting, language)
+}
+
+fn instructions() -> String {
+    format!("{INTRO}{}", split_spec().0)
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct EvalParams {
     /// Script in the Barro language: one `name = expression` per line.
     script: String,
@@ -73,7 +99,7 @@ struct EvalParams {
     view: bool,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct ViewParams {
     /// Show only this part instead of the whole model.
     #[serde(default)]
@@ -86,7 +112,7 @@ struct ViewParams {
     mode: Option<String>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct InspectParams {
     /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check.
     #[serde(default)]
@@ -99,7 +125,7 @@ struct InspectParams {
     min_wall_mm: Option<f32>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct HistoryParams {
     /// "list" (default) shows the revisions; "diff" compares two; "revert" makes the scene what it was at `revision`.
     #[serde(default)]
@@ -112,7 +138,7 @@ struct HistoryParams {
     against: Option<u32>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct ExportParams {
     /// File format: "stl" or "3mf" for printing (millimetres, Z up, sitting on the bed), "glb" or "obj" for other 3D programs (Y up).
     format: String,
@@ -353,8 +379,9 @@ impl Barro {
         description = "Runs a script on the scene: defines new parts, redefines existing ones (everything that uses them follows) or removes them with `remove(name)`. All or nothing: on an error the scene does not change and the answer says what to fix. Send only the parts that change."
     )]
     async fn eval(&self, Parameters(params): Parameters<EvalParams>) -> CallToolResult {
+        let input = json!(params);
         let this = self.clone();
-        self.run("eval", move || {
+        self.run("eval", input, move || {
             let (result, announce) = {
                 let mut state = this.state.lock().unwrap_or_else(|e| e.into_inner());
                 let result = if params.replace {
@@ -403,6 +430,7 @@ impl Barro {
         annotations(read_only_hint = true)
     )]
     async fn view(&self, Parameters(params): Parameters<ViewParams>) -> CallToolResult {
+        let input = json!(params);
         let Some(revision) = self.current() else {
             return failure(EMPTY_SCENE);
         };
@@ -419,7 +447,7 @@ impl Barro {
         };
         let size = params.size.unwrap_or(384).clamp(128, 1024);
         let this = self.clone();
-        self.run("view", move || {
+        self.run("view", input, move || {
             match grid_image(&revision, params.part.as_deref(), size, mode) {
                 Ok(png) => {
                     if params.part.is_none() {
@@ -448,6 +476,7 @@ impl Barro {
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
+        let input = json!(params);
         let Some(revision) = self.current() else {
             return failure(EMPTY_SCENE);
         };
@@ -467,7 +496,7 @@ impl Barro {
             ..barro_inspect::Options::default()
         };
         let this = self.clone();
-        self.run("inspect", move || {
+        self.run("inspect", input, move || {
             let report = match measure(&revision, params.part.as_deref(), options) {
                 Ok(report) => report,
                 Err(e) => return failure(e),
@@ -494,8 +523,9 @@ impl Barro {
         description = "The revisions of the scene. \"list\" shows them with what each one changed; \"diff\" compares two (image of both at the same scale, parts that changed, size and volume); \"revert\" makes the scene what it was at a revision, as a new revision, so nothing is lost."
     )]
     async fn history(&self, Parameters(params): Parameters<HistoryParams>) -> CallToolResult {
+        let input = json!(params);
         let this = self.clone();
-        self.run("history", move || {
+        self.run("history", input, move || {
             match params.action.as_deref().map(str::trim).unwrap_or("list") {
                 "" | "list" => this.history_list(),
                 "revert" => this.history_revert(params.revision),
@@ -512,6 +542,7 @@ impl Barro {
         description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
     )]
     async fn export(&self, Parameters(params): Parameters<ExportParams>) -> CallToolResult {
+        let input = json!(params);
         let Some(revision) = self.current() else {
             return failure(EMPTY_SCENE);
         };
@@ -545,7 +576,7 @@ impl Barro {
         };
         let temporary = self.temporary;
         let unseen = params.part.is_none() && !self.was_seen(&revision);
-        self.run("export", move || {
+        self.run("export", input, move || {
             let program = match revision.program_of(params.part.as_deref()) {
                 Ok(program) => program,
                 Err(diagnostic) => return failure(describe(&diagnostic)),
@@ -596,6 +627,16 @@ impl Barro {
 }
 
 impl Barro {
+    /// The tools, with the language reference in the description of `eval`.
+    fn tools() -> ToolRouter<Self> {
+        let mut router = Self::tool_router();
+        if let Some(eval) = router.map.get_mut("eval") {
+            let what = eval.attr.description.take().unwrap_or_default();
+            eval.attr.description = Some(format!("{what}\n\n{}", split_spec().1).into());
+        }
+        router
+    }
+
     fn current(&self) -> Option<Arc<Revision>> {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.engine.current().cloned()
@@ -756,6 +797,7 @@ impl Barro {
     async fn run(
         &self,
         tool: &'static str,
+        input: serde_json::Value,
         work: impl FnOnce() -> CallToolResult + Send + 'static,
     ) -> CallToolResult {
         let started = Instant::now();
@@ -763,14 +805,15 @@ impl Barro {
             Ok(result) => result,
             Err(e) => failure(format!("internal error: {e}")),
         };
-        self.log(tool, &result, started);
+        self.log(tool, input, &result, started);
         result
     }
 
-    /// Appends one line to `session.jsonl`: what was called and how it went.
+    /// Appends one line to `session.jsonl`: what was called, with what, and how
+    /// it went.
     /// It is what the agent evaluation reads; failing to write it is not an
     /// error of the tool.
-    fn log(&self, tool: &str, result: &CallToolResult, started: Instant) {
+    fn log(&self, tool: &str, input: serde_json::Value, result: &CallToolResult, started: Instant) {
         let failed = result.is_error == Some(true);
         let first_line = result
             .content
@@ -786,6 +829,7 @@ impl Barro {
         let entry = json!({
             "at_ms": self.started.elapsed().as_millis() as u64,
             "tool": tool,
+            "input": input,
             "ok": !failed,
             "ms": started.elapsed().as_millis() as u64,
             "images": images,
@@ -801,11 +845,11 @@ impl Barro {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = Self::tools())]
 impl ServerHandler for Barro {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(format!("{INTRO}{}", barro_lang::SPEC));
+            .with_instructions(instructions());
         info.server_info.name = "barro".to_string();
         info.server_info.version = env!("CARGO_PKG_VERSION").to_string();
         info
@@ -888,4 +932,33 @@ async fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_the_agent_reads_first_fits_the_client() {
+        let length = |text: &str| text.encode_utf16().count();
+        assert!(length(&instructions()) <= CLIENT_LIMIT);
+        // Some versions of the client cut at half of it: the workflow survives.
+        assert!(length(INTRO) <= CLIENT_LIMIT / 2);
+        let mut descriptions = String::new();
+        for tool in Barro::tools().list_all() {
+            let description = tool.description.unwrap_or_default();
+            assert!(
+                length(&description) <= CLIENT_LIMIT,
+                "{}: {}",
+                tool.name,
+                length(&description)
+            );
+            descriptions.push_str(&description);
+        }
+        // Between the two, no line of the reference is missing.
+        let all = instructions() + &descriptions;
+        for line in barro_lang::SPEC.lines() {
+            assert!(all.contains(line), "{line}");
+        }
+    }
 }

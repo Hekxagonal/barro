@@ -9,7 +9,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 | 0 · Foundation and viewer | done |
 | 1 · MVP | done |
 | 2 · Feedback and quality | built; one exit criterion not checked (see below) |
-| 3 · Sculpting | built; the speed criterion is met, the shape criterion is not shown |
+| 3 · Sculpting | built; the speed criterion is met, the shape criterion is open: the rounds graded so far did not give the agent the whole language |
 | 4 · Distribution | not started |
 
 ## Open items
@@ -17,7 +17,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 ### Exit criteria
 
 - **Phase 2, a real print.** The plan asks for a figure modelled by the agent and printed without repair. Nobody has recorded doing it.
-- **Phase 3, shape score.** The plan asks for the human shape grade to rise 0.5 point over the 20 requests. The rounds below do not show it: with the same model on both engines the pictures are of the same level. Either accept phase 3 on what it does deliver, or work on making the agent refine more before grading again. This is a decision for the owner of the project.
+- **Phase 3, shape score.** The plan asks for the human shape grade to rise 0.5 point over the 20 requests. On the five requests run so far Sonnet is at 2.3 on both engines and Opus went from 3.9 to 3.4, but phase 3 ran with a good part of the language missing (see "The cut instructions"), so this does not settle it. Either accept phase 3 on what it does deliver, or work on making the agent refine more before grading again. This is a decision for the owner of the project.
 - **Phase 3, speed.** Met: the hand with five fingers renders in about 1 s in a release build (the limit is 2 s).
 
 ### Left out of phase 3
@@ -44,9 +44,25 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
 - In the exact view the floor grid is always drawn behind the model, also when the camera looks from below.
 - No rotation of parts; an operation for it is not in any phase.
-- Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. The first rounds with it (`review-sonnet`, `review-opus`) iterate and sculpt more; nobody has graded the shapes yet.
+- Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. The first rounds with it (`review-sonnet`, `review-opus`) iterate and sculpt more. The grades below do not show a better shape for Sonnet, and for Opus the gain is within the noise.
 
 ## Agent evaluation so far
+
+### The cut instructions
+
+Found on 2026-12-15 by an outside review of the project. Claude Code cuts the instructions of an MCP server at 4096 characters. Every round up to `review-opus` ran like that:
+
+| Rounds | Length | Lost |
+| --- | --- | --- |
+| `detail`, `phase2-opus` | 4886 | the last rules of the scene and the example |
+| `phase3` to `phase3-opus` | 6645 to 7454 | most of the text on brushes, the anchors, the scene and the example |
+| `review-sonnet`, `review-opus` | 7713 | the same, partly made up for by the recipes of the skill |
+
+The scripts show it: the four `phase3` rounds have no anchor at all, against 0.22 (Sonnet) and 0.54 (Opus) per line on phase 2. So the comparisons between engines below also compare a nearly whole manual with half of one, and "Sonnet barely sculpts" describes an agent that was not told how. The reference is now split between the instructions and the description of `eval`, a test keeps both inside the limit, and `session.jsonl` keeps what each call was given.
+
+Also from that review, not done yet: the proportion tables and recipes of the skill are copied number by number, and the table of the quadruped gives a thin, long-necked dog; nobody in 50 sessions asked for a silhouette, a curvature view or a single part; the recipes cover three of the five requests used, so requests 6 to 24 are the cleaner test.
+
+### Rounds on the old setup
 
 Every round ran requests 1 to 5 of `eval/requests.txt` (mushroom, fish, sitting cat, standing dog, open hand), one session per request, 60 mm tall, with `--skill`. The folders are in `eval-runs/`, which git ignores: the numbers below are the record.
 
@@ -66,7 +82,7 @@ Every session of every round exported its model.
 What the rounds say:
 
 - **The model that drives matters more than the engine.** Opus iterates two to three times as much as Sonnet and its models are clearly better, on either engine.
-- **Sculpting did not raise the shape, it shortened the work.** With Opus the pictures of phase 2 and phase 3 are of the same level; on phase 3 the hand took 19 parts instead of 34 and the dog 3 evals instead of 11, with no failed script.
+- **Sculpting did not raise the shape, it shortened the work, and the shorter work was graded lower.** With Opus on phase 3 the hand took 19 parts instead of 34 and the dog 3 evals instead of 11, with no failed script.
 - **Sonnet barely sculpts.** Over three rounds on phase 3 it used a brush in four of fifteen models, and `bend` in three. Opus used brushes in four of five (`crease` and `inflate`; never `pinch`, `bend` or `noise`).
 - **Errors found while writing the recipes of the skill, and fixed:** a stroke that started in an earlier groove was refused as not reaching the surface, and `mirror_x` warned about a groove on a part that its copy does not touch.
 - **Errors that the rounds found and that are fixed:** a negative `by` now answers with the value to write; a brush deeper than 0.4 of its radius is widened with a warning instead of refused. No round has exercised the widening yet.
@@ -76,18 +92,48 @@ The four comparable rounds (`detail`, `phase3-widen`, `phase2-opus`, `phase3-opu
 
 ### Isolated rounds
 
-A new series, not comparable with the table above: isolated sessions, the prompt without "what is left to improve", and the review of the shape in the instructions, the skill and the tools. Same five requests, 60 mm, `--skill`, engine `acff645`.
+A new series, not comparable with the table above: isolated sessions, the prompt without "what is left to improve", and the review of the shape in the instructions, the skill and the tools. Same five requests, 60 mm, `--skill`. The `review` rounds ran on `acff645`, with the instructions cut; the `manual` rounds on the next change, the first ones where the whole language reached the agent (no `truncated` in the client's log). Grades of the `manual` rounds: pending (`eval-runs/grades-3`).
 
 | Round | Model | Scripts without error | Evals per session | Lines of the final script | Models with a brush | Tokens written | USD per session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `review-sonnet` | Sonnet | 16 of 17 | 3.4 | 18.2 | 4 of 5 | 2666 | 0.09 |
 | `review-opus` | Opus | 29 of 29 | 5.8 | 30.8 | 4 of 5 | 5542 | 0.30 |
+| `manual-sonnet` | Sonnet | 10 of 10 | 2.0 | 17.6 | 4 of 5 | 2028 | 0.07 |
+| `manual-opus` | Opus | 24 of 25 | 5.0 | 28.8 | 4 of 5 | 4799 | 0.27 |
 
 For reference, on the old setup Sonnet (`phase3-widen`) sent 2.2 evals and wrote 14.8 lines with a brush in 2 of 5 models, and Opus (`phase3-opus`) sent 4.4 and wrote 19.8 with a brush in 4 of 5. Isolation, prompt and instructions changed together, so the rounds do not say which one did it.
 
 - **The recipes are used.** Hind legs with a hock, mouths, toes, knuckles and nails showed up in both rounds.
 - **The review asked by `inspect` changes little.** It appeared in eight of ten sessions and only one (the mushroom of Sonnet) evaluated anything after it. Most of the gain seems to come from the instructions and the skill.
 - **The warning of `export` works, late.** The one session that got it looked at the model after exporting. Opus looked at the last revision before exporting in every session.
+
+### Grades
+
+Graded blind by the owner of the project on 2026-12-15 (`eval-runs/grades-1`), 1 to 5, five requests per round. Some of the new models had been described to the grader before.
+
+| Round | Shape | Smoothness | Shape by request (mushroom, fish, cat, dog, hand) |
+| --- | --- | --- | --- |
+| `phase3-widen` (Sonnet, before the review) | 2.40 | 2.60 | 2, 2, 4, 2, 2 |
+| `review-sonnet` | 2.20 | 2.60 | 2, 3, 2, 2, 2 |
+| `phase3-opus` (Opus, before the review) | 3.20 | 3.00 | 4, 4, 3, 2, 3 |
+| `review-opus` | 3.60 | 3.60 | 2.5, 3, 4.5, 4, 4 |
+
+- **Opus is graded about 1.1 above Sonnet** (3.4 against 2.3 over both setups), higher or equal in nine of ten pairs.
+- **More evals and more detail did not raise the shape of Sonnet** (-0.2).
+- **For Opus the mean rose 0.4, but one request moves by up to 2 points either way** (from -1.5 on the mushroom to +2 on the dog). With that spread five requests cannot show a difference of 0.5, and twenty with one session each would only just hint at it.
+
+A second sheet (`eval-runs/grades-2`, same day) put the two engines side by side, with the rounds of the old setup:
+
+| Round | Shape | Smoothness | Shape by request (mushroom, fish, cat, dog, hand) |
+| --- | --- | --- | --- |
+| `detail` (Sonnet, phase 2) | 2.30 | 2.70 | 2, 2, 3.5, 2, 2 |
+| `phase3-widen` (Sonnet, phase 3) | 2.30 | 2.40 | 2, 2, 3.5, 2, 2 |
+| `phase2-opus` | 3.90 | 3.90 | 4, 3.5, 4, 3.5, 4.5 |
+| `phase3-opus` | 3.40 | 3.50 | 4, 4, 4, 2, 3 |
+
+- **Phase 3 did not raise the grade with either model.** For Sonnet every request got the same shape grade on both engines. For Opus the loss is all in the dog and the hand (-1.5 each), the two requests where it did far less work on phase 3 (3 evals instead of 11, 19 lines instead of 34).
+- **The grades can be trusted more than the rounds.** Ten models were on both sheets: eight got the same shape grade and the mean difference was 0.15. The spread comes from the sessions, not from the grader.
+- **With the review, Opus recovered the dog and the hand** (4 and 4 in `review-opus`), which puts that round at 3.6, about the level of phase 2 (3.9, on another setup and another sheet).
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 

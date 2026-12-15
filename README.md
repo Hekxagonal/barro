@@ -58,7 +58,7 @@ cargo build --release -p barro-mcp
 claude mcp add barro -- /path/to/barro/target/release/barro-mcp --viewer
 ```
 
-The server carries the language reference in its instructions, so the agent needs nothing else. Ask for a shape and a height.
+The server carries the language reference in its instructions and in the description of `eval`, so the agent needs nothing else. Ask for a shape and a height.
 
 - `eval` runs a script on the scene. Errors say the line, the part and how to fix, and change nothing.
 - `view` returns one image with the four views; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
@@ -183,8 +183,9 @@ Four rounds so far are comparable: the same five requests, one session each, dri
 | `phase3-opus` | Opus | phase 3 (`d70b632`) | 22 of 22 | 4.4 | 0.49 |
 
 - **The model weighs more than the engine.** Opus sends 2 to 2.5 times as many scripts as Sonnet, adds more detail and costs about three times as much, on either engine.
-- **Phase 3 shortened the work; it did not visibly raise the shape.** With Opus the script of the hand went from 34 lines to 19 and the dog from 11 evals to 3, with pictures of the same level.
-- **Nobody has graded the shapes yet.** The counts measure the work of the agent, not the quality of the model, and one session per request is a small sample.
+- **Phase 3 shortened the work; it did not visibly raise the shape.** With Opus the script of the hand went from 34 lines to 19 and the dog from 11 evals to 3, and the shorter work was graded lower.
+- **Graded blind by one person, from 1 to 5, the mean shape was:** Sonnet 2.3 on both engines, Opus 3.9 on phase 2 and 3.4 on phase 3. One session per request is a small sample.
+- **These rounds do not settle what phase 3 is worth.** The client cut the server's instructions at 4096 characters: phase 2 lost only the final example and a few rules, phase 3 lost most of the text on brushes and all of the anchors. This is fixed since; [docs/status.md](docs/status.md) has the details and the newer rounds.
 
 Both sheets show the same four rounds, paired in two ways. Compare inside a pair: across pairs two things change at once.
 

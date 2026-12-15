@@ -40,7 +40,7 @@ impl Client {
         );
         assert_eq!(init["serverInfo"]["name"], "barro");
         let instructions = init["instructions"].as_str().unwrap();
-        assert!(instructions.contains("# Barro language") && instructions.contains("mirror_x"));
+        assert!(instructions.contains("How to work") && instructions.contains("## Sculpting"));
         client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         client
     }
@@ -101,6 +101,17 @@ fn an_agent_can_model_look_and_export() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
+    let eval = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "eval")
+        .unwrap();
+    let description = eval["description"].as_str().unwrap();
+    assert!(
+        description.contains("# Barro language") && description.contains("## Anchors"),
+        "{description}"
+    );
     assert_eq!(names, ["eval", "export", "history", "inspect", "view"]);
 
     let (error, text, _) = client.call("view", json!({}));
@@ -247,6 +258,10 @@ fn an_agent_can_model_look_and_export() {
         .collect();
     let evals: Vec<&Value> = entries.iter().filter(|e| e["tool"] == "eval").collect();
     assert_eq!(evals.len(), 4);
+    assert!(evals[0]["input"]["script"]
+        .as_str()
+        .unwrap()
+        .contains("a.topp"));
     assert_eq!(evals.iter().filter(|e| e["ok"] == true).count(), 3);
     let looks = entries.iter().filter(|e| e["images"] != 0).count();
     assert!(looks >= 3, "every image the agent got is counted: {log}");
