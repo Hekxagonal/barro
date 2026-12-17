@@ -45,6 +45,8 @@ struct Cli {
 const INTRO: &str = "\
 Barro models organic shapes for 3D printing from named parts joined smoothly; the engine turns them into a closed mesh. The language is in the description of `eval`; how to sculpt is at the end of this text.
 
+Model a cartoon unless the user asks for a realistic figure: big head, short soft body, thick limbs, few clear features.
+
 How to work:
 1. `eval` the main masses. Place parts with the anchors of other parts, not with computed coordinates.
 2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`).

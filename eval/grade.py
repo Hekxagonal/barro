@@ -6,7 +6,7 @@
 
 `sheet` draws the same request of every round side by side, under the letters
 A, B, ... in an order that changes from row to row, and writes an empty
-`grades.csv`. Fill in shape and smoothness from 1 to 5, then `score` opens the
+`grades.csv`. Fill in shape and finish from 1 to 5, as `rubric.md` says, then `score` opens the
 key and gives the mean of each round. Do not open `key.json` before grading.
 
 It reads rounds already run and starts no model session. Needs Pillow.
@@ -17,10 +17,12 @@ import csv
 import json
 import pathlib
 import random
+import shutil
 import sys
 
 ROWS_PER_SHEET = 5
-MARKS = ("shape", "smoothness")
+MARKS = ("shape", "finish")
+RUBRIC = pathlib.Path(__file__).resolve().parent / "rubric.md"
 
 
 def sheet(args) -> None:
@@ -70,7 +72,8 @@ def sheet(args) -> None:
         writer.writerow(["request", "picture", *MARKS])
         for request in requests:
             writer.writerows([request, letter, "", ""] for letter in key[request])
-    print(f"fill in {args.out / 'grades.csv'} (1 to 5), then: python eval/grade.py score {args.out}")
+    shutil.copy(RUBRIC, args.out)
+    print(f"read {args.out / 'rubric.md'}, fill in {args.out / 'grades.csv'} (1 to 5), then: python eval/grade.py score {args.out}")
 
 
 def score(args) -> None:
@@ -80,27 +83,30 @@ def score(args) -> None:
     delimiter = ";" if ";" in text.splitlines()[0] else ","
     grades: dict[str, dict[str, list[float]]] = {}
     expected = {(request, letter) for request, letters in key.items() for letter in letters}
-    for number, row in enumerate(csv.DictReader(text.splitlines(), delimiter=delimiter), 2):
+    rows = csv.DictReader(text.splitlines(), delimiter=delimiter)
+    # Sheets made before the rubric call the second grade `smoothness`.
+    marks_read = [name for name in rows.fieldnames or [] if name not in ("request", "picture")]
+    for number, row in enumerate(rows, 2):
         place = (row["request"], row["picture"])
         if place not in expected:
             sys.exit(f"error: line {number} of grades.csv: {place[0]} {place[1]} is not on the sheets, or is there twice")
         expected.remove(place)
-        for mark in MARKS:
+        for mark in marks_read:
             try:
                 value = float((row[mark] or "").replace(",", "."))
             except ValueError:
                 value = 0.0
             if not 1 <= value <= 5:
                 sys.exit(f"error: line {number} of grades.csv: {mark} must be a number from 1 to 5, got `{row[mark]}`")
-            grades.setdefault(key[place[0]][place[1]], {m: [] for m in MARKS})[mark].append(value)
+            grades.setdefault(key[place[0]][place[1]], {m: [] for m in marks_read})[mark].append(value)
     if expected:
         sys.exit(f"error: grades.csv has no line for {', '.join(' '.join(p) for p in sorted(expected))}")
 
-    print(f"{'round':<24}{'shape':>8}{'smoothness':>12}{'requests':>10}")
+    print(f"{'round':<24}" + "".join(f"{m:>12}" for m in marks_read) + f"{'requests':>10}")
     for folder in sorted(grades):
         marks = grades[folder]
-        means = [sum(marks[m]) / len(marks[m]) for m in MARKS]
-        print(f"{pathlib.Path(folder).name:<24}{means[0]:>8.2f}{means[1]:>12.2f}{len(marks['shape']):>10}")
+        means = "".join(f"{sum(marks[m]) / len(marks[m]):>12.2f}" for m in marks_read)
+        print(f"{pathlib.Path(folder).name:<24}{means}{len(marks[marks_read[0]]):>10}")
 
 
 def main() -> None:

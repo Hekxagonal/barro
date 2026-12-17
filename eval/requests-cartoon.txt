@@ -1,0 +1,12 @@
+# The cartoon test: few requests, each one for something the engine must do well.
+# All four have to pass before the last one is tried. Keep the list fixed.
+# round and soft
+a mouse
+# round and soft, with long ears
+a rabbit
+# round and firm, with detail and thin shapes
+a fish
+# cuts and a cylinder
+a mushroom
+# only after the four above pass
+a mud monster

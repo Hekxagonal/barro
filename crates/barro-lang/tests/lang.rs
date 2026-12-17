@@ -439,15 +439,9 @@ rock = sphere(at: (3, 0, 0), r: 1)
 #[test]
 fn the_recipes_of_the_skill_build_without_a_warning() {
     let skill = include_str!("../../../skills/barro/SKILL.md");
-    let recipes = skill
-        .split("## Recipes for detail")
-        .nth(1)
-        .unwrap()
-        .split("\n## ")
-        .next()
-        .unwrap();
-    let scripts: Vec<&str> = recipes.split("```").skip(1).step_by(2).collect();
-    assert_eq!(scripts.len(), 3);
+    // Every code block of the skill is a scene: cartoon recipes, then realistic ones.
+    let scripts: Vec<&str> = skill.split("```").skip(1).step_by(2).collect();
+    assert_eq!(scripts.len(), 5);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");

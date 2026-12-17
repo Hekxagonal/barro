@@ -62,6 +62,8 @@ def main() -> int:
     parser.add_argument("--model", default="sonnet", help="model of the sessions (default: sonnet)")
     parser.add_argument("--height", default=60, type=int, help="print height asked for, in mm (default: 60)")
     parser.add_argument("--only", help="requests to run, by number: 3 or 1-5 or 2,7,9")
+    parser.add_argument("--requests", type=pathlib.Path, default=ROOT / "eval" / "requests.txt",
+                        help="file with one request per line (default: eval/requests.txt)")
     parser.add_argument("--budget", default=2.0, type=float, help="most to spend on one session, in USD (default: 2)")
     parser.add_argument("--skill", nargs="?", type=pathlib.Path, const=ROOT / "skills" / "barro" / "SKILL.md",
                         help="give the sessions a skill as extra instructions (default: skills/barro/SKILL.md)")
@@ -72,7 +74,7 @@ def main() -> int:
     # What a failed session says may not fit the code page of the console.
     sys.stdout.reconfigure(errors="replace")
 
-    lines = (ROOT / "eval" / "requests.txt").read_text(encoding="utf-8").splitlines()
+    lines = args.requests.read_text(encoding="utf-8").splitlines()
     requests = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
     server, cli = binary("barro-mcp", args.bin), binary("barro", args.bin)
     out = args.out.resolve()

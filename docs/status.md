@@ -9,7 +9,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 | 0 · Foundation and viewer | done |
 | 1 · MVP | done |
 | 2 · Feedback and quality | built; one exit criterion not checked (see below) |
-| 3 · Sculpting | built; the speed criterion is met, the shape criterion is open: the rounds graded so far did not give the agent the whole language |
+| 3 · Sculpting | built; the speed criterion is met, the shape criterion is not, on the five requests graded |
 | 4 · Distribution | not started |
 
 ## Open items
@@ -17,7 +17,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 ### Exit criteria
 
 - **Phase 2, a real print.** The plan asks for a figure modelled by the agent and printed without repair. Nobody has recorded doing it.
-- **Phase 3, shape score.** The plan asks for the human shape grade to rise 0.5 point over the 20 requests. On the five requests run so far Sonnet is at 2.3 on both engines and Opus went from 3.9 to 3.4, but phase 3 ran with a good part of the language missing (see "The cut instructions"), so this does not settle it. Either accept phase 3 on what it does deliver, or work on making the agent refine more before grading again. This is a decision for the owner of the project.
+- **Phase 3, shape score.** The plan asks for the human shape grade to rise 0.5 point over the 20 requests. On the five requests run so far Sonnet is at 2.3 on both engines and Opus went from 3.9 to 3.4, but phase 3 ran with a good part of the language missing (see "The cut instructions"). With all of it delivered the grades are the same: 2.4 and 3.4. Nothing so far suggests the criterion would be met on the whole list. Either accept phase 3 on what it does deliver, or work on making the agent refine more before grading again. This is a decision for the owner of the project.
 - **Phase 3, speed.** Met: the hand with five fingers renders in about 1 s in a release build (the limit is 2 s).
 
 ### Left out of phase 3
@@ -92,7 +92,7 @@ The four comparable rounds (`detail`, `phase3-widen`, `phase2-opus`, `phase3-opu
 
 ### Isolated rounds
 
-A new series, not comparable with the table above: isolated sessions, the prompt without "what is left to improve", and the review of the shape in the instructions, the skill and the tools. Same five requests, 60 mm, `--skill`. The `review` rounds ran on `acff645`, with the instructions cut; the `manual` rounds on the next change, the first ones where the whole language reached the agent (no `truncated` in the client's log). Grades of the `manual` rounds: pending (`eval-runs/grades-3`).
+A new series, not comparable with the table above: isolated sessions, the prompt without "what is left to improve", and the review of the shape in the instructions, the skill and the tools. Same five requests, 60 mm, `--skill`. The `review` rounds ran on `acff645`, with the instructions cut; the `manual` rounds on the next change, the first ones where the whole language reached the agent (no `truncated` in the client's log).
 
 | Round | Model | Scripts without error | Evals per session | Lines of the final script | Models with a brush | Tokens written | USD per session |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -132,8 +132,51 @@ A second sheet (`eval-runs/grades-2`, same day) put the two engines side by side
 | `phase3-opus` | 3.40 | 3.50 | 4, 4, 4, 2, 3 |
 
 - **Phase 3 did not raise the grade with either model.** For Sonnet every request got the same shape grade on both engines. For Opus the loss is all in the dog and the hand (-1.5 each), the two requests where it did far less work on phase 3 (3 evals instead of 11, 19 lines instead of 34).
-- **The grades can be trusted more than the rounds.** Ten models were on both sheets: eight got the same shape grade and the mean difference was 0.15. The spread comes from the sessions, not from the grader.
+- **Repeated grades agreed on this sheet.** Ten models were on both sheets: eight got the same shape grade and the mean difference was 0.15. The third sheet did not repeat that.
 - **With the review, Opus recovered the dog and the hand** (4 and 4 in `review-opus`), which puts that round at 3.6, about the level of phase 2 (3.9, on another setup and another sheet).
+
+A third sheet (`eval-runs/grades-3`, same day) measured the delivery of the whole language:
+
+| Round | Shape | Smoothness | Shape by request (mushroom, fish, cat, dog, hand) |
+| --- | --- | --- | --- |
+| `review-sonnet` (instructions cut) | 2.20 | 2.40 | 2, 2, 2, 3, 2 |
+| `manual-sonnet` (whole) | 2.40 | 2.40 | 3, 3, 3, 2, 1 |
+| `review-opus` (instructions cut) | 3.40 | 3.40 | 4, 3.5, 3.5, 2, 4 |
+| `manual-opus` (whole) | 3.40 | 3.20 | 4, 3, 3, 3, 4 |
+
+- **The whole language did not raise the grade** (+0.2 for Sonnet, 0.0 for Opus, with a standard error of 0.5 and 0.3). Anchors went up (0.32 to 0.52 a line with Sonnet, 0.79 to 0.90 with Opus), the shapes did not. The cut was a real defect, but not what held the shape back.
+- **The same picture can get another grade.** Ten models had been on the first sheet: their shape grade moved by 0.7 on average, and the dog of `review-opus` went from 4 to 2. Do not read anything into one request, including what is said above about the dog and the hand.
+- **What holds over the three sheets is the model:** Sonnet stays between 2.2 and 2.4 and Opus between 3.2 and 3.9, whatever was changed in the engine, the instructions or the delivery.
+
+#### Next: cartoon as the target
+
+Decided on 2026-12-15: the figures aim at a cartoon style, and realism is left for later tests. No round has run with this yet. The skill now opens with the style, has new proportions (big head, short thick limbs) and recipes in that style: a sitting bear cub, a standing lamb, fins. The old table of the quadruped, which gave a thin long-necked dog, is gone; the human table, the finger and the hind leg stay under "Realistic, only when asked". The server's instructions name the style too, for agents without the skill.
+
+The recipes are subjects outside `eval/requests.txt`, but the table of four-legged animals and the notes on fish, mushrooms and hands speak to requests 1 to 5: read a gain there with that in mind.
+
+The test is `eval/requests-cartoon.txt`, chosen for what each subject asks of the engine: a mouse and a rabbit (round and soft), a fish (round and firm, detail, thin shapes) and a mushroom (cuts and a cylinder). When all four pass, the next one is a mud monster. Working bar for passing, on the scale of `eval/rubric.md`: 4 or more in shape and in finish from the person who grades.
+
+#### A second grader
+
+A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.
+
+| Round | Shape, person | Shape, model |
+| --- | --- | --- |
+| `detail` (Sonnet, phase 2) | 2.30 | 2.90 |
+| `phase3-widen` (Sonnet) | 2.35 | 2.90 |
+| `review-sonnet` | 2.20 | 2.90 |
+| `manual-sonnet` | 2.40 | 2.80 |
+| `phase2-opus` | 3.90 | 4.10 |
+| `phase3-opus` | 3.30 | 3.60 |
+| `review-opus` | 3.50 | 4.00 |
+| `manual-opus` | 3.40 | 4.20 |
+
+- **Shape: the two agree.** Correlation 0.79; of the pairs of one request that both rank, they order 88 of 105 the same way. The model grades 0.5 higher on average. Agreement is weak on the cat (0.2) and fair on the fish (0.5).
+- **Smoothness: they do not** (0.23). The scale never said what it meant: the person was unsure whether a rigid shape should lose points, and whether to expect a cartoon or a realistic animal. Do not use these smoothness grades. `eval/rubric.md` now defines both grades (`finish` takes the place of smoothness, and the target is a cartoon); grades from here on are a new series.
+- **Both put Opus 1.1 to 1.2 above Sonnet, and both see no change in Sonnet** over four setups.
+- **Both put `phase3-opus` about 0.5 below `phase2-opus`.** The model sees that loss undone in the later rounds; the person does not.
+- It recognised the repeated pictures, so its repeats say nothing about how steady it is, and it is of the same family as the models it grades. It can screen rounds for shape; the person's grade decides.
+- Flaws it named most: parts that look stuck on (thighs, side fins, base of the thumb), pinches where fins and tails join, bare primitives (disc tails, cone eyes, oval caps, cylinder wrists), ears of the wrong animal.
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 
