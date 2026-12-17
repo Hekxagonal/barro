@@ -50,6 +50,14 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
   return min(a, b) - h * h * h * k / 6.0;
 }
 
+// A fillet for a positive `k`, a groove for a negative one: `ops::join`.
+fn join(a: f32, b: f32, k: f32) -> f32 {
+  if (k < 0.0) {
+    return 2.0 * min(a, b) - smin(a, b, -k);
+  }
+  return smin(a, b, k);
+}
+
 // How much of the other side of a blend shows: 0 away from the fillet, 1/2
 // in its middle.
 fn share(k: f32, gap: f32) -> f32 {
@@ -76,8 +84,8 @@ fn spot(p: vec3f, at: vec3f, radius: f32, mirrored: bool) -> f32 {
 
 // The fillet at `p` of a blend with one for each point, the same as
 // `Curve::at` in `fillet.rs`.
-// a: first record, count, base, rounding.
-fn fillet(p: vec3f, a: vec4f, low: f32, high: f32) -> f32 {
+// a: first record, count, base, rounding; b: the limits and their softness.
+fn fillet(p: vec3f, a: vec4f, b: vec4f) -> f32 {
   var k = a.z;
   let first = i32(a.x);
   for (var j = first; j < first + i32(a.y); j++) {
@@ -85,8 +93,8 @@ fn fillet(p: vec3f, a: vec4f, low: f32, high: f32) -> f32 {
     let away = p - pin.xyz;
     k += pin.w * sqrt(dot(away, away) + a.w);
   }
-  k = smin(k, 1.2 * high, 0.2 * high);
-  return -smin(-k, 0.0, low);
+  k = smin(k, b.z, b.w);
+  return -smin(-k, -b.x, b.y);
 }
 
 // Two spheres and the cone tangent to both.
@@ -235,12 +243,12 @@ fn map(start: vec3f, band: f32) -> vec4f {
           k *= spot(p, a.xyz, a.w, h.w > 0.5);
         } else if (code == 18) {
           if (other.w - near.w < k) {
-            k = fillet(p, a, b.x, b.y);
+            k = fillet(p, a, b);
           } else {
             k = 0.0;
           }
         }
-        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), smin(x.w, y.w, k));
+        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), join(x.w, y.w, k));
       }
       case 6 {
         let y = stack[top - 1];

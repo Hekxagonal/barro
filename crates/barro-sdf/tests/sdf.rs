@@ -950,3 +950,105 @@ fn a_fillet_per_point_keeps_the_ray_steps_safe() {
         }
     }
 }
+
+use barro_sdf::{bond, join, Soft};
+
+fn two_balls(k: f32) -> Node {
+    Node::blend(
+        Node::sphere(Vec3::new(-0.45, 0.0, 0.0), 0.6, 0),
+        Node::sphere(Vec3::new(0.45, 0.0, 0.0), 0.5, 1),
+        k,
+    )
+}
+
+#[test]
+fn a_groove_is_the_fillet_turned_inward() {
+    for (a, b) in [(0.0, 0.0), (0.1, 0.03), (-0.2, -0.15), (0.3, -0.1)] {
+        let (out, hard, inward) = (join(a, b, 0.2), join(a, b, 0.0), join(a, b, -0.2));
+        assert!((inward - hard - (hard - out)).abs() < 1e-6);
+        assert!(inward >= hard && inward <= hard + 0.2 / 6.0 + 1e-6);
+    }
+    // It only takes off: the box is the one of the hard union.
+    assert_eq!(two_balls(-0.3).bounds(), two_balls(0.0).bounds());
+}
+
+#[test]
+fn a_groove_cuts_the_parts_apart_when_it_is_wide_enough() {
+    let (a, b) = (
+        Program::compile(&Node::sphere(Vec3::new(-0.45, 0.0, 0.0), 0.6, 0)),
+        Program::compile(&Node::sphere(Vec3::new(0.45, 0.0, 0.0), 0.5, 1)),
+    );
+    // The balls overlap by 0.2, so half of it, 0.1, is the deepest place:
+    // a sixth of `k` reaches it at 0.6.
+    let bond = |k: f32| bond(&a, &b, k, &Soft::Everywhere);
+    assert!((bond(0.0) - 0.1).abs() < 1e-3, "{}", bond(0.0));
+    assert!(bond(-0.59) > 0.0 && bond(-0.61) < 0.0);
+    assert!((bond(0.5) - bond(0.0)).abs() < 1e-6);
+    // The same in the field: along the way from ball to ball.
+    let solid = |k: f32| {
+        let program = Program::compile(&two_balls(k));
+        (0..=400).all(|i| program.eval(Vec3A::new(-0.45 + 0.9 * i as f32 / 400.0, 0.0, 0.0)) < 0.0)
+    };
+    assert!(solid(-0.59) && !solid(-0.61));
+}
+
+/// A fillet on one side and a groove on the other, with a sweep in it.
+fn grooved() -> Node {
+    let points = vec![
+        (Vec3::new(0.0, 0.05, 0.2), 0.5),
+        (Vec3::new(0.0, -0.95, 0.2), -0.3),
+    ];
+    let both = drop(|a, b| Node::blend_points(a, b, points.clone()));
+    let tail = Node::sweep(
+        vec![
+            (Vec3::new(0.8, 0.6, -0.5), 0.25),
+            (Vec3::new(1.6, 1.0, -0.4), 0.15),
+        ],
+        2,
+    );
+    Node::blend(both, tail, -0.3)
+}
+
+#[test]
+fn a_fillet_can_turn_into_a_groove_around_a_junction() {
+    let points = vec![(Vec3::Y * 0.5, 0.6), (Vec3::NEG_Y * 0.5, -0.4)];
+    let node = |points: Vec<_>| {
+        let ball = || Node::sphere(Vec3::ZERO, 0.5, 0);
+        Program::compile(&Node::blend_points(ball(), ball(), points))
+    };
+    let (one, both) = (
+        Program::compile(&Node::sphere(Vec3::ZERO, 0.5, 0)),
+        node(points),
+    );
+    let width = |p: Vec3A| 6.0 * (one.eval(p) - both.eval(p));
+    assert!((width(Vec3A::Y * 0.5) - 0.6).abs() < 1e-4);
+    assert!((width(Vec3A::NEG_Y * 0.5) + 0.4).abs() < 1e-4);
+    assert!((width(Vec3A::X * 0.5) - 0.1).abs() < 1e-3);
+    for p in scattered(3000, 4.0) {
+        let k = width(p);
+        assert!(k < 1.2 * 0.6 + 1e-4 && k > -1.2 * 0.4 - 1e-4, "{k} at {p}");
+    }
+}
+
+#[test]
+fn a_groove_keeps_the_promises_of_the_field() {
+    let program = Program::compile(&grooved());
+    let (scale, moved, band) = (program.step_scale(), program.moved(), 0.1);
+    assert!(moved > 0.1 && moved < 0.12, "{moved}");
+    for p in scattered(20000, 2.0) {
+        let (exact, near) = (program.eval(p), program.eval_near(p, band));
+        if exact.abs() < band {
+            assert_eq!(exact, near, "at {p}");
+        } else {
+            assert_eq!(exact < 0.0, near < 0.0, "at {p}");
+        }
+        let safe = (exact - 2.0 * moved) * scale;
+        if safe > 0.0 {
+            for q in scattered(6, 1.0) {
+                assert!(program.eval(p + q.normalize_or_zero() * safe) > 0.0);
+            }
+        }
+    }
+    let code = program.bytecode();
+    assert!(code.ops.chunks(16).any(|op| op[0] == 5.0 && op[2] == -0.3));
+}

@@ -14,10 +14,10 @@ mod ops;
 mod program;
 
 pub use aabb::Aabb;
-pub use fillet::fillet_fade;
+pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
-pub use ops::{ellipsoid, noise, smax, smin, sphere};
+pub use ops::{ellipsoid, join, noise, smax, smin, sphere};
 pub use program::{Bytecode, Program, Sample, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
@@ -80,8 +80,9 @@ pub enum Node {
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
-    /// hard union. `soft` says where the fillet is; when it changes from place
-    /// to place, `k` is the widest it can get.
+    /// hard union, and a negative one turns the fillet into the shapes, a
+    /// groove between the two. `soft` says where it is; when it changes from
+    /// place to place, `k` is the widest it can get either way.
     Blend {
         a: Box<Node>,
         b: Box<Node>,
@@ -331,7 +332,7 @@ impl Node {
     /// A union that is smooth at `spot` and hard elsewhere. `k` must not be
     /// above the radius of the spot.
     pub fn blend_at(a: Node, b: Node, k: f32, spot: Spot) -> Self {
-        debug_assert!(spot.r > 0.0 && k <= spot.r);
+        debug_assert!(spot.r > 0.0 && k.abs() <= spot.r);
         Node::Blend {
             a: Box::new(a),
             b: Box::new(b),
@@ -345,7 +346,7 @@ impl Node {
     /// with a [`fillet_fade`] of 1 at most.
     pub fn blend_points(a: Node, b: Node, points: Vec<(Vec3, f32)>) -> Self {
         debug_assert!((2..=16).contains(&points.len()));
-        let widest = points.iter().fold(0.0f32, |k, p| k.max(p.1));
+        let widest = points.iter().fold(0.0f32, |k, p| k.max(p.1.abs()));
         Node::Blend {
             a: Box::new(a),
             b: Box::new(b),
@@ -427,8 +428,17 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
-            // The fillet of a smooth union bulges at most k/6 beyond the hard union.
-            Node::Blend { a, b, k, .. } => a.bounds().union(&b.bounds()).expanded(k / 6.0),
+            // The fillet of a smooth union bulges at most k/6 beyond the hard
+            // union; a groove only takes off.
+            Node::Blend { a, b, k, soft } => {
+                let widest = match soft {
+                    Soft::Points(points) => {
+                        fillet::REACH * points.iter().fold(0.0f32, |k, p| k.max(p.1))
+                    }
+                    _ => k.max(0.0),
+                };
+                a.bounds().union(&b.bounds()).expanded(widest / 6.0)
+            }
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();

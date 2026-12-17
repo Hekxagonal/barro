@@ -43,6 +43,20 @@ pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * h * k / 6.0
 }
 
+/// The union of two distances with a curve of width `k` where they meet: a
+/// fillet ([`smin`]) when `k` is positive, the same curve turned into the
+/// shapes when it is negative, which leaves a groove between them. A groove
+/// takes off `-k / 6` at most.
+#[inline]
+pub fn join(a: f32, b: f32, k: f32) -> f32 {
+    if k < 0.0 {
+        let hard = a.min(b);
+        2.0 * hard - smin(a, b, -k)
+    } else {
+        smin(a, b, k)
+    }
+}
+
 /// How much of a fillet there is at `p`, from 0 to 1: whole up to half of
 /// `radius` from `at`, none from `radius` on. `mirrored` adds the same place on
 /// the other side of X.

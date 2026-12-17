@@ -795,3 +795,81 @@ figure = {join}"
         assert!(found[0].message.contains(says), "{join}: {found:#?}");
     }
 }
+
+#[test]
+fn a_junction_can_curve_inward() {
+    let scene = |join: &str| {
+        format!(
+            "a = sphere(at: (-0.45, 0, 0), r: 0.6)
+b = sphere(at: (0.45, 0, 0), r: 0.5)
+arm = capsule(from: (0.8, 0.3, 0), to: (1.4, 0.9, 0), radius: 0.2)
+figure = {join}"
+        )
+    };
+    let told = |join: &str| {
+        let m = model(&scene(join));
+        let program = Program::compile(m.root.as_ref().unwrap());
+        let about = |w: &&barro_lang::Diagnostic| w.message.contains("part") && w.part.is_some();
+        let said = m.warnings.iter().find(about);
+        (
+            program,
+            said.map(|w| format!("{} {}", w.message, w.help.clone().unwrap())),
+        )
+    };
+    // Above the junction, where a fillet fills and a groove digs.
+    let seam = Vec3A::new(0.06, 0.32, 0.0);
+    let (hard, _) = told("blend(a, b, k: 0)");
+    let (filled, _) = told("blend(a, b, k: 0.3)");
+    let (dug, said) = told("blend(a, b, k: 0.3, inward)");
+    assert_eq!(said, None);
+    assert!(dug.eval(seam) > hard.eval(seam) + 0.02);
+    assert!(filled.eval(seam) < hard.eval(seam) - 0.02);
+    let (piped, _) = told("a |> blend(b, inward, k: 0.3)");
+    assert_eq!(piped.eval(seam), dug.eval(seam));
+
+    // The parts overlap by 0.2: they come apart at 0.6.
+    for holds in [
+        "blend(a, b, k: 0.58, inward)",
+        "blend(a, b, inward)",
+        "blend(a, b, k: 0.3, at: (0, 0.4, 0), r: 0.4, inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.5), ((0, -0.4, 0), 0.5, inward)])",
+    ] {
+        assert_eq!(told(holds).1, None, "{holds}");
+    }
+    for cut in [
+        "blend(a, b, k: 0.62, inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.7), ((0, -0.4, 0), 0.8)], inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.7, inward), ((0, -0.4, 0), 0.8, inward)])",
+    ] {
+        let said = told(cut).1.unwrap();
+        assert!(said.contains("cuts the parts apart"), "{said}");
+        assert!(said.contains("`k` of 0.5"), "{said}");
+        assert!(said.contains("is that what you want?"), "{said}");
+    }
+    let said = told("blend(a, arm, k: 0.1, inward)").1.unwrap();
+    assert!(said.contains("do not overlap"), "{said}");
+
+    for (join, says) in [
+        ("blend(a, b, k: -0.3)", "`k` cannot be negative"),
+        ("blend(a, b, k: -0.3, inward)", "`k` cannot be negative"),
+        (
+            "blend(a, b, k[(a.top, 0.3), (a.bottom, -0.3)])",
+            "`k` cannot be negative",
+        ),
+        ("carve(a, b, k: 0.1, inward)", "only goes in a `blend`"),
+        (
+            "blend(a, b, k[((0, 0.1, 0), 1), ((0, 0, 0), 0.2, inward)])",
+            "from 1 to 0.2 inward in too short",
+        ),
+        (
+            "blend(a, b, k[(a.top, 0.3, up), (a.bottom, 0.3)])",
+            "is a point and its fillet",
+        ),
+    ] {
+        let found = errors(&scene(join));
+        assert!(found[0].message.contains(says), "{join}: {found:#?}");
+    }
+    assert!(errors("inward = sphere(r: 1)")[0]
+        .message
+        .contains("cannot name a part"));
+}

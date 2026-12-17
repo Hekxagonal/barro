@@ -1,17 +1,20 @@
 //! A fillet that is not the same all around a junction: its width is given at
-//! a few places and changes evenly between them.
+//! a few places and changes evenly between them. A negative width is a groove:
+//! see [`crate::ops::join`].
 
 use glam::{Vec3, Vec3A};
 
-use crate::ops::{smax, smin};
+use crate::ops::{smax, smin, spot};
+use crate::{Aabb, Program, Soft};
 
 /// How far past the widest of the given fillets one can get between points,
 /// as a multiple of it.
 pub(crate) const REACH: f32 = 1.2;
 
 /// The width of the fillet at any place: a sum of one smooth cone per point,
-/// `base + sum(weight * sqrt(distance^2 + round))`, kept between zero and
-/// [`REACH`] times the widest. It is exactly the given width at each point.
+/// `base + sum(weight * sqrt(distance^2 + round))`, kept between zero, or
+/// [`REACH`] times the widest groove, and [`REACH`] times the widest fillet. It
+/// is exactly the given width at each point.
 ///
 /// An average weighted by distance is simpler, but goes flat around each point
 /// and leaves a wavy edge between them.
@@ -28,9 +31,11 @@ pub(crate) struct Curve {
     pub base: f32,
     /// Square of how rounded the tip of each cone is.
     pub round: f32,
-    /// Narrowest and widest of the given fillets.
-    pub low: f32,
-    pub high: f32,
+    /// The limits, and how far before each one the width starts to bend.
+    pub floor: f32,
+    pub floor_soft: f32,
+    pub top: f32,
+    pub top_soft: f32,
 }
 
 impl Curve {
@@ -40,10 +45,10 @@ impl Curve {
         let raw = pins.iter().fold(self.base, |k, (pin, weight)| {
             k + weight * ((p - *pin).length_squared() + self.round).sqrt()
         });
-        // Soft limits that leave alone what is between `low` and `high`: a
+        // Soft limits, which leave alone what is between the given widths: a
         // hard one shows as a line where it starts.
-        let k = smin(raw, REACH * self.high, (REACH - 1.0) * self.high);
-        smax(k, 0.0, self.low)
+        let k = smin(raw, self.top, self.top_soft);
+        smax(k, self.floor, self.floor_soft)
     }
 }
 
@@ -77,12 +82,23 @@ impl Fillet {
         }
         let solution = solve(rows);
         let widths = points.iter().map(|p| p.1);
+        let low = widths.clone().fold(f32::MAX, f32::min);
+        let high = widths.fold(f32::MIN, f32::max);
+        // Past the widest, or zero when none goes that way.
+        let limit = |k: f32| {
+            let limit = (REACH * k).max(0.0);
+            (limit, (limit - k).abs())
+        };
+        let (top, top_soft) = limit(high);
+        let (floor, floor_soft) = limit(-low);
         Fillet {
             curve: Curve {
                 base: solution[n] as f32,
                 round: round as f32,
-                low: widths.clone().fold(f32::MAX, f32::min),
-                high: widths.fold(0.0, f32::max),
+                floor: -floor,
+                floor_soft,
+                top,
+                top_soft,
             },
             pins: points
                 .iter()
@@ -105,6 +121,62 @@ impl Fillet {
 /// set of points must be refused.
 pub fn fillet_fade(points: &[(Vec3, f32)]) -> f32 {
     Fillet::fit(points).fade()
+}
+
+/// How deep the two shapes still hold together once they are joined: the
+/// largest ball, more or less, that fits in both where they meet. Zero or less
+/// when a groove has cut them apart, or when they never met.
+pub fn bond(a: &Program, b: &Program, k: f32, soft: &Soft) -> f32 {
+    let Some(shared) = a.bounds().intersection(&b.bounds()) else {
+        return -f32::MAX;
+    };
+    let fillet = match soft {
+        Soft::Points(points) => Some(Fillet::fit(points)),
+        _ => None,
+    };
+    let depth = |p: Vec3A| {
+        let k = match (soft, &fillet) {
+            (Soft::At(s), _) => k * spot(p, s.at.into(), s.r, s.mirrored),
+            (_, Some(fillet)) => fillet.curve.at(p, &fillet.pins),
+            _ => k,
+        };
+        -a.eval(p).max(b.eval(p)) + k.min(0.0) / 6.0
+    };
+    deepest(&shared, depth)
+}
+
+/// The largest value of a smooth enough function in a box: a coarse grid, then
+/// a walk uphill from its best points.
+fn deepest(inside: &Aabb, depth: impl Fn(Vec3A) -> f32) -> f32 {
+    const SIDE: usize = 12;
+    let (min, size) = (Vec3A::from(inside.min), Vec3A::from(inside.size()));
+    let mut best: Vec<(f32, Vec3A)> = (0..SIDE.pow(3))
+        .map(|i| {
+            let cell = [i % SIDE, i / SIDE % SIDE, i / SIDE / SIDE].map(|c| c as f32 + 0.5);
+            let p = min + size * Vec3A::from(cell) / SIDE as f32;
+            (depth(p), p)
+        })
+        .collect();
+    best.sort_by(|a, b| b.0.total_cmp(&a.0));
+    best.truncate(6);
+    best.into_iter()
+        .map(|(mut high, mut p)| {
+            let mut step = size / SIDE as f32;
+            for _ in 0..14 {
+                for way in [Vec3A::X, Vec3A::Y, Vec3A::Z] {
+                    for side in [step, -step] {
+                        let q = p + way * side;
+                        let here = depth(q);
+                        if here > high {
+                            (high, p) = (here, q);
+                        }
+                    }
+                }
+                step *= 0.6;
+            }
+            high
+        })
+        .fold(-f32::MAX, f32::max)
 }
 
 /// Solves a linear system, one row per equation with the right side last.

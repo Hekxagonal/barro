@@ -2,7 +2,7 @@
 
 use glam::{Vec3, Vec3A};
 
-use crate::fillet::{Curve, Fillet};
+use crate::fillet::{Curve, Fillet, REACH};
 use crate::{ops, Aabb, Brush, Local, Node, PartId, Soft, Spot, Warp};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
@@ -241,8 +241,8 @@ impl Program {
         program
     }
 
-    /// How far the brushes and the relief of the program can move the
-    /// surface, where the most of them pile up. The field away from them is a distance, give or
+    /// How far the brushes, the relief and the grooves of the program can move
+    /// the surface, where the most of them pile up. The field away from them is a distance, give or
     /// take [`Program::step_scale`]; near them it can be off by this much.
     pub fn moved(&self) -> f32 {
         self.moved
@@ -264,7 +264,7 @@ impl Program {
     /// | 14, 15 | brush (adds to the distance), flatten | radius, amount | first segment, count | first point | normal |
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
-    /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | narrowest, widest given | |
+    /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         for op in &self.ops {
@@ -327,7 +327,8 @@ impl Program {
                     (r[0], r[2]) = (18.0, k);
                     (r[4], r[5]) = (first as f32, count as f32);
                     (r[6], r[7]) = (curve.base, curve.round);
-                    (r[8], r[9]) = (curve.low, curve.high);
+                    (r[8], r[9]) = (curve.floor, curve.floor_soft);
+                    (r[10], r[11]) = (curve.top, curve.top_soft);
                 }
                 Op::Carve { k } => (r[0], r[2]) = (6.0, k),
                 Op::FlatBase { y } => (r[0], r[2]) = (7.0, y),
@@ -555,7 +556,7 @@ impl Program {
                             at,
                             radius,
                             mirrored,
-                        } if far.0 - near.0 < k => k * ops::spot(p, at, radius, mirrored),
+                        } if far.0 - near.0 < k.abs() => k * ops::spot(p, at, radius, mirrored),
                         Op::BlendPoints {
                             k,
                             first,
@@ -567,7 +568,7 @@ impl Program {
                         _ => 0.0,
                     };
                     stack[top - 1] = (
-                        ops::smin(a.0, b.0, k),
+                        ops::join(a.0, b.0, k),
                         mix(near.1, far.1, share(k, far.0 - near.0)),
                     );
                 }
@@ -713,7 +714,7 @@ impl Program {
                     self.emit(b);
                     self.emit(a);
                 }
-                self.max_k = self.max_k.max(*k);
+                self.max_k = self.max_k.max(k.abs());
                 self.ops.push(match soft {
                     Soft::Everywhere => Op::Blend { k: *k },
                     Soft::At(Spot { at, r, mirrored }) => Op::BlendAt {
@@ -841,7 +842,7 @@ fn stretch(node: &Node) -> f32 {
             // which reaches the field.
             let fade = match soft {
                 Soft::Everywhere => 0.0,
-                Soft::At(s) => 0.5 * k / s.r,
+                Soft::At(s) => 0.5 * k.abs() / s.r,
                 Soft::Points(points) => Fillet::fit(points).fade(),
             };
             stretch(a).max(stretch(b)) + fade
@@ -900,10 +901,20 @@ fn push(brush: Brush, amount: f32, radius: f32) -> f32 {
 }
 
 /// How far from the field of its primitives the field of `node` can be:
-/// what its brushes and its relief add, one on top of the other.
+/// what its brushes, its relief and its grooves add, one on top of the other.
 fn moved(node: &Node) -> f32 {
     match node {
-        Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => moved(a).max(moved(b)),
+        // A groove takes off a sixth of its width, like a brush.
+        Node::Blend { a, b, k, soft } => {
+            let groove = match soft {
+                Soft::Points(points) => {
+                    REACH * points.iter().fold(0.0f32, |groove, p| groove.max(-p.1))
+                }
+                _ => (-k).max(0.0),
+            };
+            moved(a).max(moved(b)) + groove / 6.0
+        }
+        Node::Carve { a, b, .. } => moved(a).max(moved(b)),
         Node::FlatBase { a, .. }
         | Node::Hollow { a, .. }
         | Node::MirrorX { a }

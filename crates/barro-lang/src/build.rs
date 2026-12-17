@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use barro_sdf::{
-    fillet_fade, Aabb, Brush, Node, PartId, Program, Spot, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS,
+    bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
+    MAX_DEPTH, MAX_WARPS,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -60,6 +61,8 @@ const DIRECTIONS: [(&str, Vec3); 6] = [
     ("back", Vec3::NEG_Z),
     ("front", Vec3::Z),
 ];
+/// Turns the curve of a junction into the parts.
+const INWARD: &str = "inward";
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -210,6 +213,15 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             );
             builder.state[i] = State::Failed;
         }
+        if name.node == INWARD {
+            builder.error(
+                i,
+                &name.span,
+                Diagnostic::error("`inward` is a word of `blend` and cannot name a part")
+                    .help("pick another name, such as `inward_part`"),
+            );
+            builder.state[i] = State::Failed;
+        }
         builder.definition(i);
     }
     if !builder.errors.is_empty() {
@@ -301,6 +313,13 @@ impl<'a> Args<'a> {
             .find(|(n, _, taken)| !taken && n.node == name)?;
         entry.2 = true;
         Some(entry.1)
+    }
+
+    /// Whether the word `inward` is among the arguments; takes it out.
+    fn take_inward(&mut self) -> bool {
+        let before = self.positional.len();
+        self.positional.retain(|value| !is_inward(value));
+        self.positional.len() < before
     }
 
     /// The argument, only when it is a list.
@@ -489,6 +508,15 @@ impl<'a> Builder<'a> {
                 .filter(|(i, _)| *i != def)
                 .map(|(_, d)| d.name.node.as_str())
                 .collect();
+            if name == INWARD {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`inward` only goes in a `blend`")
+                        .help("example: blend(head, body, k: 0.2, inward)"),
+                );
+                return None;
+            }
             let help = match closest(name, &names) {
                 Some(s) => format!("did you mean `{s}`?"),
                 None => format!("define the part before using it: `{name} = sphere(r: 0.5)`"),
@@ -709,8 +737,9 @@ impl<'a> Builder<'a> {
             }
             "sweep" => self.sweep(&mut args, part, def),
             "blend" => {
+                let inward = args.take_inward();
                 if let Some(points) = args.take_list("k") {
-                    return self.blend_points(&mut args, expr, points, def);
+                    return self.blend_points(&mut args, expr, points, inward, def);
                 }
                 let k_span = args.named.iter().find(|n| n.0.node == "k");
                 let k_span = k_span.map_or(&expr.span, |n| &n.1.span);
@@ -736,23 +765,38 @@ impl<'a> Builder<'a> {
                 let first = shapes.next()?;
                 let mut reached = false;
                 let mut thin = f32::MAX;
+                let mut apart = None;
                 let joined = shapes.fold(first, |a, b| {
                     thin = thin.min(thinnest(&a, &b));
-                    let k = k.unwrap_or_else(|| default_k(&a, &b));
+                    let size = k.unwrap_or_else(|| default_k(&a, &b));
+                    let k = if inward { -size } else { size };
                     let node = match spot {
-                        None => Node::blend(a.node, b.node, k),
+                        None => {
+                            if inward {
+                                let fields = [Program::compile(&a.node), Program::compile(&b.node)];
+                                note_apart(&mut apart, &fields, k, &Soft::Everywhere);
+                            }
+                            Node::blend(a.node, b.node, k)
+                        }
                         Some((at, r)) => {
                             let fields = [Program::compile(&a.node), Program::compile(&b.node)];
                             reached |= fields.iter().all(|f| f.eval(at.into()).abs() < r);
                             let mirrored = fields.iter().all(|f| same_on_both_sides(f, at, r));
                             let spot = Spot { at, r, mirrored };
-                            Node::blend_at(a.node, b.node, k.min(r), spot)
+                            let k = k.clamp(-r, r);
+                            if inward {
+                                note_apart(&mut apart, &fields, k, &Soft::At(spot));
+                            }
+                            Node::blend_at(a.node, b.node, k, spot)
                         }
                     };
                     let frame = a.frame.union(&b.frame, node.bounds());
                     Shape { node, frame }
                 });
-                self.warn_of_wide_fillet(k.unwrap_or(0.0), thin, k_span, def);
+                match apart {
+                    Some(deep) => self.warn_of_apart(deep, k_span, def),
+                    None => self.warn_of_wide_fillet(k.unwrap_or(0.0), inward, thin, k_span, def),
+                }
                 if spot.is_some() && !reached {
                     self.warn(
                         def,
@@ -1619,6 +1663,7 @@ impl<'a> Builder<'a> {
         args: &mut Args<'a>,
         expr: &'a Spanned<Expr>,
         list: &'a Spanned<Expr>,
+        inward: bool,
         def: usize,
     ) -> Option<Shape> {
         const EXAMPLE: &str = "blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])";
@@ -1634,7 +1679,12 @@ impl<'a> Builder<'a> {
             );
         }
         self.finish(args, &["k", "at", "r"], def);
-        let points = self.fillet_points(list, EXAMPLE, def);
+        let points = self.fillet_points(list, EXAMPLE, def).map(|mut points| {
+            if inward {
+                points.iter_mut().for_each(|p| p.1 = -p.1.abs());
+            }
+            points
+        });
         let shapes = self.shapes(args, expr, EXAMPLE, def);
         let (points, shapes) = (points?, shapes?);
         if spot.is_some() {
@@ -1660,6 +1710,7 @@ impl<'a> Builder<'a> {
 
         let mut near = vec![false; points.len()];
         let mut steep = false;
+        let mut cut = None;
         let mut thin = f32::MAX;
         let mut shapes = shapes.into_iter();
         let first = shapes.next()?;
@@ -1672,6 +1723,9 @@ impl<'a> Builder<'a> {
             let points = on_both_sides(&fields, &points, widest);
             // Past this the surface of the field has no safe step for a ray.
             steep |= fillet_fade(&points) > 1.0;
+            if points.iter().any(|p| p.1 < 0.0) {
+                note_apart(&mut cut, &fields, 0.0, &Soft::Points(points.clone()));
+            }
             let node = Node::blend_points(a.node, b.node, points);
             let frame = a.frame.union(&b.frame, node.bounds());
             Shape { node, frame }
@@ -1680,21 +1734,32 @@ impl<'a> Builder<'a> {
             let slope = |(i, j): (usize, usize)| (points[i].1 - points[j].1).abs() / apart((i, j));
             let (i, j) = pairs().max_by(|a, b| slope(*a).total_cmp(&slope(*b)))?;
             let short = |v: f32| (v * 1000.0).round() / 1000.0;
+            let side = |k: f32| {
+                let way = if k < 0.0 { " inward" } else { "" };
+                format!("{}{way}", short(k.abs()))
+            };
             self.error(
                 def,
                 &items[j].span,
                 Diagnostic::error(format!(
                     "the fillet goes from {} to {} in too short a distance ({})",
-                    short(points[i].1),
-                    short(points[j].1),
+                    side(points[i].1),
+                    side(points[j].1),
                     short(apart((i, j)))
                 ))
                 .help("move those two points apart, or bring their `k` closer"),
             );
             return None;
         }
-        let widest = (0..points.len()).max_by(|i, j| points[*i].1.total_cmp(&points[*j].1))?;
-        self.warn_of_wide_fillet(points[widest].1, thin, &items[widest].span, def);
+        let size = |i: usize| points[i].1.abs();
+        let widest = (0..points.len()).max_by(|i, j| size(*i).total_cmp(&size(*j)))?;
+        if let Some(deep) = cut {
+            let deepest = (0..points.len()).min_by(|i, j| points[*i].1.total_cmp(&points[*j].1))?;
+            self.warn_of_apart(deep, &items[deepest].span, def);
+        } else {
+            let inward = points[widest].1 < 0.0;
+            self.warn_of_wide_fillet(size(widest), inward, thin, &items[widest].span, def);
+        }
         for (item, near) in items.iter().zip(near) {
             if !near {
                 self.warn(
@@ -1710,9 +1775,28 @@ impl<'a> Builder<'a> {
         Some(joined)
     }
 
+    /// A curve turned inward has cut two parts apart, or they never met: they
+    /// overlap by `deep` before the cut.
+    fn warn_of_apart(&mut self, deep: f32, span: &Span, def: usize) {
+        let warning = if deep <= 0.0 {
+            Diagnostic::warning("the parts do not overlap, so they stay apart")
+                .help("move them into each other before turning their junction inward")
+        } else {
+            // A groove takes off a sixth of its width.
+            let digits = 10f32.powi(1 - deep.log10().round() as i32);
+            let most = (5.5 * deep * digits + 0.01).floor() / digits;
+            Diagnostic::warning("the `inward` curve cuts the parts apart: they no longer touch")
+                .help(format!(
+                    "look at the result: is that what you want? If so, leave it. To keep them joined, use a `k` of {most} or less there, or push the parts deeper into each other"
+                ))
+        };
+        self.warn(def, span, warning);
+    }
+
     /// A fillet much wider than the parts swells them into one mass, without
-    /// any limit. `thin` is the radius of the thinnest part.
-    fn warn_of_wide_fillet(&mut self, k: f32, thin: f32, span: &Span, def: usize) {
+    /// any limit, or eats them when it is turned inward. `thin` is the radius
+    /// of the thinnest part.
+    fn warn_of_wide_fillet(&mut self, k: f32, inward: bool, thin: f32, span: &Span, def: usize) {
         if k <= WIDE_FILLET * thin * 1.001 {
             return;
         }
@@ -1726,9 +1810,14 @@ impl<'a> Builder<'a> {
             def,
             span,
             Diagnostic::warning(format!(
-                "a fillet of {} is too wide for these parts (the thinnest is {} thick): they swell into one mass",
+                "a fillet of {} is too wide for these parts (the thinnest is {} thick): {}",
                 short(k),
-                short(2.0 * thin)
+                short(2.0 * thin),
+                if inward {
+                    "it eats them away"
+                } else {
+                    "they swell into one mass"
+                }
             ))
             .help(format!(
                 "for a long curve, `k` from {} to {} is enough",
@@ -1774,11 +1863,14 @@ impl<'a> Builder<'a> {
         let points: Vec<Option<(Vec3, f32)>> = items
             .iter()
             .map(|item| match &item.node {
-                Expr::Tuple(pair) if pair.len() == 2 => {
+                Expr::Tuple(pair)
+                    if pair.len() == 2 || (pair.len() == 3 && is_inward(&pair[2])) =>
+                {
                     let point = self.point(&pair[0], def);
                     let k = self
                         .number(&pair[1], def)
-                        .and_then(|k| self.not_negative(k, &pair[1], def));
+                        .and_then(|k| self.not_negative(k, &pair[1], def))
+                        .map(|k| if pair.len() == 3 { -k } else { k });
                     point.zip(k)
                 }
                 _ => {
@@ -1830,7 +1922,7 @@ impl<'a> Builder<'a> {
             def,
             &value.span,
             Diagnostic::error(format!("`k` cannot be negative ({k})"))
-                .help("`k` is the fillet radius; use `k: 0` for a hard junction"),
+                .help("`k` is the size of the curve: `k: 0` is a hard junction, and `k: 0.1, inward` turns the curve into the parts"),
         );
         None
     }
@@ -1988,6 +2080,20 @@ impl<'a> Builder<'a> {
             }
             self.error(def, &name.span, Diagnostic::error(message).help(help));
         }
+    }
+}
+
+fn is_inward(value: &Spanned<Expr>) -> bool {
+    matches!(&value.node, Expr::Ref(name) if name == INWARD)
+}
+
+/// Notes how much two parts overlap when a junction turned inward leaves them
+/// apart. The joint that overlaps the least is the one to tell about.
+fn note_apart(apart: &mut Option<f32>, fields: &[Program; 2], k: f32, soft: &Soft) {
+    let [a, b] = fields;
+    if bond(a, b, k, soft) <= 0.0 {
+        let deep = bond(a, b, 0.0, &Soft::Everywhere);
+        *apart = Some(apart.map_or(deep, |other| other.min(deep)));
     }
 }
 

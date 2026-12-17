@@ -21,6 +21,7 @@ Model a **cartoon** unless the person asks for something realistic: a big head, 
 - Every part sinks into its neighbour by a third or more and is joined with a soft `k`. A part that only touches looks stuck on.
 - A limb that lies along the body (arms on a belly, a folded wing) is soft at its root only: `blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)`. With a plain `k` it melts into the body for its whole length.
 - A part that flows out of its neighbour on one side and folds on the other takes a `k` for each place: a snout that slopes from the forehead and tucks under the chin, a hanging cheek or belly. `blend(head, snout, k[(snout.top, 0.2), (snout.bottom, 0.03)])`. Most junctions need one `k`; use this where the two sides should look different, and check that the wide side has not buried a small feature next to it, such as a nose.
+- Two rounded parts that should read as two (segments of a caterpillar, a head resting on a body, a scoop on a cone) are joined with the curve turned into them: `blend(head, body, k: 0.2, inward)`. It leaves a narrow neck between them: sink the parts deeper into each other, and when the answer says they no longer touch, lower `k`, unless you meant to separate them.
 
 ## The loop
 
