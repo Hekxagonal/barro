@@ -24,6 +24,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pip install --break-system-packages pillow
       - run: python3 page/update.py
+      - run: node page/critter_test.mjs target/page/release/barro
       - uses: actions/upload-pages-artifact@v3
         with:
           path: page/dist
