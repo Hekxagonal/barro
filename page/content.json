@@ -1,30 +1,71 @@
 {
+  "source": "e05f850",
+  "cartoon": {
+    "recipes": [
+      {"title": "Bear cub", "model": "cub", "note": "A sitting animal. The eyes are tall domes, and the smile is a thin tube carved into the face."},
+      {"title": "Lamb", "model": "lamb", "note": "A standing animal, before its details: short thick legs, and no neck to see."},
+      {"title": "Fins", "model": "tailed", "note": "The start of a fish. Each fin is a flat ellipsoid, and bend gives two of them their sweep."}
+    ]
+  },
   "examples": {
-    "fish": {"title": "Fish", "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."},
-    "mushroom": {"title": "Mushroom", "note": "The stem is a sweep with four radii. The cap is hollowed from below, and the spots hold on to its surface through anchors."},
+    "fish": {
+      "title": "Fish",
+      "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."
+    },
+    "mushroom": {
+      "title": "Mushroom",
+      "note": "The stem is a sweep with four radii. The cap is hollowed from below, and the spots hold on to its surface through anchors."
+    },
     "two-spheres": {"title": "Two spheres", "note": "The engine's first test: fuse two spheres with no artifacts at the junction."},
     "figure": {"title": "Figure", "note": "Only the shapes of phase 0: spheres, ellipsoids and blend."}
   },
   "phases": [
-    {"n": 0, "name": "Foundation", "state": "Done", "status_md": "done", "commit": "a3361c7",
-     "text": "The core arrives: a distance field, smooth unions, an image with four views and a live viewer in the browser.",
-     "adds": ["sphere", "ellipsoid", "blend"]},
-    {"n": 1, "name": "Language and MCP", "state": "Done", "status_md": "done", "commit": "1a92642",
-     "text": "An agent can model through the MCP server and export to STL, 3MF, GLB and OBJ. Parts are placed relative to each other.",
-     "adds": ["capsule", "sweep", "carve", "mirror_x", "flat_base"]},
-    {"n": 2, "name": "Feedback and quality", "state": "Built; a real print is still to be recorded", "status_md": "built; one exit criterion not checked (see below)", "commit": "c562a02",
-     "text": "The engine measures the piece and says what to fix before printing: thin walls, loose pieces, parts in mid-air, bed contact and balance.",
-     "adds": ["hollow", "inspect", "history"]},
-    {"n": 3, "name": "Sculpting", "state": "Built; fast enough, but shapes are not graded higher", "status_md": "built; the speed criterion is met, the shape criterion is not, on the five requests graded", "commit": "4c86df4",
-     "text": "Finished shapes can be bent, twisted and worked with brushes. Large meshes get lighter, creases stay sharp, and the viewer draws on the GPU.",
-     "adds": ["bend", "twist", "taper", "inflate", "pinch", "crease", "flatten", "noise"]},
-    {"n": 4, "name": "Distribution", "state": "Not started", "status_md": "not started",
-     "text": "A WASM build on npm, to run with npx, a gallery of examples and release 1.0.", "adds": []}
+    {
+      "n": 0,
+      "name": "Foundation",
+      "state": "Done",
+      "status_md": "done",
+      "commit": "a3361c7",
+      "text": "The core arrives: a distance field, smooth unions, an image with four views and a live viewer in the browser.",
+      "adds": ["sphere", "ellipsoid", "blend"]
+    },
+    {
+      "n": 1,
+      "name": "Language and MCP",
+      "state": "Done",
+      "status_md": "done",
+      "commit": "1a92642",
+      "text": "An agent can model through the MCP server and export to STL, 3MF, GLB and OBJ. Parts are placed relative to each other.",
+      "adds": ["capsule", "sweep", "carve", "mirror_x", "flat_base"]
+    },
+    {
+      "n": 2,
+      "name": "Feedback and quality",
+      "state": "Built; a real print is still to be recorded",
+      "status_md": "built; one exit criterion not checked (see below)",
+      "commit": "c562a02",
+      "text": "The engine measures the piece and says what to fix before printing: thin walls, loose pieces, parts in mid-air, bed contact and balance.",
+      "adds": ["hollow", "inspect", "history"]
+    },
+    {
+      "n": 3,
+      "name": "Sculpting",
+      "state": "Built; fast enough, but shapes are not graded higher",
+      "status_md": "built; the speed criterion is met, the shape criterion is not, on the five requests graded",
+      "commit": "4c86df4",
+      "text": "Finished shapes can be bent, twisted and worked with brushes. Large meshes get lighter, creases stay sharp, and the viewer draws on the GPU.",
+      "adds": ["bend", "twist", "taper", "inflate", "pinch", "crease", "flatten", "noise"]
+    },
+    {
+      "n": 4,
+      "name": "Distribution",
+      "state": "Not started",
+      "status_md": "not started",
+      "text": "A WASM build on npm, to run with npx, a gallery of examples and release 1.0.",
+      "adds": []
+    }
   ],
-  "mesh": [
-    {"label": "Phase 1", "triangles": 264284, "mb": 13.2},
-    {"label": "Phase 2", "triangles": 264284, "mb": 13.2}
-  ],
+  "mesh": [{"label": "Phase 1", "triangles": 264284, "mb": 13.2}, {"label": "Phase 2", "triangles": 264284, "mb": 13.2}],
   "requests": ["Mushroom", "Fish", "Sitting cat", "Standing dog", "Open hand"],
   "grades": [
     {"model": "Sonnet", "mean2": 2.3, "mean3": 2.3, "phase2": [2, 2, 3.5, 2, 2], "phase3": [2, 2, 3.5, 2, 2]},
@@ -39,18 +80,12 @@
       "ear   = ellipsoid(at: head0.local(0.62, 0.8, -0.1), size[0.15, 0.24, 0.1])"
     ],
     "steps": [
-      {"name": "Masses", "text": "Ellipsoids and a sweep, fused with blend.", "adds": "",
-       "ending": ["mass = blend(body0, head0, k: 0.15)", "critter = blend(mass, tail0, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
-      {"name": "bend", "text": "The tail curls up. Its base stays, its tip moves.", "adds": "tail = bend(tail0, angle: 120, towards: up)",
-       "ending": ["mass = blend(body0, head0, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
-      {"name": "taper", "text": "The body narrows towards the neck.", "adds": "body = taper(body0, to: 0.7)",
-       "ending": ["mass = blend(body, head0, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
-      {"name": "inflate", "text": "Two dabs of the brush raise the cheeks.", "adds": "cheeks = inflate(head0, at: head0.local(0.6, -0.25, 0.75), r: 0.3, by: 0.1) |> inflate(at: head0.local(-0.6, -0.25, 0.75), r: 0.3, by: 0.1)",
-       "ending": ["mass = blend(body, cheeks, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
-      {"name": "crease", "text": "A groove opens the mouth, and two more inflate dabs make the eyes.", "adds": "mouth = crease(cheeks, from: head0.local(-0.4, -0.4, 0.95), to: head0.local(0.4, -0.4, 0.95), r: 0.09, by: 0.035)\nface = inflate(mouth, at: head0.local(0.38, 0.2, 0.9), r: 0.1, by: 0.04) |> inflate(at: head0.local(-0.38, 0.2, 0.9), r: 0.1, by: 0.04)",
-       "ending": ["mass = blend(body, face, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
-      {"name": "noise", "text": "Fine relief covers everything, like clay worked by hand.", "adds": "mass = blend(body, face, k: 0.15)\nsmooth = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)\ncritter = noise(smooth, scale: 0.12, amp: 0.008)",
-       "ending": []}
+      {"name": "Masses", "text": "Ellipsoids and a sweep, fused with blend.", "adds": "", "ending": ["mass = blend(body0, head0, k: 0.15)", "critter = blend(mass, tail0, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
+      {"name": "bend", "text": "The tail curls up. Its base stays, its tip moves.", "adds": "tail = bend(tail0, angle: 120, towards: up)", "ending": ["mass = blend(body0, head0, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
+      {"name": "taper", "text": "The body narrows towards the neck.", "adds": "body = taper(body0, to: 0.7)", "ending": ["mass = blend(body, head0, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
+      {"name": "inflate", "text": "Two dabs of the brush raise the cheeks.", "adds": "cheeks = inflate(head0, at: head0.local(0.6, -0.25, 0.75), r: 0.3, by: 0.1) |> inflate(at: head0.local(-0.6, -0.25, 0.75), r: 0.3, by: 0.1)", "ending": ["mass = blend(body, cheeks, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
+      {"name": "crease", "text": "A groove opens the mouth, and two more inflate dabs make the eyes.", "adds": "mouth = crease(cheeks, from: head0.local(-0.4, -0.4, 0.95), to: head0.local(0.4, -0.4, 0.95), r: 0.09, by: 0.035)\nface = inflate(mouth, at: head0.local(0.38, 0.2, 0.9), r: 0.1, by: 0.04) |> inflate(at: head0.local(-0.38, 0.2, 0.9), r: 0.1, by: 0.04)", "ending": ["mass = blend(body, face, k: 0.15)", "critter = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)"]},
+      {"name": "noise", "text": "Fine relief covers everything, like clay worked by hand.", "adds": "mass = blend(body, face, k: 0.15)\nsmooth = blend(mass, tail, k: 0.22) |> blend(mirror_x(foot), k: 0.1) |> blend(mirror_x(ear), k: 0.08) |> flat_base(y: 0.2)\ncritter = noise(smooth, scale: 0.12, amp: 0.008)", "ending": []}
     ]
   }
 }

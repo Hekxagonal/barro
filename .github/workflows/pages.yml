@@ -3,6 +3,7 @@ name: Project page
 on:
   push:
     branches: [main]
+    paths: [page/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # the page counts the tests of older commits
+          fetch-depth: 0 # the page is built from the commit in page/content.json
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: pip install --break-system-packages pillow

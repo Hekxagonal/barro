@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Builds the Barro page from the repository.
+"""Builds the Barro page from one commit of the repository.
 
     python3 page/update.py
 
-Read from the repository on every run: the examples (each .barro in
+The commit is "source" in content.json. Newer work stays off the page until
+that line changes, so something half done never shows up by accident.
+
+Read from that commit on every run: the examples (each .barro in
 examples/), the 3D models, the measures and warnings of inspect, the test
-counts, the mesh size, the images of the evaluation rounds and the commits.
+counts, the mesh size, the cartoon recipes of the skill, the images of the
+evaluation rounds and the commits.
 
 Text written by hand lives in content.json. If the state of a phase changes in
 docs/status.md, the script says so, and that file needs a review.
@@ -14,7 +18,7 @@ Needs git with the full history, cargo and Pillow (pip install pillow). It
 writes to page/dist; .github/workflows/pages.yml runs it and puts the result on
 GitHub Pages.
 """
-import argparse, base64, html, json, re, struct, subprocess, sys, tempfile
+import argparse, base64, html, json, os, re, struct, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -25,8 +29,8 @@ TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
 HEIGHT = 60         # mm
 
 
-def run(*args, cwd=None):
-    p = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
+def run(*args, cwd=None, env=None):
+    p = subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True)
     if p.returncode:
         sys.exit(f"failed: {' '.join(map(str, args))}\n{p.stdout}\n{p.stderr}")
     return p.stdout
@@ -88,13 +92,21 @@ def main():
     (out / "img").mkdir(parents=True, exist_ok=True)
     content = json.loads((HERE / "content.json").read_text("utf-8"))
 
-    print("building the engine...")
-    run("cargo", "build", "--release", "-p", "barro-cli", cwd=repo)
-    barro = repo / "target/release/barro"
+    source = content["source"]
     meshes, examples = {}, []
 
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
+        # A copy of the source commit, without its history.
+        src, tar = t / "src", t / "src.tar"
+        src.mkdir()
+        run("git", "archive", "--output", tar, source, cwd=repo)
+        with tarfile.open(tar) as f:
+            f.extractall(src, filter="data")
+        print(f"building the engine at {source}...")
+        run("cargo", "build", "--release", "-p", "barro-cli", cwd=src,
+            env={**os.environ, "CARGO_TARGET_DIR": str(repo / "target/page")})
+        barro = repo / "target/page/release/barro"
 
         def export(script, name):
             target = t / f"{name}.glb"
@@ -103,7 +115,7 @@ def main():
             meshes[name] = read_glb(target)
             return json.loads(text[text.index("\n{") + 1:text.rindex("}") + 1])
 
-        files = {f.stem: f for f in sorted((repo / "examples").glob("*.barro"))}
+        files = {f.stem: f for f in sorted((src / "examples").glob("*.barro"))}
         for name in [n for n in ORDER if n in files] + [n for n in files if n not in ORDER]:
             m = export(files[name], name)
             info = content["examples"].get(name)
@@ -115,6 +127,18 @@ def main():
                              "wall": m["wall"]["min_mm"], "warnings": warnings(m)})
             print("model:", name)
 
+        # The cartoon recipes: the first code blocks under "Recipes" in the skill.
+        skill = (src / "skills/barro/SKILL.md").read_text("utf-8")
+        blocks = re.findall(r"^```\n(.*?)^```", skill.split("\n## Recipes\n")[1].split("\n## ")[0], re.M | re.S)
+        for i, (info, code) in enumerate(zip(content["cartoon"]["recipes"], blocks)):
+            script = t / f"recipe{i}.barro"
+            script.write_text(code, "utf-8")
+            export(script, f"recipe{i}")
+            info["code"] = code.strip()
+            if info["model"] not in code:
+                print(f"warning: recipe {i} of the skill is no longer '{info['model']}'; review content.json")
+        print("cartoon recipes:", len(content["cartoon"]["recipes"]))
+
         # The sculpting sequence: each step adds lines and swaps the ending.
         sculpt, lines = content["sculpt"], ""
         for i, step in enumerate(sculpt["steps"]):
@@ -125,11 +149,13 @@ def main():
         print("sculpting sequence:", len(sculpt["steps"]), "steps")
 
         stl = t / "mushroom.stl"
-        run(barro, "run", repo / "examples/mushroom.barro", "--export", stl, "--height", HEIGHT)
+        run(barro, "run", src / "examples/mushroom.barro", "--export", stl, "--height", HEIGHT)
         mesh = {"label": "Now", "triangles": struct.unpack("<I", stl.read_bytes()[80:84])[0],
                 "mb": round(stl.stat().st_size / 1e6, 1)}
+        status = (src / "docs/status.md").read_text("utf-8")
+        sheet = Image.open(src / "docs/img/eval-phases.png").convert("RGB")
 
-    # Tests at the end of each phase and at the current commit.
+    # Tests at the end of each phase and at the source commit.
     def tests(c):
         text = subprocess.run(["git", "grep", "-hE", r"^\s*#\[(tokio::)?test", c, "--", "*.rs"],
                               cwd=repo, capture_output=True, text=True).stdout
@@ -141,13 +167,12 @@ def main():
             if not f["tests"]:
                 print(f"warning: commit {f['commit']} is missing; clone with the full history")
 
-    states = re.findall(r"^\| (\d) · [^|]+\| ([^|]+) \|$", (repo / "docs/status.md").read_text("utf-8"), re.M)
+    states = re.findall(r"^\| (\d) · [^|]+\| ([^|]+) \|$", status, re.M)
     for (n, now), f in zip(states, content["phases"]):
         if now.strip() != f["status_md"]:
             print(f"warning: phase {n} changed in docs/status.md ('{now.strip()}'); review content.json")
 
     # Crops of the comparison sheet: five requests, four rounds.
-    sheet = Image.open(repo / "docs/img/eval-phases.png").convert("RGB")
     if sheet.size == (1864, 3208):
         for row, y in enumerate((357, 901, 1445, 1989, 2533)):
             for col, x in enumerate((36, 480, 954, 1398)):
@@ -155,9 +180,9 @@ def main():
     else:
         print("warning: eval-phases.png changed size; check the crops")
 
-    log = run("git", "log", "--format=%h\t%ad\t%s", "--date=format:%b %d, %Y", cwd=repo).strip().split("\n")
+    log = run("git", "log", "--format=%h\t%ad\t%s", "--date=format:%b %d, %Y", source, cwd=repo).strip().split("\n")
     commits = [dict(zip(("h", "d", "s"), line.split("\t", 2))) for line in log]
-    data = {**content, "examples": examples, "commits": commits[:40], "tests": tests("HEAD"),
+    data = {**content, "examples": examples, "commits": commits[:40], "tests": tests(source),
             "mesh": content["mesh"] + [mesh]}
 
     page = (HERE / "template.html").read_text("utf-8")

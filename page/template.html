@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Barro shape engine</title>
-<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. It shows 3D examples to turn with their code beside them, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: project showcase, SDF modelling, MCP server.">
+<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. It shows cartoon figures and 3D examples to turn with their code beside them, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: project showcase, SDF modelling, MCP server.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;800&family=Figtree:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -50,12 +50,12 @@ button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:
 @media(max-width:640px){.cover{grid-template-columns:minmax(0,1fr)}.cover canvas{order:-1;height:270px}.open nav{gap:0 18px}.open nav a:first-child{width:100%}}
 </style>
 <header class="open">
-<nav aria-label="Sections"><a href="#top">Barro</a><a href="#examples">Examples</a><a href="#evolution">Evolution</a><a href="#use">Use it</a><a href="#update">Updates</a></nav>
+<nav aria-label="Sections"><a href="#top">Barro</a><a href="#cartoon">Cartoon</a><a href="#examples">Examples</a><a href="#evolution">Evolution</a><a href="#use">Use it</a><a href="#update">Updates</a></nav>
 <div class="cover" id="top">
 <div><h1>Describe the parts. The engine makes the surface.</h1>
-<p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex.</p>
+<p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex. Unless you ask for realism, you get a cartoon.</p>
 <div class="row"><a href="https://github.com/Hekxagonal/barro">View on GitHub</a><a href="#examples">Turn the examples</a></div></div>
-<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay fish modelled with Barro. Drag or use the arrow keys to turn it."></canvas>
+<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay bear cub modelled with Barro. Drag or use the arrow keys to turn it."></canvas>
 </div>
 </header>
 
@@ -75,6 +75,31 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 <label for="dist"><span>Distance between centers = <output id="dist-v" for="dist">0.87</output></span><input id="dist" type="range" min="0.5" max="1.5" step="0.01" value="0.87"></label>
 <pre id="k-code"></pre></div>
 </div>
+</section>
+
+<style>
+.toon{background:var(--terra);color:#fff}.toon .head p{color:#fff}
+.toon .stage{display:grid;gap:14px;align-content:start}
+.toon canvas{height:clamp(320px,42vw,520px)}
+.toon button{border-color:#ffffff80}.toon button[aria-pressed=true]{background:#fff;border-color:#fff;color:#3a1710}
+.toon :focus-visible{outline-color:#fff}
+.toon pre{max-height:300px}.toon ul{margin:0 0 22px;padding-left:20px}.toon li{margin-bottom:8px}
+.path{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;list-style:none;margin:44px 0 0;padding:0}
+.toon .path li{border-top:6px solid #fff;padding-top:12px;margin:0}.toon .path li+li{border-color:#ffffff70}.path h3{margin-bottom:6px}
+@media(max-width:720px){.path{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band toon" id="cartoon">
+<div class="head"><h2>Cartoon by default</h2><p>If you do not name a style, Barro's agent models a cartoon. It suits soft junctions, reads well at print size and leaves nothing thin to break. These three come straight from the recipes the agent learns from.</p></div>
+<div class="two">
+<div class="stage"><canvas id="c-toon" tabindex="0" role="img"></canvas><div class="row" id="toon-b"></div><p id="toon-n"></p></div>
+<div><ul><li>A big head, a short soft body and thick limbs.</li><li>Few features, all of them clear. Exaggerate what names the subject, such as the ears of a rabbit.</li><li>Nothing thinner than a tenth of the body.</li><li>Every part sinks a third or more into its neighbour.</li></ul>
+<pre id="toon-c" tabindex="0" aria-label="Code of the cartoon"></pre></div>
+</div>
+<ol class="path">
+<li><h3>Now: four cartoons</h3><p>A mouse, a rabbit, a fish and a mushroom. To pass, each needs 4 out of 5 or more in shape and in finish. No round has run yet.</p></li>
+<li><h3>Then: a mud monster</h3><p>It is tried only after all four pass.</p></li>
+<li><h3>Later: realistic figures</h3><p>You can already ask for one, but they join the tests only when the engine gets cartoons right.</p></li>
+</ol>
 </section>
 
 <style>
@@ -138,12 +163,12 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.rounds{grid-template-columns:repeat(2,minmax(0,1fr))}.ln{grid-template-columns:118px minmax(0,1fr)}}
 </style>
 <section class="band">
-<div class="head"><h2>More features have not meant better shapes yet</h2><p>Two Claude models got the same requests, on the phase 2 engine and on the phase 3 engine. The project's owner graded the shapes from 1 to 5, on sheets that did not say which round was which.</p></div>
+<div class="head"><h2>More features have not meant better shapes yet</h2><p>These rounds came before the cartoon style. Two Claude models got the same requests, on the phase 2 engine and on the phase 3 engine. The project's owner graded the shapes from 1 to 5, on sheets that did not say which round was which.</p></div>
 <div class="row" id="rd-b"></div>
 <div class="rounds" id="rd"></div>
 <div class="two meas">
 <div><h3>Mean shape grade, five requests</h3><div id="grades"></div>
-<p class="note">A small sample: one session per request, and ten models graded again on another sheet moved by 0.7 on average. In these phase 3 rounds the agent's instructions were cut short. With the whole language delivered, a later sheet gave Sonnet 2.4 and Opus 3.4. The project now aims at a cartoon style, with no round run yet.</p></div>
+<p class="note">A small sample: one session per request, and ten models graded again on another sheet moved by 0.7 on average. In these phase 3 rounds the agent's instructions were cut short. With the whole language delivered, a later sheet gave Sonnet 2.4 and Opus 3.4.</p></div>
 <div><h3>Mushroom exported to STL</h3><div id="mesh"></div>
 <p class="note">Default command, 60 mm piece, measured by building each version. Phase 3 thins flat areas down to a limit of 100,000 triangles. The fish, at 79,000, already fit and did not change.</p></div>
 </div>
@@ -183,14 +208,14 @@ details pre{max-height:520px}
 footer{background:var(--deep);color:#f8e3d8;padding:34px max(5vw,16px)}footer>div{max-width:1240px;margin:auto;display:flex;flex-wrap:wrap;gap:10px 32px;justify-content:space-between}
 </style>
 <section class="band" id="update">
-<div class="head"><h2>This page follows the repository</h2><p>A script rebuilds it from the code. This version comes from commit <code>{{COMMIT}}</code>, {{DATE}}.</p></div>
+<div class="head"><h2>How this page is updated</h2><p>A script builds it from one chosen commit, so unfinished work stays out. This version comes from commit <code>{{COMMIT}}</code>, {{DATE}}.</p></div>
 <ol class="cycle">
-<li><h3>Build</h3><p>Compiles the engine at the current commit.</p></li>
+<li><h3>Build</h3><p>Compiles the engine at the chosen commit.</p></li>
 <li><h3>Model</h3><p>Runs every file in <code>examples/</code>. A new example joins the gallery on its own.</p></li>
 <li><h3>Measure</h3><p>Redoes sizes, warnings, test counts and mesh size.</p></li>
 <li><h3>Assemble</h3><p>Writes the page, and warns when a phase changed and its text needs a review.</p></li>
 </ol>
-<div class="cp" style="margin-bottom:26px"><button>Copy</button><pre>git pull
+<div class="cp" style="margin-bottom:26px"><button>Copy</button><pre># set "source" in page/content.json, then
 python3 page/update.py</pre></div>
 <p class="note" style="margin-bottom:22px">It writes the finished page to <code>page/dist</code>.</p>
 <details><summary>See the update.py script</summary><div class="cp"><button>Copy</button><pre tabindex="0">{{SCRIPT}}</pre></div></details>
@@ -276,8 +301,8 @@ $('hist').innerHTML=D.commits.map(c=>`<li><code>${esc(c.h)}</code><span>${esc(c.
 document.querySelectorAll('.cp button').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextElementSibling.textContent);b.textContent='Copied'}catch{getSelection().selectAllChildren(b.nextElementSibling);b.textContent='Selected'}setTimeout(()=>b.textContent='Copy',1800)});
 
 /* Models */
-const cover=Stage($('c-cover'),{yaw:-1.05,pitch:.22,zoom:1.06,sway:true}),gallery=Stage($('c-ex'),{yaw:-.7,pitch:.25}),critter=Stage($('c-sc'),{yaw:-.75,pitch:.2,zoom:1.04});
-let M=null,exAt=Math.min(1,D.examples.length-1),stepAt=4;
+const cover=Stage($('c-cover'),{yaw:-.5,pitch:.14,zoom:1.04,sway:true}),toon=Stage($('c-toon'),{yaw:-.6,pitch:.18}),gallery=Stage($('c-ex'),{yaw:-.7,pitch:.25}),critter=Stage($('c-sc'),{yaw:-.75,pitch:.2,zoom:1.04});
+let M=null,toonAt=1,exAt=Math.min(1,D.examples.length-1),stepAt=4;
 const example=i=>{exAt=i;const e=D.examples[i];press('ex-tabs',i);
 $('ex-t').textContent=e.title;$('ex-n').textContent=e.note;$('ex-c').innerHTML=paint(e.code);$('ex-c').scrollTop=0;$('c-ex')?.setAttribute('aria-label',e.title+' in 3D. Drag or use the arrow keys to turn it.');
 $('ex-d').innerHTML=[['At 60 mm tall',e.mm.map(v=>num(v)).join(' × ')+' mm'],['Volume',num(e.cm3)+' cm³'],['Thinnest wall',num(e.wall,1)+' mm']].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');
@@ -288,8 +313,10 @@ $('ex-wire').onclick=e=>{const v=e.target.getAttribute('aria-pressed')!=='true';
 const S=D.sculpt.steps,step=i=>{stepAt=i;press('sc-b',i);$('sc-t').textContent=S[i].name;$('sc-p').textContent=S[i].text;
 $('sc-c').innerHTML=paint(i?S[i].adds:D.sculpt.base.join('\n'));if(M)critter.show(M['step'+i],Math.max(...S.slice(1).map((_,j)=>M['step'+(j+1)].r)))};
 buttons('sc-b',S.map(s=>s.name),step);
-example(exAt);step(stepAt);
-fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M[D.examples[0].id]);example(exAt);step(stepAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
+const T=D.cartoon.recipes,cartoon=i=>{toonAt=i;press('toon-b',i);$('toon-n').textContent=T[i].note;$('toon-c').innerHTML=paint(T[i].code);$('toon-c').scrollTop=0;$('c-toon')?.setAttribute('aria-label',T[i].title+' in 3D. Drag or use the arrow keys to turn it.');if(M)toon.show(M['recipe'+i])};
+buttons('toon-b',T.map(t=>t.title),cartoon);
+example(exAt);step(stepAt);cartoon(toonAt);
+fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M.recipe0);example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
 }
 </script>
 </body>

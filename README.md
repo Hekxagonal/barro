@@ -211,7 +211,7 @@ A change to the language is kept only if these numbers do not get worse. Compare
 
 ### Project page
 
-`page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and every push to `main` publishes it on GitHub Pages. The models, measures and test counts come from the repository; the text is in `page/content.json`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
+`page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and a push to `main` that changes `page/` publishes it on GitHub Pages. The models, measures and test counts come from the commit named in `source`, in `page/content.json`: newer work shows up only when that line changes. The text is in the same file and in `page/template.html`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
 
 ## License
 
