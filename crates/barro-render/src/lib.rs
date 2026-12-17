@@ -169,7 +169,6 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
         far: radius * 4.0,
         hit_eps: pixel / ss as f32 * 0.25,
         normal_eps: pixel * 0.5,
-        ao_step: radius * 0.06,
         radius,
         mode: options.mode,
     };
@@ -282,6 +281,27 @@ pub fn png(image: &RgbImage) -> Vec<u8> {
     png
 }
 
+/// How open the space around a point of the surface is, from 0 to 1: the soft
+/// shadow where two parts meet. It looks to every side and not only along the
+/// normal, which would draw a light ring in the middle of every fillet.
+fn openness(program: &Program, p: Vec3A, n: Vec3A, radius: f32) -> f32 {
+    let mut closed = 0.0;
+    for axis in [Vec3A::X, Vec3A::Y, Vec3A::Z] {
+        for lean in [axis * 0.9, axis * -0.9] {
+            let dir = (n + lean).normalize();
+            // The distance a flat surface would leave, for each unit of reach.
+            let rise = dir.dot(n);
+            for step in 1..=3 {
+                let reach = radius * 0.09 * step as f32;
+                let flat = reach * rise;
+                let room = program.eval_near(p + dir * reach, flat) / flat;
+                closed += rise * (0.5 - 0.5 * room.clamp(-1.0, 1.0)) / step as f32;
+            }
+        }
+    }
+    (1.0 - closed * 0.16).clamp(0.0, 1.0)
+}
+
 /// How much the surface bends at `p`, from -1 (a sharp crease) to 1 (a sharp
 /// ridge). The Laplacian of a distance field is twice the mean curvature of
 /// the surface; measured in model radii, so the result does not depend on the
@@ -317,7 +337,6 @@ struct Camera {
     far: f32,
     hit_eps: f32,
     normal_eps: f32,
-    ao_step: f32,
     /// Radius of the model: the unit of curvature.
     radius: f32,
     mode: Mode,
@@ -348,18 +367,7 @@ impl Camera {
         let diffuse = n.dot(key).max(0.0) * 0.62 + n.dot(fill).max(0.0) * 0.16;
         let ambient = 0.24 + 0.10 * n.dot(up);
 
-        // Ambient occlusion: how much less room there is along the normal than
-        // free space would have.
-        let mut occlusion = 0.0;
-        let mut weight = 1.0;
-        for i in 1..=5 {
-            let h = self.ao_step * i as f32;
-            occlusion += (h - program.eval(p + n * h)).max(0.0) / h * weight;
-            weight *= 0.6;
-        }
-        let ao = (1.0 - occlusion * 0.45).clamp(0.0, 1.0);
-
-        let light = (ambient + diffuse) * ao;
+        let light = (ambient + diffuse) * openness(program, p, n, self.radius);
         match self.mode {
             Mode::Parts => (program.mix(p, part_table()) * (light * 1.25)).to_array(),
             Mode::Curvature => {

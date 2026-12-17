@@ -171,7 +171,7 @@ python eval/grade.py sheet --out eval-runs/grades-1 eval-runs/<round> eval-runs/
 python eval/grade.py score eval-runs/grades-1
 ```
 
-The first command draws the models side by side under letters, in an order that changes from row to row, and writes `grades.csv` to fill in with shape and finish from 1 to 5. What each grade means, for the cartoon style the evaluation aims at, is in [eval/rubric.md](eval/rubric.md). The second one gives the mean of each round.
+The first command draws the models side by side under letters, in an order that changes from row to row, and writes `grades.md`: what each grade means, from [eval/rubric.md](eval/rubric.md), and one table per request to fill in with shape and finish from 1 to 5. The second one gives the mean of each round.
 
 #### Rounds compared
 

@@ -148,13 +148,49 @@ A third sheet (`eval-runs/grades-3`, same day) measured the delivery of the whol
 - **The same picture can get another grade.** Ten models had been on the first sheet: their shape grade moved by 0.7 on average, and the dog of `review-opus` went from 4 to 2. Do not read anything into one request, including what is said above about the dog and the hand.
 - **What holds over the three sheets is the model:** Sonnet stays between 2.2 and 2.4 and Opus between 3.2 and 3.9, whatever was changed in the engine, the instructions or the delivery.
 
-#### Next: cartoon as the target
+#### Cartoon as the target
 
-Decided on 2026-12-15: the figures aim at a cartoon style, and realism is left for later tests. No round has run with this yet. The skill now opens with the style, has new proportions (big head, short thick limbs) and recipes in that style: a sitting bear cub, a standing lamb, fins. The old table of the quadruped, which gave a thin long-necked dog, is gone; the human table, the finger and the hind leg stay under "Realistic, only when asked". The server's instructions name the style too, for agents without the skill.
+Decided on 2026-12-15: the figures aim at a cartoon style, and realism is left for later tests. The skill now opens with the style, has new proportions (big head, short thick limbs) and recipes in that style: a sitting bear cub, a standing lamb, fins. The old table of the quadruped, which gave a thin long-necked dog, is gone; the human table, the finger and the hind leg stay under "Realistic, only when asked". The server's instructions name the style too, for agents without the skill.
 
 The recipes are subjects outside `eval/requests.txt`, but the table of four-legged animals and the notes on fish, mushrooms and hands speak to requests 1 to 5: read a gain there with that in mind.
 
-The test is `eval/requests-cartoon.txt`, chosen for what each subject asks of the engine: a mouse and a rabbit (round and soft), a fish (round and firm, detail, thin shapes) and a mushroom (cuts and a cylinder). When all four pass, the next one is a mud monster. Working bar for passing, on the scale of `eval/rubric.md`: 4 or more in shape and in finish from the person who grades.
+The test is `eval/requests-cartoon.txt`, chosen for what each subject asks of the engine: a mouse and a rabbit (round and soft), a fish (round and firm, detail, thin shapes) and a mushroom (cuts and a cylinder). From the second cartoon round on, also an open hand, the same request as in `eval/requests.txt`. When all of them pass, the next one is a mud monster. Working bar for passing, on the scale of `eval/rubric.md`: 4 or more in shape and in finish from the person who grades.
+
+First cartoon round, 2026-12-17: requests 1 to 4 of that list, 60 mm, `--skill`, isolated, one session each. `before` is `e1b88b9` with its own skill, `cartoon` is `e05f850`. Nothing was cut in the client's log.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `before-sonnet` | Sonnet | 8 of 8 | 2.0 | 16.0 | 1709 | 0.06 |
+| `cartoon-sonnet` | Sonnet | 8 of 8 | 2.0 | 13.5 | 1861 | 0.07 |
+| `before-opus` | Opus | 20 of 20 | 5.0 | 25.8 | 4317 | 0.26 |
+| `cartoon-opus` | Opus | 13 of 13 | 3.2 | 18.8 | 2846 | 0.18 |
+
+Graded blind with `eval/rubric.md` by the person (`eval-runs/grades-4`) and by a fresh session of Fable 5.2 (`eval-runs/judge-4`); by decision of the person both weigh the same. Shape / finish, mean of the two:
+
+| Request | `before-sonnet` | `cartoon-sonnet` | `before-opus` | `cartoon-opus` |
+| --- | --- | --- | --- | --- |
+| mouse | 3.25 / 3.75 | 3.5 / 3.25 | 3.25 / 3.0 | 3.5 / 3.25 |
+| rabbit | 2.5 / 2.5 | 3.5 / 3.0 | 3.0 / 2.5 | 4.25 / 3.25 |
+| fish | 3.0 / 2.5 | 3.75 / 2.5 | 4.0 / 3.0 | 3.75 / 3.0 |
+| mushroom | 3.5 / 3.75 | 3.0 / 3.75 | 4.5 / 4.25 | 4.25 / 3.25 |
+| mean | 3.06 / 3.12 | 3.44 / 3.12 | 3.69 / 3.19 | 3.94 / 3.19 |
+
+- **No request passes** (4 in both). The rabbit and the mushroom of `cartoon-opus` pass in shape; every one fails in finish.
+- **Shape went up a little, finish did not move.** Shape: +0.38 with Sonnet and +0.25 with Opus, inside the noise (standard error about 0.35); the rabbit gained 1 or more with both. Finish: 0.0 with both.
+- **The two graders agree less than before** (correlation 0.30 in shape, 0.14 in finish, mean difference 0.7). The range is narrower and there are only 16 models.
+- **The finish is the engine's, not the agent's.** The person's notes name the same thing on mice and rabbits: an outline where the ear meets the head, arms that melt into the body. Setting `k: 0` on those two joins of a mouse, with nothing else changed, removes both (`eval-runs/cartoon-study/junction.png`). `smin` swells the surface by up to `k / 4` wherever two parts run side by side, and its band ends in a visible line. A closer look, below, found that half of it was the shading of the pictures.
+- **Also from the notes:** gill grooves that run into the fin (all fish), eyes that stick out or sink, and details nobody asked for (a face on the mushroom).
+
+#### The join and the shading, fixed after that round
+
+Tried on the 16 scenes of the round, with no new session (`eval-runs/joint`, old and new engine side by side):
+
+- **The outline around the ears was mostly the shading.** The contact shadow only looked along the normal, which darkens both sides of a fillet and leaves its middle light: a ring around every join, in every picture the graders and the agents have seen so far. Without it, the same shape has no ring. `openness` now looks to six sides (`barro-render` and `sdf.wgsl`). Finish grades given before this are not comparable with later ones.
+- **The melted arms were the shape.** `smin` is now cubic: it swells by `k / 6` at most instead of `k / 4`, and the curvature is continuous where the fillet ends. Arms and haunches keep their outline with the same `k`.
+- **Joining only where parts cross at an angle was tried and dropped.** It scaled `k` by the angle between the two surfaces. It separated the arms a little more, but left lines across bodies that bend, because the direction of a `sweep` jumps from one segment to the next.
+- Views take 1.2 to 1.25 times as long on the scenes timed.
+- Not fixed by this: eyes that stick out, gill grooves that run into the fin, the slit between a cupped ear and the head.
+- Proposed next: a join that is soft at one place and dry elsewhere, `blend(body, arm, k: 0.05, at: arm.start, r: 0.15)`.
 
 #### A second grader
 

@@ -47,7 +47,7 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
     return min(a, b);
   }
   let h = max(k - abs(a - b), 0.0) / k;
-  return min(a, b) - h * h * k * 0.25;
+  return min(a, b) - h * h * h * k / 6.0;
 }
 
 // How much of the other side of a blend shows: 0 away from the fillet, 1/2
@@ -299,6 +299,24 @@ fn normal_at(p: vec3f, h: f32) -> vec3f {
   );
 }
 
+// How open the space around a point of the surface is, the same as
+// `openness` in `barro_render`.
+fn openness(p: vec3f, n: vec3f, radius: f32) -> f32 {
+  var closed = 0.0;
+  for (var i = 0; i < 6; i++) {
+    var lean = vec3f(0.0);
+    lean[i / 2] = select(-0.9, 0.9, i % 2 == 0);
+    let dir = normalize(n + lean);
+    let rise = dot(dir, n);
+    for (var j = 1; j <= 3; j++) {
+      let reach = radius * 0.09 * f32(j);
+      let room = map(p + dir * reach, reach * rise).w / (reach * rise);
+      closed += rise * (0.5 - 0.5 * clamp(room, -1.0, 1.0)) / f32(j);
+    }
+  }
+  return clamp(1.0 - closed * 0.16, 0.0, 1.0);
+}
+
 @fragment
 fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let ndc = vec2f(frag.x / u.screen.x * 2.0 - 1.0, 1.0 - frag.y / u.screen.y * 2.0);
@@ -375,15 +393,7 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let fill = normalize(right * 0.8 - up * 0.2 - view * 0.5);
   let diffuse = max(dot(n, key), 0.0) * 0.62 + max(dot(n, fill), 0.0) * 0.16;
   let ambient = 0.24 + 0.10 * dot(n, up);
-  // How much less room there is along the normal than free space would have.
-  var occlusion = 0.0;
-  var weight = 1.0;
-  for (var i = 1; i <= 5; i++) {
-    let reach = radius * 0.06 * f32(i);
-    occlusion += max(reach - map(p + n * reach, 3.4e38).w, 0.0) / reach * weight;
-    weight *= 0.6;
-  }
-  let light = (ambient + diffuse) * clamp(1.0 - occlusion * 0.45, 0.0, 1.0);
+  let light = (ambient + diffuse) * openness(p, n, radius);
 
   var color = vec3f(0.72, 0.58, 0.49) * light * 1.12;
   if (mode == 1) {

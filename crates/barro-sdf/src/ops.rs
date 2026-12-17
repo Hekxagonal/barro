@@ -30,14 +30,17 @@ pub fn ellipsoid(p: Vec3A, center: Vec3A, inv_radii: Vec3A, min_radius: f32) -> 
 ///
 /// `k` is the width of the blend, in the same units as the distances. With
 /// `k == 0` it is exactly `min`. The result is never above `min(a, b)` and at
-/// most `k / 4` below it.
+/// most `k / 6` below it.
+///
+/// The blend is cubic: where it ends, the curvature of the surface is the one
+/// of the part alone. A quadratic one swells more and ends in a visible line.
 #[inline]
 pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     if k <= 0.0 {
         return a.min(b);
     }
     let h = (k - (a - b).abs()).max(0.0) / k;
-    a.min(b) - h * h * k * 0.25
+    a.min(b) - h * h * h * k / 6.0
 }
 
 /// Smooth maximum, the dual of [`smin`]. Base of the smooth intersection and

@@ -370,8 +370,8 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
-            // The fillet of a smooth union bulges at most k/4 beyond the hard union.
-            Node::Blend { a, b, k } => a.bounds().union(&b.bounds()).expanded(k * 0.25),
+            // The fillet of a smooth union bulges at most k/6 beyond the hard union.
+            Node::Blend { a, b, k } => a.bounds().union(&b.bounds()).expanded(k / 6.0),
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();

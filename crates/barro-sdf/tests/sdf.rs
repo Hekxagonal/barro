@@ -31,7 +31,7 @@ proptest! {
     fn smin_is_bounded_by_min(a in -5.0f32..5.0, b in -5.0f32..5.0, k in 0.001f32..2.0) {
         let s = smin(a, b, k);
         prop_assert!(s <= a.min(b));
-        prop_assert!(s >= a.min(b) - k * 0.25 - 1e-6);
+        prop_assert!(s >= a.min(b) - k / 6.0 - 1e-6);
     }
 
     #[test]
@@ -686,4 +686,23 @@ fn bytecode_has_sixteen_numbers_per_instruction() {
         assert!(open >= 0);
     }
     assert_eq!(open, 0);
+}
+
+#[test]
+fn a_blend_ends_without_a_line() {
+    // The second derivative of the surface is continuous where the fillet
+    // ends: a jump there is what the eye sees as an outline.
+    let k = 0.2;
+    let bend = |gap: f32| {
+        let step = 2e-3;
+        let at = |x: f32| smin(0.0, x, k) as f64;
+        (at(gap + step) + at(gap - step) - 2.0 * at(gap)) / (step as f64).powi(2)
+    };
+    assert!(bend(0.5 * k).abs() > 1.0, "there is a fillet in the middle");
+    assert!(
+        bend(0.97 * k).abs() < 0.3,
+        "and it fades out: {}",
+        bend(0.97 * k)
+    );
+    assert!(smin(0.0, 0.0, k) >= -k / 6.0 - 1e-6);
 }

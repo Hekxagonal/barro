@@ -1,5 +1,6 @@
 # The cartoon test: few requests, each one for something the engine must do well.
-# All four have to pass before the last one is tried. Keep the list fixed.
+# All the others have to pass before the last one is tried. Add after the ones already run, so
+# the numbers of the earlier rounds stay the same.
 # round and soft
 a mouse
 # round and soft, with long ears
@@ -8,5 +9,7 @@ a rabbit
 a fish
 # cuts and a cylinder
 a mushroom
-# only after the four above pass
+# fingers: thin shapes close together (from the second cartoon round on)
+an open hand
+# only after all the above pass
 a mud monster
