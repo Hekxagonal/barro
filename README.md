@@ -209,6 +209,10 @@ Both sheets show the same four rounds, paired in two ways. Compare inside a pair
 
 A change to the language is kept only if these numbers do not get worse. Compare rounds of the same model: the model that drives changes the result more than the engine does.
 
+### Project page
+
+`page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and a push to `main` that changes `page/` publishes it on GitHub Pages. The models, measures and test counts come from the commit named in `source`, in `page/content.json`: newer work shows up only when that line changes. The text is in the same file and in `page/template.html`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
+
 ## License
 
 Apache-2.0. The viewer embeds three.js (MIT), in `crates/barro-viewer/assets/vendor`.
