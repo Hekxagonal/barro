@@ -10,7 +10,7 @@ The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full 
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, or in one place only), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
@@ -19,11 +19,11 @@ What exists:
 - a live viewer in the browser that draws the model itself on the GPU (raymarching in WGSL, with the mesh as the fallback and for the wireframe), with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
-Both examples below were modelled through the MCP tools, looking at the views between steps: [examples/mushroom.barro](examples/mushroom.barro) and [examples/fish.barro](examples/fish.barro).
+These five were modelled by Claude Opus through the MCP tools, each from a request as short as "a mouse, 60 mm tall", and are shown as the agent left them:
 
-| | |
-| --- | --- |
-| ![Four views of the mushroom](docs/img/mushroom.png) | ![Four views of the fish](docs/img/fish.png) |
+![A mouse, a rabbit, a fish, a mushroom and an open hand, in clay](docs/img/cartoons.png)
+
+The scenes are [mouse](examples/mouse.barro), [rabbit](examples/rabbit.barro), [cartoon-fish](examples/cartoon-fish.barro), [cartoon-mushroom](examples/cartoon-mushroom.barro) and [open-hand](examples/open-hand.barro). The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
 
@@ -41,6 +41,16 @@ skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # 
 ```
 
 `bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface (`from:`, `to:`), with a reach `r` and a depth `by`. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+
+### Junctions
+
+`k` is how soft a junction is. With `at` and `r` it is soft near one point and dry elsewhere, so a limb that lies along the body keeps its outline:
+
+```
+blend(body, head, k: 0.1)                                     # soft wherever the two are close
+blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)    # soft at the shoulders, on both sides
+blend(head, eye, k: 0)                                        # a hard junction
+```
 
 ### Live viewer
 
@@ -74,7 +84,7 @@ Barro is made for agents that have access to the computer where the server runs.
 
 ### Skill
 
-[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and proportion tables for a human, a cartoon character and a quadruped. For Claude Code, copy the folder to `~/.claude/skills/barro`.
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 
@@ -175,35 +185,42 @@ The first command draws the models side by side under letters, in an order that 
 
 #### Rounds compared
 
-Four rounds so far are comparable: the same five requests, one session each, driven by two models on two engines. Every session exported its model.
+The test in use now is five short requests in a cartoon style: a mouse, a rabbit, a fish, a mushroom and an open hand. Two rounds of it, each with two models, one session per request. Every session exported its model. The hand joined in round 2.
 
 | Round | Model | Engine | Scripts without error | Evals per session | USD per session |
 | --- | --- | --- | --- | --- | --- |
-| `detail` | Sonnet | phase 2 (`9f6ea6a`) | 12 of 12 | 2.4 | 0.15 |
-| `phase3-widen` | Sonnet | phase 3 (`d70b632`) | 11 of 11 | 2.2 | 0.18 |
-| `phase2-opus` | Opus | phase 2 (`9f6ea6a`) | 28 of 30 | 6.0 | 0.51 |
-| `phase3-opus` | Opus | phase 3 (`d70b632`) | 22 of 22 | 4.4 | 0.49 |
+| `cartoon-sonnet` | Sonnet | round 1 (`e05f850`) | 8 of 8 | 2.0 | 0.07 |
+| `spot-sonnet` | Sonnet | round 2 (`49e4af5`) | 9 of 11 | 2.2 | 0.07 |
+| `cartoon-opus` | Opus | round 1 (`e05f850`) | 13 of 13 | 3.2 | 0.18 |
+| `spot-opus` | Opus | round 2 (`49e4af5`) | 20 of 20 | 4.0 | 0.21 |
 
-- **The model weighs more than the engine.** Opus sends 2 to 2.5 times as many scripts as Sonnet, adds more detail and costs about three times as much, on either engine.
-- **Phase 3 shortened the work; it did not visibly raise the shape.** With Opus the script of the hand went from 34 lines to 19 and the dog from 11 evals to 3, and the shorter work was graded lower.
-- **Graded blind by one person, from 1 to 5, the mean shape was:** Sonnet 2.3 on both engines, Opus 3.9 on phase 2 and 3.4 on phase 3. One session per request is a small sample.
-- **These rounds do not settle what phase 3 is worth.** The client cut the server's instructions at 4096 characters: phase 2 lost only the final example and a few rules, phase 3 lost most of the text on brushes and all of the anchors. This is fixed since; [docs/status.md](docs/status.md) has the details and the newer rounds.
+Round 2 has a smoother junction, a junction that can be soft in one place only (`at:` and `r:`), fairer shading in the pictures and a better skill. Grades from 1 to 5, given blind by a separate Claude session with [eval/rubric.md](eval/rubric.md), mean of the four requests both rounds have:
 
-Both sheets show the same four rounds, paired in two ways. Compare inside a pair: across pairs two things change at once.
+| Model | Shape, round 1 | Shape, round 2 | Finish, round 1 | Finish, round 2 |
+| --- | --- | --- | --- | --- |
+| Sonnet | 3.6 | 3.5 | 3.5 | 3.4 |
+| Opus | 4.1 | 4.2 | 3.5 | 3.6 |
+
+- **The defects that started round 2 are gone from the pictures:** the dark outline around the ears, and arms that melted into the body for their whole length. Both models used the new junction on the arms of the mouse and the rabbit.
+- **The mean grade did not move.** The differences are within the noise of one session per request. A person graded round 1 but not round 2.
+- **A figure passes with 4 or more in shape and in finish.** In round 2 the mouse, the rabbit and the mushroom of Opus pass; none of Sonnet's do. The fish is still the weakest: the gill runs into the side fin.
+- **The model weighs more than the engine.** Opus sends about twice as many scripts as Sonnet, adds more detail and costs about three times as much.
+
+<details>
+<summary>Round 1 and round 2, with the same model</summary>
+
+![Four requests in the first and in the second cartoon round, with Sonnet and with Opus](docs/img/eval-engines.png)
+
+</details>
 
 <details>
 <summary>Sonnet and Opus, on the same engine</summary>
 
-![The five requests modelled by Sonnet and by Opus, on the phase 2 and the phase 3 engine](docs/img/eval-models.png)
+![The five requests of round 2, modelled by Sonnet and by Opus](docs/img/eval-models.png)
 
 </details>
 
-<details>
-<summary>Phase 2 and phase 3, with the same model</summary>
-
-![The five requests on the phase 2 and the phase 3 engine, with Sonnet and with Opus](docs/img/eval-phases.png)
-
-</details>
+The earlier rounds, which compared phase 2 and phase 3 of the engine on other requests, are in [docs/status.md](docs/status.md).
 
 `python eval/compare.py` draws both sheets again from the folders in `eval-runs/`, without running any session (it needs Pillow and the release build of `barro`).
 

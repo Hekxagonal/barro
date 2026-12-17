@@ -18,24 +18,24 @@ RUNS = ROOT / "eval-runs"
 OUT = ROOT / "docs" / "img"
 BARRO = ROOT / "target" / "release" / ("barro.exe" if sys.platform == "win32" else "barro")
 
-# Round folder: the model that drove, the engine and the commit it was built from.
+# Round folder: the model that drove, the round and the commit of its engine.
 ROUNDS = {
-    "detail": ("Sonnet", "Phase 2", "9f6ea6a"),
-    "phase3-widen": ("Sonnet", "Phase 3", "d70b632"),
-    "phase2-opus": ("Opus", "Phase 2", "9f6ea6a"),
-    "phase3-opus": ("Opus", "Phase 3", "d70b632"),
+    "cartoon-sonnet": ("Sonnet", "Cartoon round 1", "e05f850"),
+    "spot-sonnet": ("Sonnet", "Cartoon round 2", "49e4af5"),
+    "cartoon-opus": ("Opus", "Cartoon round 1", "e05f850"),
+    "spot-opus": ("Opus", "Cartoon round 2", "49e4af5"),
 }
 REQUESTS = [
-    ("01-a-stylised-mushroom", "1 · a stylised mushroom"),
-    ("02-a-chubby-fish", "2 · a chubby fish"),
-    ("03-a-sitting-cat", "3 · a sitting cat"),
-    ("04-a-standing-dog", "4 · a standing dog"),
+    ("01-a-mouse", "1 · a mouse"),
+    ("02-a-rabbit", "2 · a rabbit"),
+    ("03-a-fish", "3 · a fish"),
+    ("04-a-mushroom", "4 · a mushroom"),
     ("05-an-open-hand", "5 · an open hand"),
 ]
 SCULPT = re.compile(r"\b(bend|twist|taper|inflate|pinch|crease|flatten|noise)\(")
 
 INK, SOFT, LINE, PAPER = (28, 28, 30), (105, 105, 112), (222, 222, 226), (255, 255, 255)
-TINT = {"Sonnet": (232, 240, 250), "Opus": (250, 238, 226), "Phase 2": (236, 240, 232), "Phase 3": (244, 234, 244)}
+TINT = {"Sonnet": (232, 240, 250), "Opus": (250, 238, 226), "Cartoon round 2": (236, 240, 232)}
 
 
 def font(size, bold=False):
@@ -73,7 +73,7 @@ def report(round_name):
     return rows, total
 
 
-def sheet(path, title, subtitle, groups, notes):
+def sheet(path, title, subtitle, groups, notes, requests):
     """groups: [(group label, tint key, [round, round])]; columns keep that order."""
     cell, gap, group_gap, left, pad = 430, 14, 44, 0, 36
     cap_h, head_h, band_h, row_label_h = 62, 132, 40, 34
@@ -83,13 +83,14 @@ def sheet(path, title, subtitle, groups, notes):
     body_top = top + band_h + head_h
     row_h = row_label_h + cell + cap_h + 18
     notes_h = 40 + 30 * len(notes)
-    height = body_top + len(REQUESTS) * row_h + notes_h + pad
+    height = body_top + len(requests) * row_h + notes_h + pad
     img = Image.new("RGB", (width, height), PAPER)
     d = ImageDraw.Draw(img)
     d.text((pad, 34), title, font=font(40, True), fill=INK)
-    d.text((pad, 92), subtitle, font=font(21), fill=SOFT)
+    for i, line in enumerate(subtitle.split("\n")):
+        d.text((pad, 88 + 26 * i), line, font=font(21), fill=SOFT)
 
-    data = {r: report(r) for r in ROUNDS}
+    data = {r: report(r) for _, r in columns}
     xs, x = {}, pad
     for gi, (label, tint, rounds) in enumerate(groups):
         x0 = x
@@ -102,8 +103,8 @@ def sheet(path, title, subtitle, groups, notes):
         x += group_gap
 
     for (gi, r), cx in xs.items():
-        model, phase, commit = ROUNDS[r]
-        vary = phase if groups[gi][1] in ("Sonnet", "Opus") else model
+        model, which, commit = ROUNDS[r]
+        vary = which if groups[gi][1] in ("Sonnet", "Opus") else model
         t = data[r][1]
         y = top + band_h + 6
         d.text((cx, y), vary, font=font(27, True), fill=INK)
@@ -111,7 +112,7 @@ def sheet(path, title, subtitle, groups, notes):
         d.text((cx, y + 66), f"{t['clean']} scripts ran · {t['evals']} evals a session", font=font(17), fill=INK)
         d.text((cx, y + 90), f"{t['tokens']} tokens written · {t['usd']} USD a session", font=font(17), fill=INK)
 
-    for ri, (folder, label) in enumerate(REQUESTS):
+    for ri, (folder, label) in enumerate(requests):
         y = body_top + ri * row_h
         d.line((pad, y, width - pad, y), fill=LINE, width=1)
         d.text((pad, y + 6), label, font=font(19, True), fill=INK)
@@ -127,7 +128,7 @@ def sheet(path, title, subtitle, groups, notes):
             d.text((cx, cy), first, font=font(16), fill=INK)
             d.text((cx, cy + 24), f"sculpting: {row['ops']}", font=font(16), fill=SOFT)
 
-    y = body_top + len(REQUESTS) * row_h + 10
+    y = body_top + len(requests) * row_h + 10
     d.line((pad, y, width - pad, y), fill=LINE, width=1)
     for i, note in enumerate(notes):
         d.text((pad, y + 16 + 30 * i), note, font=font(18), fill=SOFT)
@@ -136,20 +137,21 @@ def sheet(path, title, subtitle, groups, notes):
 
 
 NOTES = [
-    "Each frame holds the four views the agent sees: front, side, three-quarter, top. One session per request, 60 mm tall, with --skill.",
-    "eval = a script sent to the engine · look = a picture asked for · lines = length of the final script · sculpting = deformations and brushes in it.",
-    "The counts are not a grade: a person grades shape. One session per request is a small sample; one odd model is within the spread of two equal runs.",
+    "Each frame holds the four views the agent sees: front, side, three-quarter, top.",
+    "One session per request, 60 mm tall, with --skill. One odd model is within the spread of two equal runs.",
+    "eval = a script sent to the engine · look = a picture asked for",
+    "lines = length of the final script · sculpting = deformations and brushes in it",
 ]
 
 sheet(OUT / "eval-models.png",
       "Sonnet and Opus",
-      "Same engine, same requests; only the model that drives changes. Compare inside each pair.",
-      [("Phase 2 engine", "Phase 2", ["detail", "phase2-opus"]),
-       ("Phase 3 engine", "Phase 3", ["phase3-widen", "phase3-opus"])],
-      NOTES)
-sheet(OUT / "eval-phases.png",
-      "Phase 2 and phase 3",
-      "Same model, same requests; only the engine changes (phase 3 adds deformations and brushes). Compare inside each pair.",
-      [("Sonnet", "Sonnet", ["detail", "phase3-widen"]),
-       ("Opus", "Opus", ["phase2-opus", "phase3-opus"])],
-      NOTES)
+      "Same engine, same requests;\nonly the model that drives changes.",
+      [("Cartoon round 2", "Cartoon round 2", ["spot-sonnet", "spot-opus"])],
+      NOTES, REQUESTS)
+sheet(OUT / "eval-engines.png",
+      "Two cartoon rounds",
+      "Same model, same requests. Round 2 has the smoother join, the join in one place, fairer shading and a better skill.\n"
+      "Compare inside each pair.",
+      [("Sonnet", "Sonnet", ["cartoon-sonnet", "spot-sonnet"]),
+       ("Opus", "Opus", ["cartoon-opus", "spot-opus"])],
+      NOTES, REQUESTS[:4])

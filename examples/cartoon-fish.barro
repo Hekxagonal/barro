@@ -1,0 +1,16 @@
+# Asked for as "a fish", 60 mm tall, in an evaluation session of Claude Opus.
+# Exactly as the agent left it.
+body   = ellipsoid(at: (0, 0.75, 0), size[0.42, 0.55, 0.7])
+root   = sweep(spline[body.local(0, 0, -0.6), body.local(0, 0.05, -1), body.local(0, 0.08, -1.2)], radius[0.28, 0.17, 0.11])
+lobe_u = bend(ellipsoid(at: root.end + up * 0.24 + back * 0.12, size[0.07, 0.32, 0.19]), angle: 40, towards: back)
+lobe_d = bend(ellipsoid(at: root.end + down * 0.28 + back * 0.14, size[0.08, 0.3, 0.18]), angle: 40, towards: back)
+tailfin = blend(lobe_u, lobe_d, k: 0.05)
+dorsal = bend(ellipsoid(at: body.local(0, 0.95, -0.1), size[0.07, 0.25, 0.28]), angle: 45, towards: back)
+side_fin = ellipsoid(at: body.local(0.85, -0.25, 0.25), size[0.06, 0.13, 0.2])
+fish0  = blend(gills, root, k: 0.15) |> blend(tailfin, k: 0.07) |> blend(dorsal, k: 0.08) |> blend(mirror_x(side_fin), k: 0.05) |> blend(lips, k: 0.05) |> blend(mirror_x(eye), k: 0.015)
+gill1  = crease(body, from: body.local(0.66, 0.4, 0.38), to: body.local(0.7, -0.4, 0.38), r: 0.05, by: 0.018)
+gills  = crease(gill1, from: body.local(-0.66, 0.4, 0.38), to: body.local(-0.7, -0.4, 0.38), r: 0.05, by: 0.018)
+eye    = ellipsoid(at: body.local(0.47, 0.25, 0.78), size[0.1, 0.12, 0.08])
+lips   = ellipsoid(at: body.local(0, -0.2, 0.97), size[0.14, 0.1, 0.08])
+mouth  = sweep(spline[lips.local(-0.7, 0.1, 0.8), lips.local(0, -0.2, 1), lips.local(0.7, 0.1, 0.8)], radius: 0.022)
+fish   = carve(fish0, mouth, k: 0.01) |> flat_base(y: 0.28)

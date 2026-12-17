@@ -52,7 +52,7 @@ A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests
 - After every round, write it into the table of `docs/status.md`, which lists all of them.
 - Always ask the user before updating the comparison (the two sheets and "Rounds compared" in the README): say which round would go in and which one it would replace, and wait for a yes. Then:
   1. if the round has a comparable pair (same requests and `--skill`, with only the model or only the engine different), add it to `ROUNDS` and to the pairs at the end of `eval/compare.py`, replacing the round it supersedes, and run `python eval/compare.py`. It costs nothing: it only reads rounds already run;
-  2. look at both sheets (`docs/img/eval-models.png` and `docs/img/eval-phases.png`), then update the table and the conclusions under "Rounds compared" in the README. Take the numbers from `barro eval-report`, and rewrite a conclusion that no longer holds instead of adding one beside it.
+  2. look at both sheets (`docs/img/eval-models.png` and `docs/img/eval-engines.png`), then update the table and the conclusions under "Rounds compared" in the README. Take the numbers from `barro eval-report`, and rewrite a conclusion that no longer holds instead of adding one beside it.
 - A comparison sheet never has more than 5 rows (one row is one request). When a round covers more requests, ask the user which 5 to show; the numbers of the whole round still go into `docs/status.md`.
 - The rounds live only on the machine that ran them. If a folder that `eval/compare.py` names is missing, keep the sheets as they are and say so; do not run a paid round to get it back.
 

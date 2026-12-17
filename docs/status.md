@@ -194,7 +194,32 @@ Tried on the 16 scenes of the round, with no new session (`eval-runs/joint`, old
 - The other defects the graders named were the agent's, so they went into the skill: where the centre of an eye goes, the rim around the hollow of an ear, a gap between a gill and the fin, nothing nobody asked for. Tried by hand on a mouse and a fish of the round (`eval-runs/joint/local.png`); **no agent has used any of it yet**.
 - The viewer takes about 5 s to show Exact the first time (the GPU driver compiles the shader), and shows the mesh meanwhile. Same as before these changes.
 
-Next: a full round with the open hand (`--only 1-5`), graded by both.
+#### The second cartoon round, with the local join (`49e4af5`)
+
+`--requests eval/requests-cartoon.txt --only 1-5`, with the skill; the first one with the open hand.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `spot-sonnet` | Sonnet | 9 of 11 | 2.2 | 12.2 | 1995 | 0.07 |
+| `spot-opus` | Opus | 20 of 20 | 4.0 | 18.2 | 3239 | 0.21 |
+
+- All ten sessions exported. Both models used `at:` and `r:` without trouble for the arms of the mouse and the rabbit, the way the skill shows it; Opus also for a thumb and Sonnet for a fin.
+- Both errors are from one fish: `.start` asked of an ellipsoid, which has none, and then a part of the script that had failed. The manual only shows `at: arm.start`; it could also show an anchor for a part that is not a limb.
+
+Graded blind by a fresh Fable session (`eval-runs/judge-5`). The person chose not to grade this round; their impression is that the figures improved by 0.5 to 1 all round, which the grades below do not show. Shape / finish, next to what the same kind of session gave round 1:
+
+| Request | `cartoon-sonnet` | `spot-sonnet` | `cartoon-opus` | `spot-opus` |
+| --- | --- | --- | --- | --- |
+| mouse | 4.0 / 3.5 | 3.5 / 3.5 | 4.0 / 3.5 | 4.5 / 4.0 |
+| rabbit | 4.0 / 4.0 | 3.5 / 3.0 | 4.5 / 4.0 | 4.5 / 4.0 |
+| fish | 3.5 / 3.0 | 3.5 / 3.0 | 3.5 / 3.0 | 4.0 / 2.5 |
+| mushroom | 3.0 / 3.5 | 3.5 / 4.0 | 4.5 / 3.5 | 4.0 / 4.0 |
+| open hand | | 3.0 / 3.0 | | 4.0 / 3.0 |
+| mean of the first four | 3.62 / 3.50 | 3.50 / 3.38 | 4.12 / 3.50 | 4.25 / 3.62 |
+
+- **Three of the ten pass** (4 in both): the mouse, the rabbit and the mushroom of Opus. In round 1 this grader passed both rabbits. The mud monster waits for all five to pass.
+- **The mean did not move:** -0.12 in both with Sonnet, +0.12 in both with Opus, inside the noise. The two sheets are not strictly comparable: four pictures a row against two, and the old shading against the new one.
+- What cost most now is the agent's: the gill still runs into the side fin (both fish), arms of a rabbit that hang free, hand creases that look stamped.
 
 #### A second grader
 
