@@ -20,13 +20,14 @@ Model a **cartoon** unless the person asks for something realistic: a big head, 
 - Nothing thinner than a tenth of the body: legs, tails and arms are thick tubes with round ends.
 - Every part sinks into its neighbour by a third or more and is joined with a soft `k`. A part that only touches looks stuck on.
 - A limb that lies along the body (arms on a belly, a folded wing) is soft at its root only: `blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)`. With a plain `k` it melts into the body for its whole length.
+- A part that flows out of its neighbour on one side and folds on the other takes a `k` for each place: a snout that slopes from the forehead and tucks under the chin, a hanging cheek or belly. `blend(head, snout, k[(snout.top, 0.2), (snout.bottom, 0.03)])`. Most junctions need one `k`; use this where the two sides should look different, and check that the wide side has not buried a small feature next to it, such as a nose.
 
 ## The loop
 
 1. **Decide the pose and the size first.** Which way does it face (+Z is the front)? What sits on the bed (the lowest part, cut by `flat_base`)? Pick the total height in your own units (2 or 3 is comfortable) and derive everything from the tables below.
 2. **Main masses only.** Three to six parts: torso, head, limbs as plain `sweep`s or `ellipsoid`s, joined by `blend`. No face, no fingers. `eval` it.
 3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now. Detail never rescues a bad silhouette.
-4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one, or a `blend` with `at:` and `r:` that is soft in one place. `mode: "curvature"` shows sharp junctions as blue lines.
+4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one, or a `blend` with `at:` and `r:` that is soft in one place. One that should flow above and fold below needs `k[...]`. A warning that the fillet is too wide means the parts have lost their shape: lower `k`. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
 6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch` along `from:`/`to:`; a straight fold, an eyelid or the line between two toes is `crease`; a curved mouth is a thin `sweep` carved out (see the recipes). `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.

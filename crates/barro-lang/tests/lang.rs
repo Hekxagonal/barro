@@ -686,3 +686,112 @@ figure = {join}"
         assert!(found[0].help.is_some());
     }
 }
+
+#[test]
+fn a_blend_can_have_a_fillet_for_each_point() {
+    let scene = |join: &str| {
+        format!(
+            "wall = ellipsoid(at: (0, 0, -0.5), size[1.2, 1.6, 0.5])
+drop = sphere(at: (0, -0.45, 0.2), r: 0.5)
+cheek = sphere(at: (0.6, 0, 0), r: 0.3)
+figure = {join}"
+        )
+    };
+    let field = |join: &str| {
+        let m = model(&scene(join));
+        let seen = m.warnings.iter().filter(|w| w.message.contains("k["));
+        assert_eq!(seen.count(), 0, "{:#?}", m.warnings);
+        Program::compile(m.root.as_ref().unwrap())
+    };
+    let points = "(drop.top, 1.0), (drop.bottom, 0.06)";
+    let short = field(&format!("blend(wall, drop, k[{points}])"));
+    let long = field(&format!("blend(wall, drop, k: [{points}])"));
+    let (soft, tight) = (
+        field("blend(wall, drop, k: 1)"),
+        field("blend(wall, drop, k: 0.06)"),
+    );
+    let (top, bottom) = (Vec3A::new(0.0, 0.05, 0.2), Vec3A::new(0.0, -0.95, 0.2));
+    assert!((short.eval(top) - soft.eval(top)).abs() < 1e-4);
+    assert!((short.eval(bottom) - tight.eval(bottom)).abs() < 1e-4);
+    assert_eq!(short.eval(top), long.eval(top));
+
+    // What is said of one cheek goes for its mirror image.
+    let pair = field("blend(wall, mirror_x(cheek), k[(cheek.top, 0.4), (cheek.bottom, 0.02)])");
+    // A point on each side says they differ.
+    let differ = field("blend(wall, mirror_x(cheek), k[(cheek.top, 0.4), ((-0.6, 0.3, 0), 0.02)])");
+    let (right, left) = (Vec3A::new(0.6, 0.35, 0.0), Vec3A::new(-0.6, 0.35, 0.0));
+    assert!((pair.eval(right) - pair.eval(left)).abs() < 1e-5);
+    assert!(differ.eval(right) < differ.eval(left) - 0.005);
+
+    let m = model(&scene(
+        "blend(wall, drop, k[((0, 9, 0), 0.5), ((0, 9.5, 0), 0.4)])",
+    ));
+    let far = m.warnings.iter().filter(|w| w.message.contains("far from"));
+    assert_eq!(far.count(), 2, "{:#?}", m.warnings);
+
+    // A fillet that swallows the parts builds, and says so; a long one is fine.
+    let wide = |join: &str| {
+        let m = model(&scene(join));
+        let found = m.warnings.iter().find(|w| w.message.contains("too wide"));
+        found.map(|w| w.help.clone().unwrap())
+    };
+    for join in [
+        "blend(wall, drop, k: 1000)",
+        "blend(wall, drop, k[(drop.top, 3), (drop.bottom, 0.05)])",
+        "blend(wall, drop, k[(drop.top + up * 4, 15), (drop.bottom, 0.05)])",
+    ] {
+        assert!(wide(join).unwrap().contains("from 0.5 to 1"), "{join}");
+    }
+    for join in [
+        "blend(wall, drop)",
+        "blend(wall, drop, k: 2)",
+        "blend(wall, drop, k[(drop.top, 2), (drop.bottom, 0.05)])",
+    ] {
+        assert!(wide(join).is_none(), "{join}");
+    }
+
+    let nine = ["(drop.top, 0.1)"; 9].join(", ");
+    for (join, says) in [
+        ("blend(wall, drop, k[0.1])", "needs 2 to 8 points, got 1"),
+        (
+            &*format!("blend(wall, drop, k[{nine}])"),
+            "takes 2 to 8 points, got 9",
+        ),
+        (
+            "blend(wall, drop, k[0.1, 0.2])",
+            "each item of `k[...]` is a point and its fillet",
+        ),
+        (
+            "blend(wall, drop, k[(0.1, 0.2), (drop.top, 0.1)])",
+            "expected a point here",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, up), (drop.bottom, 0.1)])",
+            "expected a number here",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, -0.1), (drop.bottom, 0.1)])",
+            "`k` cannot be negative (-0.1)",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 0.1), (drop.top, 0.2)])",
+            "two points of `k[...]` are in the same place",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 1), (drop.top + down * 0.1, 0)])",
+            "the fillet goes from 1 to 0 in too short a distance (0.1)",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.1)], at: drop.top, r: 1)",
+            "`at` and `r` do not go with it",
+        ),
+        (
+            "carve(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.1)])",
+            "only `blend` takes a `k` for each point",
+        ),
+    ] {
+        let found = errors(&scene(join));
+        assert!(found[0].help.is_some() || says.starts_with("expected"));
+        assert!(found[0].message.contains(says), "{join}: {found:#?}");
+    }
+}

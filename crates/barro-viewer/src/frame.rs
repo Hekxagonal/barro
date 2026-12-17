@@ -21,7 +21,7 @@
 //! f32 box min[3]  f32 box max[3]
 //! f32 step scale  f32 moved  f32 slack  f32 min scale  f32 0  f32 0
 //! f32 instructions[16 * instructions]     see `barro_sdf::Program::bytecode`
-//! f32 records[12 * records]               cones, then segments of strokes
+//! f32 records[12 * records]               cones, segments of strokes, points of fillets
 //! ```
 
 use barro_mesh::Mesh;

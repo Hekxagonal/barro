@@ -221,6 +221,16 @@ Graded blind by a fresh Fable session (`eval-runs/judge-5`). The person chose no
 - **The mean did not move:** -0.12 in both with Sonnet, +0.12 in both with Opus, inside the noise. The two sheets are not strictly comparable: four pictures a row against two, and the old shading against the new one.
 - What cost most now is the agent's: the gill still runs into the side fin (both fish), arms of a rabbit that hang free, hand creases that look stamped.
 
+#### A fillet for each point
+
+`blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])`: its own `k` at 2 to 8 points, even in between, so one side of a junction flows and the other folds. The design and its limits are in [k-mode-plan.md](k-mode-plan.md). Instruction 18 in the program and in the shader; Exact and Mesh show the same shape in the browser on a drop and on a mirrored pair.
+
+- Tried on a drop, two balls and three scenes of `cartoon-opus` with one join changed, with no session (`eval-runs/k-points/sheet.png`). It is plain to see on the drop and the balls, slight on the snout of the mouse, the cheeks of the rabbit and the tail of the fish.
+- Views of those three scenes take 1.1 to 1.3 times as long (the mouse is the slowest): the rays walk in shorter steps.
+- Pushed on purpose: on a drop of radius 0.4, a top `k` of 1.6 is a straight ramp, at 3 the drop is gone, and past 4.3 the engine refuses (the fillet would change too fast for the rays). Nothing broke up or got holes. A far away point gets around that limit, and a plain `k` has none: `k: 1000` made a piece 2.6 tall 346 tall, in silence.
+- So a `blend` now warns when `k` is over four times the radius of its thinnest part, in all its forms. None of the 95 saved scenes and examples gets the warning.
+- The person approved it; the skill says when to use it. No recipe does, and **no agent has used it yet**: the next round shows whether they use it, and where they should not.
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.

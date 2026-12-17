@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use barro_sdf::{
-    Aabb, Brush, Node, PartId, Program, Spot, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS,
+    fillet_fade, Aabb, Brush, Node, PartId, Program, Spot, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -301,6 +301,18 @@ impl<'a> Args<'a> {
             .find(|(n, _, taken)| !taken && n.node == name)?;
         entry.2 = true;
         Some(entry.1)
+    }
+
+    /// The argument, only when it is a list.
+    fn take_list(&mut self, name: &str) -> Option<&'a Spanned<Expr>> {
+        let is_list = self.named.iter().any(|(n, value, taken)| {
+            !taken && n.node == name && matches!(value.node, Expr::List(_))
+        });
+        if is_list {
+            self.take(name)
+        } else {
+            None
+        }
     }
 }
 
@@ -697,6 +709,11 @@ impl<'a> Builder<'a> {
             }
             "sweep" => self.sweep(&mut args, part, def),
             "blend" => {
+                if let Some(points) = args.take_list("k") {
+                    return self.blend_points(&mut args, expr, points, def);
+                }
+                let k_span = args.named.iter().find(|n| n.0.node == "k");
+                let k_span = k_span.map_or(&expr.span, |n| &n.1.span);
                 let k = self.fillet(&mut args, def);
                 let spot = self.spot(&mut args, def);
                 self.finish(&args, &["k", "at", "r"], def);
@@ -718,7 +735,9 @@ impl<'a> Builder<'a> {
                 let mut shapes = shapes?.into_iter();
                 let first = shapes.next()?;
                 let mut reached = false;
+                let mut thin = f32::MAX;
                 let joined = shapes.fold(first, |a, b| {
+                    thin = thin.min(thinnest(&a, &b));
                     let k = k.unwrap_or_else(|| default_k(&a, &b));
                     let node = match spot {
                         None => Node::blend(a.node, b.node, k),
@@ -733,6 +752,7 @@ impl<'a> Builder<'a> {
                     let frame = a.frame.union(&b.frame, node.bounds());
                     Shape { node, frame }
                 });
+                self.warn_of_wide_fillet(k.unwrap_or(0.0), thin, k_span, def);
                 if spot.is_some() && !reached {
                     self.warn(
                         def,
@@ -1575,11 +1595,204 @@ impl<'a> Builder<'a> {
     fn fillet(&mut self, args: &mut Args<'a>, def: usize) -> Option<Option<f32>> {
         match args.take("k") {
             Some(value) => {
+                if let Expr::List(_) = value.node {
+                    let function = &args.function.node;
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error("only `blend` takes a `k` for each point")
+                            .help(format!("give `{function}` one number: `k: 0.03`")),
+                    );
+                    return None;
+                }
                 let k = self.number(value, def)?;
                 self.not_negative(k, value, def).map(Some)
             }
             None => Some(None),
         }
+    }
+
+    /// `blend(a, b, k[(point, k), ...])`: a fillet that changes around the
+    /// junction.
+    fn blend_points(
+        &mut self,
+        args: &mut Args<'a>,
+        expr: &'a Spanned<Expr>,
+        list: &'a Spanned<Expr>,
+        def: usize,
+    ) -> Option<Shape> {
+        const EXAMPLE: &str = "blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])";
+        let spot = args.take("at").or(args.take("r"));
+        if let Some(extra) = spot {
+            self.error(
+                def,
+                &extra.span,
+                Diagnostic::error(
+                    "`k[...]` already says where the junction is soft, so `at` and `r` do not go with it",
+                )
+                .help("drop `at` and `r`, or give a single `k`"),
+            );
+        }
+        self.finish(args, &["k", "at", "r"], def);
+        let points = self.fillet_points(list, EXAMPLE, def);
+        let shapes = self.shapes(args, expr, EXAMPLE, def);
+        let (points, shapes) = (points?, shapes?);
+        if spot.is_some() {
+            return None;
+        }
+
+        let pairs = || (0..points.len()).flat_map(|i| (0..i).map(move |j| (j, i)));
+        let apart = |(i, j): (usize, usize)| points[i].0.distance(points[j].0);
+        let widest = pairs().map(apart).fold(0.0, f32::max);
+        let items = match &list.node {
+            Expr::List(items) => items,
+            _ => return None,
+        };
+        if let Some((_, second)) = pairs().find(|pair| apart(*pair) <= 1e-4 * widest) {
+            self.error(
+                def,
+                &items[second].span,
+                Diagnostic::error("two points of `k[...]` are in the same place")
+                    .help("give one `k` for each place"),
+            );
+            return None;
+        }
+
+        let mut near = vec![false; points.len()];
+        let mut steep = false;
+        let mut thin = f32::MAX;
+        let mut shapes = shapes.into_iter();
+        let first = shapes.next()?;
+        let joined = shapes.fold(first, |a, b| {
+            thin = thin.min(thinnest(&a, &b));
+            let fields = [Program::compile(&a.node), Program::compile(&b.node)];
+            for (near, (p, _)) in near.iter_mut().zip(&points) {
+                *near |= fields.iter().all(|f| f.eval((*p).into()).abs() <= widest);
+            }
+            let points = on_both_sides(&fields, &points, widest);
+            // Past this the surface of the field has no safe step for a ray.
+            steep |= fillet_fade(&points) > 1.0;
+            let node = Node::blend_points(a.node, b.node, points);
+            let frame = a.frame.union(&b.frame, node.bounds());
+            Shape { node, frame }
+        });
+        if steep {
+            let slope = |(i, j): (usize, usize)| (points[i].1 - points[j].1).abs() / apart((i, j));
+            let (i, j) = pairs().max_by(|a, b| slope(*a).total_cmp(&slope(*b)))?;
+            let short = |v: f32| (v * 1000.0).round() / 1000.0;
+            self.error(
+                def,
+                &items[j].span,
+                Diagnostic::error(format!(
+                    "the fillet goes from {} to {} in too short a distance ({})",
+                    short(points[i].1),
+                    short(points[j].1),
+                    short(apart((i, j)))
+                ))
+                .help("move those two points apart, or bring their `k` closer"),
+            );
+            return None;
+        }
+        let widest = (0..points.len()).max_by(|i, j| points[*i].1.total_cmp(&points[*j].1))?;
+        self.warn_of_wide_fillet(points[widest].1, thin, &items[widest].span, def);
+        for (item, near) in items.iter().zip(near) {
+            if !near {
+                self.warn(
+                    def,
+                    &item.span,
+                    Diagnostic::warning(
+                        "a point of `k[...]` is far from where the parts meet, so its fillet hardly shows",
+                    )
+                    .help("put the points on the edge of the junction, such as `drop.top`"),
+                );
+            }
+        }
+        Some(joined)
+    }
+
+    /// A fillet much wider than the parts swells them into one mass, without
+    /// any limit. `thin` is the radius of the thinnest part.
+    fn warn_of_wide_fillet(&mut self, k: f32, thin: f32, span: &Span, def: usize) {
+        if k <= WIDE_FILLET * thin * 1.001 {
+            return;
+        }
+        let short = |v: f32| {
+            format!("{v:.3}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        };
+        self.warn(
+            def,
+            span,
+            Diagnostic::warning(format!(
+                "a fillet of {} is too wide for these parts (the thinnest is {} thick): they swell into one mass",
+                short(k),
+                short(2.0 * thin)
+            ))
+            .help(format!(
+                "for a long curve, `k` from {} to {} is enough",
+                short(thin),
+                short(2.0 * thin)
+            )),
+        );
+    }
+
+    /// The items of `k[(point, k), ...]`.
+    fn fillet_points(
+        &mut self,
+        list: &'a Spanned<Expr>,
+        example: &str,
+        def: usize,
+    ) -> Option<Vec<(Vec3, f32)>> {
+        let Expr::List(items) = &list.node else {
+            return None;
+        };
+        let help = match items.len() {
+            0 | 1 => Some((
+                "needs",
+                "for one fillet all around use `k: 0.1`; for one soft place, `k: 0.1, at: arm.start, r: 0.3`",
+            )),
+            2..=8 => None,
+            _ => Some((
+                "takes",
+                "keep the points where the fillet changes; it is even between them",
+            )),
+        };
+        if let Some((verb, help)) = help {
+            self.error(
+                def,
+                &list.span,
+                Diagnostic::error(format!(
+                    "`k[...]` {verb} 2 to 8 points, got {}",
+                    items.len()
+                ))
+                .help(help),
+            );
+            return None;
+        }
+        let points: Vec<Option<(Vec3, f32)>> = items
+            .iter()
+            .map(|item| match &item.node {
+                Expr::Tuple(pair) if pair.len() == 2 => {
+                    let point = self.point(&pair[0], def);
+                    let k = self
+                        .number(&pair[1], def)
+                        .and_then(|k| self.not_negative(k, &pair[1], def));
+                    point.zip(k)
+                }
+                _ => {
+                    self.error(
+                        def,
+                        &item.span,
+                        Diagnostic::error("each item of `k[...]` is a point and its fillet")
+                            .help(format!("example: {example}")),
+                    );
+                    None
+                }
+            })
+            .collect();
+        points.into_iter().collect()
     }
 
     /// `at` and `r` of a `blend` that is smooth in one place only.
@@ -1801,11 +2014,46 @@ fn same_on_both_sides(field: &Program, at: Vec3, r: f32) -> bool {
     })
 }
 
+/// The points of a fillet, with their mirror images when they are all on one
+/// side of a junction that is the same on both: what is said of one cheek is
+/// meant for the other. Someone who wants the two sides of a symmetric shape to
+/// differ gives a point on each side, and the list stays as it is.
+fn on_both_sides(fields: &[Program; 2], points: &[(Vec3, f32)], widest: f32) -> Vec<(Vec3, f32)> {
+    let off: Vec<(Vec3, f32)> = points
+        .iter()
+        .copied()
+        .filter(|(p, _)| p.x.abs() > 1e-3 * widest)
+        .collect();
+    let one_side = off.iter().all(|p| p.0.x > 0.0) || off.iter().all(|p| p.0.x < 0.0);
+    let paired = off.iter().all(|(p, _)| {
+        let r = points
+            .iter()
+            .map(|(other, _)| other.distance(*p))
+            .filter(|d| *d > 0.0)
+            .fold(f32::MAX, f32::min);
+        fields.iter().all(|f| same_on_both_sides(f, *p, r))
+    });
+    let mut all = points.to_vec();
+    if one_side && paired {
+        all.extend(off.iter().map(|(p, k)| (Vec3::new(-p.x, p.y, p.z), *k)));
+    }
+    all
+}
+
 /// Fillet used when a blend does not say its `k`: a quarter of the thinnest
 /// side, so a chain of blends does not swell the model.
 fn default_k(a: &Shape, b: &Shape) -> f32 {
+    0.25 * thinnest(a, b)
+}
+
+/// A fillet wider than this many times the radius of the thinnest part gets a
+/// warning.
+const WIDE_FILLET: f32 = 4.0;
+
+/// Half the smallest side of the two shapes: the radius of the thinnest.
+fn thinnest(a: &Shape, b: &Shape) -> f32 {
     let thin = |s: &Shape| (s.frame.bounds.size() * 0.5).min_element();
-    0.25 * thin(a).min(thin(b))
+    thin(a).min(thin(b))
 }
 
 fn quote_list(names: &[String]) -> String {

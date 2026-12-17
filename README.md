@@ -10,7 +10,7 @@ The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full 
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, or in one place only), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, or with its own fillet at each point), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
@@ -44,13 +44,16 @@ skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # 
 
 ### Junctions
 
-`k` is how soft a junction is. With `at` and `r` it is soft near one point and dry elsewhere, so a limb that lies along the body keeps its outline:
+`k` is how soft a junction is. With `at` and `r` it is soft near one point and dry elsewhere, so a limb that lies along the body keeps its outline. With a list, one side can flow while the other folds, like a drop running down a wall:
 
 ```
 blend(body, head, k: 0.1)                                     # soft wherever the two are close
 blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)    # soft at the shoulders, on both sides
+blend(wall, drop, k[(drop.top, 0.8), (drop.bottom, 0.05)])    # its own fillet at each point, even in between
 blend(head, eye, k: 0)                                        # a hard junction
 ```
+
+A fillet too wide for its parts swells them into one mass; the answer says so when `k` passes four times the radius of the thinnest one.
 
 ### Live viewer
 

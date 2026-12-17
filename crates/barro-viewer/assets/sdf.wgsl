@@ -74,6 +74,21 @@ fn spot(p: vec3f, at: vec3f, radius: f32, mirrored: bool) -> f32 {
   return 1.0 - (1.0 - here) * (1.0 - fade(p, vec3f(-at.x, at.yz), radius));
 }
 
+// The fillet at `p` of a blend with one for each point, the same as
+// `Curve::at` in `fillet.rs`.
+// a: first record, count, base, rounding.
+fn fillet(p: vec3f, a: vec4f, low: f32, high: f32) -> f32 {
+  var k = a.z;
+  let first = i32(a.x);
+  for (var j = first; j < first + i32(a.y); j++) {
+    let pin = records[3 * j];
+    let away = p - pin.xyz;
+    k += pin.w * sqrt(dot(away, away) + a.w);
+  }
+  k = smin(k, 1.2 * high, 0.2 * high);
+  return -smin(-k, 0.0, low);
+}
+
 // Two spheres and the cone tangent to both.
 // a: start and length; b: axis and start radius; c: end radius, sine, cosine.
 fn cone(p: vec3f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
@@ -205,7 +220,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
         stack[top] = vec4f(part_color(h.y), d);
         top++;
       }
-      case 5, 17 {
+      case 5, 17, 18 {
         let y = stack[top - 1];
         let x = stack[top - 2];
         top--;
@@ -218,6 +233,12 @@ fn map(start: vec3f, band: f32) -> vec4f {
         var k = h.z;
         if (code == 17) {
           k *= spot(p, a.xyz, a.w, h.w > 0.5);
+        } else if (code == 18) {
+          if (other.w - near.w < k) {
+            k = fillet(p, a, b.x, b.y);
+          } else {
+            k = 0.0;
+          }
         }
         stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), smin(x.w, y.w, k));
       }

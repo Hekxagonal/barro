@@ -8,11 +8,13 @@
 //! Axes follow the Barro convention: X right, Y up, +Z is the front of the model.
 
 mod aabb;
+mod fillet;
 mod grid;
 mod ops;
 mod program;
 
 pub use aabb::Aabb;
+pub use fillet::fillet_fade;
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
 pub use ops::{ellipsoid, noise, smax, smin, sphere};
@@ -78,13 +80,13 @@ pub enum Node {
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
-    /// hard union. With a `spot` the fillet is only there; elsewhere the union
-    /// is hard.
+    /// hard union. `soft` says where the fillet is; when it changes from place
+    /// to place, `k` is the widest it can get.
     Blend {
         a: Box<Node>,
         b: Box<Node>,
         k: f32,
-        spot: Option<Spot>,
+        soft: Soft,
     },
     /// Smooth subtraction: `a` without `b`.
     Carve { a: Box<Node>, b: Box<Node>, k: f32 },
@@ -125,7 +127,18 @@ pub enum Node {
     },
 }
 
-/// Where a smooth union is smooth: whole up to half of `r` from the point
+/// Where a smooth union has its fillet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Soft {
+    /// The same `k` all around.
+    Everywhere,
+    /// Around one place; elsewhere the union is hard.
+    At(Spot),
+    /// A `k` for each of these places, changing evenly between them.
+    Points(Vec<(Vec3, f32)>),
+}
+
+/// One place where a smooth union is smooth: whole up to half of `r` from the point
 /// `at`, fading to nothing at `r`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -311,7 +324,7 @@ impl Node {
             a: Box::new(a),
             b: Box::new(b),
             k,
-            spot: None,
+            soft: Soft::Everywhere,
         }
     }
 
@@ -323,7 +336,21 @@ impl Node {
             a: Box::new(a),
             b: Box::new(b),
             k,
-            spot: Some(spot),
+            soft: Soft::At(spot),
+        }
+    }
+
+    /// A union with the fillet `points[i].1` at the place `points[i].0`,
+    /// changing evenly in between. From 2 to 16 points in different places,
+    /// with a [`fillet_fade`] of 1 at most.
+    pub fn blend_points(a: Node, b: Node, points: Vec<(Vec3, f32)>) -> Self {
+        debug_assert!((2..=16).contains(&points.len()));
+        let widest = points.iter().fold(0.0f32, |k, p| k.max(p.1));
+        Node::Blend {
+            a: Box::new(a),
+            b: Box::new(b),
+            k: fillet::REACH * widest,
+            soft: Soft::Points(points),
         }
     }
 
@@ -505,14 +532,20 @@ impl Node {
             Node::Sweep { points, part } => {
                 Node::sweep(points.iter().map(|(p, r)| (flip(p), *r)).collect(), *part)
             }
-            Node::Blend { a, b, k, spot } => Node::Blend {
+            Node::Blend { a, b, k, soft } => Node::Blend {
                 a: Box::new(a.mirrored_x()),
                 b: Box::new(b.mirrored_x()),
                 k: *k,
-                spot: spot.map(|s| Spot {
-                    at: flip(&s.at),
-                    ..s
-                }),
+                soft: match soft {
+                    Soft::Everywhere => Soft::Everywhere,
+                    Soft::At(s) => Soft::At(Spot {
+                        at: flip(&s.at),
+                        ..*s
+                    }),
+                    Soft::Points(points) => {
+                        Soft::Points(points.iter().map(|(p, k)| (flip(p), *k)).collect())
+                    }
+                },
             },
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
