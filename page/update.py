@@ -11,6 +11,8 @@ examples/), the 3D models, the measures and warnings of inspect, the test
 counts, the mesh size, the cartoon recipes of the skill, the images of the
 evaluation rounds and the commits.
 
+critter.js is the critter maker; critter_test.mjs compares it with the engine.
+
 Text written by hand lives in content.json. If the state of a phase changes in
 docs/status.md, the script says so, and that file needs a review.
 
@@ -197,6 +199,7 @@ def main():
     page = (HERE / "template.html").read_text("utf-8")
     for key, value in {
         "COMMIT": commits[0]["h"], "DATE": commits[0]["d"],
+        "CRITTER": (HERE / "critter.js").read_text("utf-8"),
         "SCRIPT": html.escape(Path(__file__).read_text("utf-8")),
         "DATA": json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"),
     }.items():
