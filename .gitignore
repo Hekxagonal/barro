@@ -6,3 +6,4 @@
 *.glb
 *.obj
 /eval-runs
+/page/dist

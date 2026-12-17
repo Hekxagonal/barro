@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Builds the Barro page from the repository.
+
+    python3 page/update.py
+
+Read from the repository on every run: the examples (each .barro in
+examples/), the 3D models, the measures and warnings of inspect, the test
+counts, the mesh size, the images of the evaluation rounds and the commits.
+
+Text written by hand lives in content.json. If the state of a phase changes in
+docs/status.md, the script says so, and that file needs a review.
+
+Needs git with the full history, cargo and Pillow (pip install pillow). It
+writes to page/dist; .github/workflows/pages.yml runs it and puts the result on
+GitHub Pages.
+"""
+import argparse, base64, html, json, re, struct, subprocess, sys, tempfile
+from pathlib import Path
+
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ORDER = ["fish", "mushroom", "two-spheres", "figure"]
+TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
+HEIGHT = 60         # mm
+
+
+def run(*args, cwd=None):
+    p = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
+    if p.returncode:
+        sys.exit(f"failed: {' '.join(map(str, args))}\n{p.stdout}\n{p.stderr}")
+    return p.stdout
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def read_glb(path):
+    """Compact mesh: 16-bit positions, 8-bit normals, 16-bit indices."""
+    b = path.read_bytes()
+    n = struct.unpack_from("<I", b, 12)[0]
+    g, start = json.loads(b[20:20 + n]), 28 + n
+    prim = g["meshes"][0]["primitives"][0]
+
+    def read(i, fmt, per):
+        a = g["accessors"][i]
+        v = g["bufferViews"][a["bufferView"]]
+        return struct.unpack_from(f"<{a['count'] * per}{fmt}", b, start + v["byteOffset"])
+
+    p = read(prim["attributes"]["POSITION"], "f", 3)
+    nor = read(prim["attributes"]["NORMAL"], "f", 3)
+    idx = read(prim["indices"], "I", 1)
+    if max(idx) > 65535:
+        sys.exit(f"{path.name}: too many vertices for the page")
+    c = [(min(p[e::3]) + max(p[e::3])) / 2 for e in range(3)]
+    s = max(abs(v - c[i % 3]) for i, v in enumerate(p)) or 1
+    radius = max(sum((p[i + e] - c[e]) ** 2 for e in range(3)) for i in range(0, len(p), 3)) ** .5
+    q = [round((v - c[i % 3]) / s * 32767) for i, v in enumerate(p)]
+    m = [max(-127, min(127, round(v * 127))) for v in nor]
+    return {"s": s, "r": radius,
+            "p": b64(struct.pack(f"<{len(q)}h", *q)),
+            "n": b64(struct.pack(f"<{len(m)}b", *m)),
+            "i": b64(struct.pack(f"<{len(idx)}H", *idx))}
+
+
+def warnings(m):
+    """Short version of what inspect measured."""
+    out = []
+    base, islands = m["base"], m["overhang"]["island_count"]
+    if base["contact_share"] < .03:
+        out.append("Very little of it touches the print bed: cut higher with flat_base, or add a foot.")
+    if islands:
+        out.append(f"{islands} place{'s' if islands > 1 else ''} would start printing in mid-air: expect supports.")
+    if len(m["pieces"]) > 1:
+        out.append(f"{len(m['pieces'])} loose pieces.")
+    if len(m.get("issues", [])) > len(out):
+        out.append("inspect lists more: run with --inspect to see everything.")
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Builds the Barro page from the repository.")
+    ap.add_argument("--repo", default=HERE.parent, type=Path, help="folder of the barro repository")
+    ap.add_argument("--out", default=HERE / "dist", type=Path, help="folder for the finished page")
+    a = ap.parse_args()
+    repo, out = a.repo.resolve(), a.out.resolve()
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    content = json.loads((HERE / "content.json").read_text("utf-8"))
+
+    print("building the engine...")
+    run("cargo", "build", "--release", "-p", "barro-cli", cwd=repo)
+    barro = repo / "target/release/barro"
+    meshes, examples = {}, []
+
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+
+        def export(script, name):
+            target = t / f"{name}.glb"
+            text = run(barro, "run", script, "--export", target, "--height", HEIGHT,
+                       "--triangles", TRIANGLES, "--inspect")
+            meshes[name] = read_glb(target)
+            return json.loads(text[text.index("\n{") + 1:text.rindex("}") + 1])
+
+        files = {f.stem: f for f in sorted((repo / "examples").glob("*.barro"))}
+        for name in [n for n in ORDER if n in files] + [n for n in files if n not in ORDER]:
+            m = export(files[name], name)
+            info = content["examples"].get(name)
+            if not info:
+                print(f"warning: new example '{name}' has no title in content.json")
+                info = {"title": name, "note": ""}
+            examples.append({"id": name, **info, "code": files[name].read_text("utf-8").strip(),
+                             "mm": m["size_mm"], "cm3": m["volume_cm3"],
+                             "wall": m["wall"]["min_mm"], "warnings": warnings(m)})
+            print("model:", name)
+
+        # The sculpting sequence: each step adds lines and swaps the ending.
+        sculpt, lines = content["sculpt"], ""
+        for i, step in enumerate(sculpt["steps"]):
+            lines += step["adds"] + "\n"
+            script = t / f"step{i}.barro"
+            script.write_text("\n".join(sculpt["base"]) + "\n" + lines + "\n".join(step["ending"]) + "\n", "utf-8")
+            export(script, f"step{i}")
+        print("sculpting sequence:", len(sculpt["steps"]), "steps")
+
+        stl = t / "mushroom.stl"
+        run(barro, "run", repo / "examples/mushroom.barro", "--export", stl, "--height", HEIGHT)
+        mesh = {"label": "Now", "triangles": struct.unpack("<I", stl.read_bytes()[80:84])[0],
+                "mb": round(stl.stat().st_size / 1e6, 1)}
+
+    # Tests at the end of each phase and at the current commit.
+    def tests(c):
+        text = subprocess.run(["git", "grep", "-hE", r"^\s*#\[(tokio::)?test", c, "--", "*.rs"],
+                              cwd=repo, capture_output=True, text=True).stdout
+        return len(text.splitlines())
+
+    for f in content["phases"]:
+        if f.get("commit"):
+            f["tests"] = tests(f["commit"])
+            if not f["tests"]:
+                print(f"warning: commit {f['commit']} is missing; clone with the full history")
+
+    states = re.findall(r"^\| (\d) · [^|]+\| ([^|]+) \|$", (repo / "docs/status.md").read_text("utf-8"), re.M)
+    for (n, now), f in zip(states, content["phases"]):
+        if now.strip() != f["status_md"]:
+            print(f"warning: phase {n} changed in docs/status.md ('{now.strip()}'); review content.json")
+
+    # Crops of the comparison sheet: five requests, four rounds.
+    sheet = Image.open(repo / "docs/img/eval-phases.png").convert("RGB")
+    if sheet.size == (1864, 3208):
+        for row, y in enumerate((357, 901, 1445, 1989, 2533)):
+            for col, x in enumerate((36, 480, 954, 1398)):
+                sheet.crop((x + 2, y + 2, x + 428, y + 426)).save(out / f"img/r{row}{col}.jpg", quality=86)
+    else:
+        print("warning: eval-phases.png changed size; check the crops")
+
+    log = run("git", "log", "--format=%h\t%ad\t%s", "--date=format:%b %d, %Y", cwd=repo).strip().split("\n")
+    commits = [dict(zip(("h", "d", "s"), line.split("\t", 2))) for line in log]
+    data = {**content, "examples": examples, "commits": commits[:40], "tests": tests("HEAD"),
+            "mesh": content["mesh"] + [mesh]}
+
+    page = (HERE / "template.html").read_text("utf-8")
+    for key, value in {
+        "COMMIT": commits[0]["h"], "DATE": commits[0]["d"],
+        "SCRIPT": html.escape(Path(__file__).read_text("utf-8")),
+        "DATA": json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"),
+    }.items():
+        page = page.replace("{{" + key + "}}", value)
+    (out / "index.html").write_text(page, "utf-8")
+    (out / "models.json").write_text(json.dumps(meshes), "utf-8")
+    print(f"done: {out} (commit {commits[0]['h']}, {len(examples)} examples)")
+
+
+if __name__ == "__main__":
+    main()
