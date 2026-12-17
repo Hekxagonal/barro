@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use barro_sdf::{Aabb, Brush, Node, PartId, Program, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS};
+use barro_sdf::{
+    Aabb, Brush, Node, PartId, Program, Spot, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS,
+};
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
 use crate::diag::Diagnostic;
@@ -696,17 +698,52 @@ impl<'a> Builder<'a> {
             "sweep" => self.sweep(&mut args, part, def),
             "blend" => {
                 let k = self.fillet(&mut args, def);
-                self.finish(&args, &["k"], def);
+                let spot = self.spot(&mut args, def);
+                self.finish(&args, &["k", "at", "r"], def);
                 let shapes = self.shapes(&args, expr, "blend(torso, neck, k: 0.15)", def);
-                let k = k?;
+                let (k, spot) = (k?, spot?);
+                if let (Some(k), Some((_, r))) = (k, spot) {
+                    if k > r {
+                        self.error(
+                            def,
+                            &expr.span,
+                            Diagnostic::error(format!(
+                                "the fillet `k: {k}` does not fit in a spot of `r: {r}`"
+                            ))
+                            .help(format!("use `r: {:.3}` or more, or a smaller `k`", 2.0 * k)),
+                        );
+                        return None;
+                    }
+                }
                 let mut shapes = shapes?.into_iter();
                 let first = shapes.next()?;
-                Some(shapes.fold(first, |a, b| {
+                let mut reached = false;
+                let joined = shapes.fold(first, |a, b| {
                     let k = k.unwrap_or_else(|| default_k(&a, &b));
-                    let node = Node::blend(a.node, b.node, k);
+                    let node = match spot {
+                        None => Node::blend(a.node, b.node, k),
+                        Some((at, r)) => {
+                            let fields = [Program::compile(&a.node), Program::compile(&b.node)];
+                            reached |= fields.iter().all(|f| f.eval(at.into()).abs() < r);
+                            let mirrored = fields.iter().all(|f| same_on_both_sides(f, at, r));
+                            let spot = Spot { at, r, mirrored };
+                            Node::blend_at(a.node, b.node, k.min(r), spot)
+                        }
+                    };
                     let frame = a.frame.union(&b.frame, node.bounds());
                     Shape { node, frame }
-                }))
+                });
+                if spot.is_some() && !reached {
+                    self.warn(
+                        def,
+                        &expr.span,
+                        Diagnostic::warning(
+                            "the parts do not meet within `r` of `at`, so the whole junction is hard",
+                        )
+                        .help("put `at` where they meet, such as `arm.start`, or use a bigger `r`"),
+                    );
+                }
+                Some(joined)
             }
             "carve" => {
                 let k = self.fillet(&mut args, def);
@@ -1545,6 +1582,33 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// `at` and `r` of a `blend` that is smooth in one place only.
+    fn spot(&mut self, args: &mut Args<'a>, def: usize) -> Option<Option<(Vec3, f32)>> {
+        match (args.take("at"), args.take("r")) {
+            (None, None) => Some(None),
+            (Some(at), Some(r)) => {
+                let at = self.point(at, def);
+                let r = self.positive_number(r, "the radius `r` of the soft spot", def);
+                at.zip(r).map(Some)
+            }
+            (at, _) => {
+                let (has, misses) = if at.is_some() {
+                    ("at", "`r` (how far from `at` the junction is smooth)")
+                } else {
+                    ("r", "`at` (where the junction is smooth)")
+                };
+                let function = args.function;
+                self.error(
+                    def,
+                    &function.span,
+                    Diagnostic::error(format!("`blend` with `{has}` also needs {misses}"))
+                        .help("example: blend(body, arm, k: 0.05, at: arm.start, r: 0.2)"),
+                );
+                None
+            }
+        }
+    }
+
     fn not_negative(&mut self, k: f32, value: &Spanned<Expr>, def: usize) -> Option<f32> {
         if k >= 0.0 {
             return Some(k);
@@ -1712,6 +1776,29 @@ impl<'a> Builder<'a> {
             self.error(def, &name.span, Diagnostic::error(message).help(help));
         }
     }
+}
+
+/// Whether a shape is the same around `at` and around its mirror image, so
+/// that a soft spot on one side of a mirrored pair is meant for both.
+fn same_on_both_sides(field: &Program, at: Vec3, r: f32) -> bool {
+    if at.x.abs() < 1e-4 * r {
+        return false;
+    }
+    [
+        Vec3::ZERO,
+        Vec3::X,
+        Vec3::NEG_X,
+        Vec3::Y,
+        Vec3::NEG_Y,
+        Vec3::Z,
+        Vec3::NEG_Z,
+    ]
+    .iter()
+    .all(|way| {
+        let p = Vec3A::from(at + *way * (0.5 * r));
+        let other = Vec3A::new(-p.x, p.y, p.z);
+        (field.eval(p) - field.eval(other)).abs() < 0.02 * r
+    })
 }
 
 /// Fillet used when a blend does not say its `k`: a quarter of the thinnest

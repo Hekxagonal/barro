@@ -436,7 +436,9 @@ impl Camera {
                 return None;
             }
         }
-        None
+        // Out of steps: a ray that grazes the surface, or that ends in a
+        // narrow groove, where every step is short. It has all but arrived.
+        Some(origin + self.dir * t)
     }
 }
 

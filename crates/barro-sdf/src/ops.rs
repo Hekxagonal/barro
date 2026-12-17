@@ -43,6 +43,23 @@ pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * h * k / 6.0
 }
 
+/// How much of a fillet there is at `p`, from 0 to 1: whole up to half of
+/// `radius` from `at`, none from `radius` on. `mirrored` adds the same place on
+/// the other side of X.
+#[inline]
+pub fn spot(p: Vec3A, at: Vec3A, radius: f32, mirrored: bool) -> f32 {
+    let fade = |at: Vec3A| {
+        let t = (2.0 - 2.0 * (p - at).length() / radius).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let here = fade(at);
+    if mirrored {
+        1.0 - (1.0 - here) * (1.0 - fade(Vec3A::new(-at.x, at.y, at.z)))
+    } else {
+        here
+    }
+}
+
 /// Smooth maximum, the dual of [`smin`]. Base of the smooth intersection and
 /// of the smooth subtraction.
 #[inline]

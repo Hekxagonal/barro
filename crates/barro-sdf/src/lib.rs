@@ -77,8 +77,15 @@ pub enum Node {
         points: Vec<(Vec3, f32)>,
         part: PartId,
     },
-    /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a hard union.
-    Blend { a: Box<Node>, b: Box<Node>, k: f32 },
+    /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
+    /// hard union. With a `spot` the fillet is only there; elsewhere the union
+    /// is hard.
+    Blend {
+        a: Box<Node>,
+        b: Box<Node>,
+        k: f32,
+        spot: Option<Spot>,
+    },
     /// Smooth subtraction: `a` without `b`.
     Carve { a: Box<Node>, b: Box<Node>, k: f32 },
     /// What is left of `a` above the horizontal plane at height `y`.
@@ -116,6 +123,16 @@ pub enum Node {
         amp: f32,
         seed: u32,
     },
+}
+
+/// Where a smooth union is smooth: whole up to half of `r` from the point
+/// `at`, fading to nothing at `r`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub at: Vec3,
+    pub r: f32,
+    /// The same on the other side of X.
+    pub mirrored: bool,
 }
 
 /// The frame of a warp: `x` is the side, `y` the axis.
@@ -294,6 +311,19 @@ impl Node {
             a: Box::new(a),
             b: Box::new(b),
             k,
+            spot: None,
+        }
+    }
+
+    /// A union that is smooth at `spot` and hard elsewhere. `k` must not be
+    /// above the radius of the spot.
+    pub fn blend_at(a: Node, b: Node, k: f32, spot: Spot) -> Self {
+        debug_assert!(spot.r > 0.0 && k <= spot.r);
+        Node::Blend {
+            a: Box::new(a),
+            b: Box::new(b),
+            k,
+            spot: Some(spot),
         }
     }
 
@@ -371,7 +401,7 @@ impl Node {
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
             // The fillet of a smooth union bulges at most k/6 beyond the hard union.
-            Node::Blend { a, b, k } => a.bounds().union(&b.bounds()).expanded(k / 6.0),
+            Node::Blend { a, b, k, .. } => a.bounds().union(&b.bounds()).expanded(k / 6.0),
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();
@@ -475,7 +505,15 @@ impl Node {
             Node::Sweep { points, part } => {
                 Node::sweep(points.iter().map(|(p, r)| (flip(p), *r)).collect(), *part)
             }
-            Node::Blend { a, b, k } => Node::blend(a.mirrored_x(), b.mirrored_x(), *k),
+            Node::Blend { a, b, k, spot } => Node::Blend {
+                a: Box::new(a.mirrored_x()),
+                b: Box::new(b.mirrored_x()),
+                k: *k,
+                spot: spot.map(|s| Spot {
+                    at: flip(&s.at),
+                    ..s
+                }),
+            },
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
             Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),

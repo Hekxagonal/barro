@@ -2,7 +2,7 @@
 
 use glam::{Vec3, Vec3A};
 
-use crate::{ops, Aabb, Brush, Local, Node, PartId, Warp};
+use crate::{ops, Aabb, Brush, Local, Node, PartId, Spot, Warp};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -133,6 +133,13 @@ enum Op {
     Blend {
         k: f32,
     },
+    /// The same, smooth only around a point: see [`Spot`].
+    BlendAt {
+        k: f32,
+        at: Vec3A,
+        radius: f32,
+        mirrored: bool,
+    },
     /// Pops `b` then `a`, pushes `a` without `b`.
     Carve {
         k: f32,
@@ -243,6 +250,7 @@ impl Program {
     /// | 12, 13 | mirror, pop | | | | |
     /// | 14, 15 | brush (adds to the distance), flatten | radius, amount | first segment, count | first point | normal |
     /// | 16 | noise | 1 / scale, height | seed | | |
+    /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         for op in &self.ops {
@@ -285,6 +293,15 @@ impl Program {
                     v3(&mut r, 8, max);
                 }
                 Op::Blend { k } => (r[0], r[2]) = (5.0, k),
+                Op::BlendAt {
+                    k,
+                    at,
+                    radius,
+                    mirrored,
+                } => {
+                    (r[0], r[2], r[3], r[7]) = (17.0, k, f32::from(u8::from(mirrored)), radius);
+                    v3(&mut r, 4, at);
+                }
                 Op::Carve { k } => (r[0], r[2]) = (6.0, k),
                 Op::FlatBase { y } => (r[0], r[2]) = (7.0, y),
                 Op::Hollow { wall } => (r[0], r[2]) = (8.0, wall),
@@ -493,10 +510,20 @@ impl Program {
                     stack[top] = (distance, leaf(part));
                     top += 1;
                 }
-                Op::Blend { k } => {
+                Op::Blend { .. } | Op::BlendAt { .. } => {
                     let (b, a) = (stack[top - 1], stack[top - 2]);
                     top -= 1;
                     let (near, far) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+                    let k = match *op {
+                        Op::Blend { k } => k,
+                        Op::BlendAt {
+                            k,
+                            at,
+                            radius,
+                            mirrored,
+                        } if far.0 - near.0 < k => k * ops::spot(p, at, radius, mirrored),
+                        _ => 0.0,
+                    };
                     stack[top - 1] = (
                         ops::smin(a.0, b.0, k),
                         mix(near.1, far.1, share(k, far.0 - near.0)),
@@ -634,7 +661,7 @@ impl Program {
                     part: *part,
                 });
             }
-            Node::Blend { a, b, k } => {
+            Node::Blend { a, b, k, spot } => {
                 // Emitting the deeper side first keeps the stack shallow (a
                 // chain of any length needs two slots).
                 if a.depth() >= b.depth() {
@@ -645,7 +672,15 @@ impl Program {
                     self.emit(a);
                 }
                 self.max_k = self.max_k.max(*k);
-                self.ops.push(Op::Blend { k: *k });
+                self.ops.push(match *spot {
+                    None => Op::Blend { k: *k },
+                    Some(Spot { at, r, mirrored }) => Op::BlendAt {
+                        k: *k,
+                        at: at.into(),
+                        radius: r,
+                        mirrored,
+                    },
+                });
             }
             Node::Carve { a, b, k } => {
                 self.emit(a);
@@ -747,7 +782,13 @@ fn stretch(node: &Node) -> f32 {
         Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } => 1.0,
         // An estimate that can be this much over the distance.
         Node::Ellipsoid { .. } => 1.0 / 0.7,
-        Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => stretch(a).max(stretch(b)),
+        Node::Blend { a, b, k, spot } => {
+            // The fillet of a spot also changes with the place: by at most 3
+            // of its `k` per radius, a sixth of which reaches the field.
+            let fade = spot.map_or(0.0, |s| 0.5 * k / s.r);
+            stretch(a).max(stretch(b)) + fade
+        }
+        Node::Carve { a, b, .. } => stretch(a).max(stretch(b)),
         Node::FlatBase { a, .. }
         | Node::Hollow { a, .. }
         | Node::MirrorX { a }

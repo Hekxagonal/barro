@@ -642,3 +642,47 @@ fn a_missing_part_is_never_suggested_as_itself() {
         "{e:#?}"
     );
 }
+
+#[test]
+fn a_blend_can_be_smooth_in_one_place_only() {
+    let scene = |join: &str| {
+        format!(
+            "body = capsule(from: (0, 0, 0), to: (0, 2, 0), radius: 0.5)
+arm = capsule(from: (0.55, 1.7, 0), to: (0.55, 0.3, 0), radius: 0.15)
+figure = {join}"
+        )
+    };
+    let field = |join: &str| {
+        let m = model(&scene(join));
+        assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+        Program::compile(&m.root.unwrap())
+    };
+    let hard = field("blend(body, mirror_x(arm), k: 0)");
+    let spot = field("blend(body, mirror_x(arm), k: 0.15, at: arm.start, r: 0.4)");
+    let one = field("blend(body, arm, k: 0.15, at: arm.start, r: 0.4)");
+    for side in [1.0, -1.0] {
+        let shoulder = Vec3A::new(0.48 * side, 1.7, 0.15);
+        let hand = Vec3A::new(0.48 * side, 0.6, 0.15);
+        assert!(spot.eval(shoulder) < hard.eval(shoulder) - 0.01);
+        assert_eq!(spot.eval(hand), hard.eval(hand));
+    }
+    // One arm alone is joined on its side only.
+    let other = Vec3A::new(-0.48, 1.7, 0.15);
+    assert!((one.eval(other) - 0.0029).abs() < 0.01);
+
+    // A spot where the parts do not meet does nothing, and says so.
+    let m = model(&scene("blend(body, arm, k: 0.05, at: (3, 0, 0), r: 0.2)"));
+    assert!(m.warnings[0].message.contains("do not meet"));
+    for (join, says) in [
+        ("blend(body, arm, k: 0.1, at: arm.start)", "also needs `r`"),
+        ("blend(body, arm, k: 0.1, r: 0.2)", "also needs `at`"),
+        (
+            "blend(body, arm, k: 0.5, at: arm.start, r: 0.2)",
+            "does not fit",
+        ),
+    ] {
+        let found = errors(&scene(join));
+        assert!(found[0].message.contains(says), "{found:#?}");
+        assert!(found[0].help.is_some());
+    }
+}

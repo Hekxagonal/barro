@@ -60,6 +60,20 @@ fn share(k: f32, gap: f32) -> f32 {
   return 0.5 * h * h;
 }
 
+// How much of a fillet there is at `p`, the same as `ops::spot`.
+fn fade(p: vec3f, at: vec3f, radius: f32) -> f32 {
+  let t = clamp(2.0 - 2.0 * length(p - at) / radius, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
+fn spot(p: vec3f, at: vec3f, radius: f32, mirrored: bool) -> f32 {
+  let here = fade(p, at, radius);
+  if (!mirrored) {
+    return here;
+  }
+  return 1.0 - (1.0 - here) * (1.0 - fade(p, vec3f(-at.x, at.yz), radius));
+}
+
 // Two spheres and the cone tangent to both.
 // a: start and length; b: axis and start radius; c: end radius, sine, cosine.
 fn cone(p: vec3f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
@@ -191,7 +205,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
         stack[top] = vec4f(part_color(h.y), d);
         top++;
       }
-      case 5 {
+      case 5, 17 {
         let y = stack[top - 1];
         let x = stack[top - 2];
         top--;
@@ -201,7 +215,11 @@ fn map(start: vec3f, band: f32) -> vec4f {
           near = x;
           other = y;
         }
-        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(h.z, other.w - near.w)), smin(x.w, y.w, h.z));
+        var k = h.z;
+        if (code == 17) {
+          k *= spot(p, a.xyz, a.w, h.w > 0.5);
+        }
+        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), smin(x.w, y.w, k));
       }
       case 6 {
         let y = stack[top - 1];
@@ -371,7 +389,8 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
       break;
     }
   }
-  if (!hit) {
+  // Out of steps before the end of the box: the ray grazes the surface.
+  if (!hit && t > leave) {
     return vec4f(0.0);
   }
 

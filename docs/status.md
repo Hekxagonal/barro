@@ -189,8 +189,12 @@ Tried on the 16 scenes of the round, with no new session (`eval-runs/joint`, old
 - **The melted arms were the shape.** `smin` is now cubic: it swells by `k / 6` at most instead of `k / 4`, and the curvature is continuous where the fillet ends. Arms and haunches keep their outline with the same `k`.
 - **Joining only where parts cross at an angle was tried and dropped.** It scaled `k` by the angle between the two surfaces. It separated the arms a little more, but left lines across bodies that bend, because the direction of a `sweep` jumps from one segment to the next.
 - Views take 1.2 to 1.25 times as long on the scenes timed.
-- Not fixed by this: eyes that stick out, gill grooves that run into the fin, the slit between a cupped ear and the head.
-- Proposed next: a join that is soft at one place and dry elsewhere, `blend(body, arm, k: 0.05, at: arm.start, r: 0.15)`.
+- **A join can now be soft in one place and dry elsewhere:** `blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)`. Whole up to half of `r`, gone at `r`; with a mirrored pair both sides get it. A new instruction (17) in the program and in the shader.
+- Views had stray background dots along junctions, in the old engine too: rays that graze the surface ran out of steps and counted as misses. They count as hits now.
+- The other defects the graders named were the agent's, so they went into the skill: where the centre of an eye goes, the rim around the hollow of an ear, a gap between a gill and the fin, nothing nobody asked for. Tried by hand on a mouse and a fish of the round (`eval-runs/joint/local.png`); **no agent has used any of it yet**.
+- The viewer takes about 5 s to show Exact the first time (the GPU driver compiles the shader), and shows the mesh meanwhile. Same as before these changes.
+
+Next: a full round with the open hand (`--only 1-5`), graded by both.
 
 #### A second grader
 

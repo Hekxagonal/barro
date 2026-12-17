@@ -20,12 +20,15 @@ sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 
 ```
 blend(a, b, c, k: 0.15)     # smooth union; k is the fillet radius, k: 0 is a hard junction
+blend(body, arm, k: 0.07, at: arm.start, r: 0.2)     # smooth only within r of a point, hard elsewhere
 carve(a, b, k: 0.03)        # a without b (eye sockets, mouths, holes)
 mirror_x(a)                 # a plus its copy on the other side of X
 flat_base(a, y: 0.05)       # cut flat at height y so the piece sits on the print bed
 hollow(a, wall: 0.08)       # keep only a shell that thick, to save material; apply it last
 a |> blend(b, k: 0.1)       # same as blend(a, b, k: 0.1)
 ```
+
+Use `at` and `r` for a limb that lies along the body: soft at the shoulder, its own outline from there on. With a `mirror_x` pair, both sides get it. `r` is two to three times `k`.
 
 Without `k`, `blend` and `carve` pick a small fillet from the size of the parts. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
 

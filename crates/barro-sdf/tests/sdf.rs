@@ -347,7 +347,7 @@ fn sweep_is_the_union_of_its_capsules() {
     }
 }
 
-use barro_sdf::{noise, sample_grid, Brush, Warp};
+use barro_sdf::{noise, sample_grid, Brush, Spot, Warp};
 
 const UP: Vec3 = Vec3::Y;
 const SIDE: Vec3 = Vec3::X;
@@ -415,7 +415,12 @@ fn sculpted() -> Node {
         Vec3::Z,
     );
     let rough = Node::noise(brushed, 0.12, 0.01, 7);
-    Node::blend(rough.clone(), rough.mirrored_x(), 0.05)
+    let spot = Spot {
+        at: Vec3::new(0.0, 0.9, 0.3),
+        r: 0.4,
+        mirrored: false,
+    };
+    Node::blend_at(rough.clone(), rough.mirrored_x(), 0.05, spot)
 }
 
 #[test]
@@ -677,7 +682,7 @@ fn bytecode_has_sixteen_numbers_per_instruction() {
     // Every instruction starts with a known opcode, and pushes and pops pair up.
     let mut open = 0i32;
     for op in code.ops.chunks(16) {
-        assert!((1.0..=16.0).contains(&op[0]) && op[0].fract() == 0.0);
+        assert!((1.0..=17.0).contains(&op[0]) && op[0].fract() == 0.0);
         match op[0] as u32 {
             9..=12 => open += 1,
             13 => open -= 1,
@@ -705,4 +710,76 @@ fn a_blend_ends_without_a_line() {
         bend(0.97 * k)
     );
     assert!(smin(0.0, 0.0, k) >= -k / 6.0 - 1e-6);
+}
+
+/// A limb lying on a body: two capsules side by side, soft at one end only.
+fn limb(mirrored: bool) -> Node {
+    let body = Node::capsule(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), 0.5, 0.5, 0);
+    let arm = |x: f32| {
+        Node::capsule(
+            Vec3::new(x, 1.7, 0.0),
+            Vec3::new(x, 0.3, 0.0),
+            0.15,
+            0.15,
+            1,
+        )
+    };
+    let arms = if mirrored {
+        Node::blend(arm(0.55), arm(-0.55), 0.0)
+    } else {
+        arm(0.55)
+    };
+    let spot = Spot {
+        at: Vec3::new(0.55, 1.7, 0.0),
+        r: 0.4,
+        mirrored,
+    };
+    Node::blend_at(body, arms, 0.2, spot)
+}
+
+#[test]
+fn a_spot_is_smooth_there_and_hard_elsewhere() {
+    let (one, both) = (
+        Program::compile(&limb(false)),
+        Program::compile(&limb(true)),
+    );
+    let hard = |p: Vec3A| {
+        let body = (p - Vec3A::new(0.0, p.y.clamp(0.0, 2.0), 0.0)).length() - 0.5;
+        let arm = |x: f32| (p - Vec3A::new(x, p.y.clamp(0.3, 1.7), 0.0)).length() - 0.15;
+        (body, arm(0.55), arm(-0.55))
+    };
+    // In the groove between the two, at the shoulder and at the hand.
+    let shoulder = Vec3A::new(0.48, 1.7, 0.15);
+    let hand = Vec3A::new(0.48, 0.6, 0.15);
+    let flip = |p: Vec3A| Vec3A::new(-p.x, p.y, p.z);
+    let (body, arm, _) = hard(shoulder);
+    assert!(one.eval(shoulder) < body.min(arm) - 0.02);
+    let (body, arm, _) = hard(hand);
+    assert!((one.eval(hand) - body.min(arm)).abs() < 1e-6);
+    assert!((both.eval(flip(shoulder)) - both.eval(shoulder)).abs() < 1e-6);
+    assert!((both.eval(flip(hand)) - both.eval(hand)).abs() < 1e-6);
+    // Reflected as a whole, the spot goes with the shape.
+    let other = Program::compile(&limb(false).mirrored_x());
+    assert!((other.eval(flip(shoulder)) - one.eval(shoulder)).abs() < 1e-6);
+}
+
+#[test]
+fn a_spot_keeps_the_ray_steps_safe() {
+    // The widest fillet a spot can have, where it fades the fastest.
+    let spot = Spot {
+        at: Vec3::new(0.5, 0.5, 0.0),
+        r: 0.4,
+        mirrored: true,
+    };
+    let ball = |x: f32| Node::sphere(Vec3::new(x, 0.0, 0.0), 0.7, 0);
+    let program = Program::compile(&Node::blend_at(ball(0.5), ball(-0.5), 0.4, spot));
+    let scale = program.step_scale();
+    assert!(scale > 0.6 && scale < 1.0);
+    for p in scattered(20000, 1.5) {
+        for q in scattered(4, 1.0) {
+            let q = p + q * 0.02;
+            let change = (program.eval(p) - program.eval(q)).abs();
+            assert!(change * scale <= (p - q).length() + 1e-5, "at {p}");
+        }
+    }
 }

@@ -16,16 +16,17 @@ Barro turns a short script of named, smoothly joined parts into a closed mesh. Y
 
 Model a **cartoon** unless the person asks for something realistic: a big head, a short soft body, thick limbs, few features and all of them clear. It suits smooth joints, reads at print size and leaves nothing thin to break. Choose once and keep to it: a cartoon head on realistic legs looks like a mistake. Do not ask which style; say in the answer that the model is a cartoon and that a realistic one is possible.
 
-- Exaggerate what names the subject (the ears of a rabbit, the beak of a duck) and leave out the rest. Ribs, knuckles and folds do not belong.
+- Exaggerate what names the subject (the ears of a rabbit, the beak of a duck) and leave out the rest. Ribs, knuckles and folds do not belong, and neither does what nobody asked for: a mushroom has no face unless the person wants one.
 - Nothing thinner than a tenth of the body: legs, tails and arms are thick tubes with round ends.
 - Every part sinks into its neighbour by a third or more and is joined with a soft `k`. A part that only touches looks stuck on.
+- A limb that lies along the body (arms on a belly, a folded wing) is soft at its root only: `blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)`. With a plain `k` it melts into the body for its whole length.
 
 ## The loop
 
 1. **Decide the pose and the size first.** Which way does it face (+Z is the front)? What sits on the bed (the lowest part, cut by `flat_base`)? Pick the total height in your own units (2 or 3 is comfortable) and derive everything from the tables below.
 2. **Main masses only.** Three to six parts: torso, head, limbs as plain `sweep`s or `ellipsoid`s, joined by `blend`. No face, no fingers. `eval` it.
 3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now. Detail never rescues a bad silhouette.
-4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one. `mode: "curvature"` shows sharp junctions as blue lines.
+4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one, or a `blend` with `at:` and `r:` that is soft in one place. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
 6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch` along `from:`/`to:`; a straight fold, an eyelid or the line between two toes is `crease`; a curved mouth is a thin `sweep` carved out (see the recipes). `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.
@@ -64,8 +65,8 @@ head   = ellipsoid(at: (0, 0.72, 0.05), size[0.25, 0.22, 0.22])
 snout  = ellipsoid(at: head.local(0, -0.3, 0.85), size[0.13, 0.1, 0.1])
 ear    = ellipsoid(at: head.local(0.72, 0.78, -0.1), size[0.1, 0.1, 0.06])
 low    = blend(thigh, foot, k: 0.04)
-masses = blend(body, mirror_x(low), k: 0.05) |> blend(mirror_x(arm), k: 0.03) |> blend(tail, k: 0.03) |> blend(head, k: 0.06)
-inner  = ellipsoid(at: ear.front + up * 0.015 + front * 0.01, size[0.06, 0.06, 0.03])
+masses = blend(body, mirror_x(low), k: 0.05) |> blend(mirror_x(arm), k: 0.05, at: arm.start, r: 0.14) |> blend(tail, k: 0.03) |> blend(head, k: 0.06)
+inner  = ellipsoid(at: ear.front + up * 0.025 + right * 0.02 + front * 0.01, size[0.06, 0.06, 0.03])
 cupped = carve(ear, inner, k: 0.02)
 formed = blend(masses, snout, k: 0.06) |> blend(mirror_x(cupped), k: 0.03)
 nose   = sphere(at: snout.local(0, 0.6, 0.85), r: 0.035)
@@ -74,7 +75,7 @@ smile  = sweep(spline[snout.local(-0.6, -0.1, 0.75), snout.local(0, -0.5, 0.86),
 cub    = carve(formed, smile, k: 0.006) |> blend(nose, k: 0.006) |> blend(mirror_x(eye), k: 0.006) |> flat_base(y: 0)
 ```
 
-What the face above relies on: eyes are tall domes, most of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. The mouth is a thin tube laid on the surface and carved, so it is a real curve. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
+What the face above relies on: eyes are tall domes, half of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. On an ellipsoid, `local(u, v, w)` is on the surface when `u*u + v*v + w*w` is 1: put the centre of an eye at 0.85 to 0.95. Above 1 it bulges like a frog's, below 0.8 it drowns. The hollow of an ear sits towards its outer tip, with a rim left all around: one that reaches the head opens a slit there. The mouth is a thin tube laid on the surface and carved, so it is a real curve. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
 
 A standing animal, here a lamb without its details. Short thick legs, the head in front of the body and above it, with no neck to see:
 
@@ -98,6 +99,8 @@ lobe_d = ellipsoid(at: root.end + down * 0.12 + back * 0.1, size[0.055, 0.18, 0.
 fin    = bend(ellipsoid(at: body.local(0, 1, 0), size[0.055, 0.2, 0.22]), angle: 45, towards: back)
 tailed = blend(body, root, k: 0.12) |> blend(blend(lobe_u, lobe_d, k: 0.04), k: 0.06) |> blend(fin, k: 0.06)
 ```
+
+A groove such as a gill is cut before the fins next to it are joined, one brush on each side, and keeps a gap to the eye in front and the fin behind: a groove that meets another part reads as damage.
 
 ## Fixing what `inspect` lists
 
