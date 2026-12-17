@@ -70,7 +70,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 <div class="two" style="align-items:center">
 <canvas id="c-fuse" role="img" aria-label="Two spheres that fuse as k grows"></canvas>
 <div><h2>A junction is one number</h2>
-<p style="margin-top:14px">With <code>k: 0</code> the spheres only meet. As <code>k</code> grows, material flows into the junction, like clay smoothed with a thumb.</p>
+<p style="margin-top:14px">With <code>k: 0</code> the spheres only meet. As <code>k</code> grows, material flows into the junction, like clay smoothed with a thumb. It can also be soft in one place only: an arm that lies on the belly joins at the shoulder and keeps its own outline from there on.</p>
 <label for="k"><span>Smoothness, k = <output id="k-v" for="k">0.30</output></span><input id="k" type="range" min="0" max="0.9" step="0.01" value="0.3"></label>
 <label for="dist"><span>Distance between centers = <output id="dist-v" for="dist">0.87</output></span><input id="dist" type="range" min="0.5" max="1.5" step="0.01" value="0.87"></label>
 <pre id="k-code"></pre></div>
@@ -92,12 +92,12 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 <div class="head"><h2>Cartoon by default</h2><p>If you do not name a style, Barro's agent models a cartoon. It suits soft junctions, reads well at print size and leaves nothing thin to break. These three come straight from the recipes the agent learns from.</p></div>
 <div class="two">
 <div class="stage"><canvas id="c-toon" tabindex="0" role="img"></canvas><div class="row" id="toon-b"></div><p id="toon-n"></p></div>
-<div><ul><li>A big head, a short soft body and thick limbs.</li><li>Few features, all of them clear. Exaggerate what names the subject, such as the ears of a rabbit.</li><li>Nothing thinner than a tenth of the body.</li><li>Every part sinks a third or more into its neighbour.</li></ul>
+<div><ul><li>A big head, a short soft body and thick limbs.</li><li>Few features, all of them clear. Exaggerate what names the subject, such as the ears of a rabbit.</li><li>Nothing thinner than a tenth of the body.</li><li>Every part sinks a third or more into its neighbour.</li><li>An arm or a wing that lies along the body is soft at its root only.</li></ul>
 <pre id="toon-c" tabindex="0" aria-label="Code of the cartoon"></pre></div>
 </div>
 <ol class="path">
-<li><h3>Now: four cartoons</h3><p>A mouse, a rabbit, a fish and a mushroom. To pass, each needs 4 out of 5 or more in shape and in finish. No round has run yet.</p></li>
-<li><h3>Then: a mud monster</h3><p>It is tried only after all four pass.</p></li>
+<li><h3>Now: five cartoons</h3><p>A mouse, a rabbit, a fish, a mushroom and an open hand. To pass, each needs 4 out of 5 or more in shape and in finish. With Opus, three of the five pass so far; the fish and the hand do not.</p></li>
+<li><h3>Then: a mud monster</h3><p>It is tried only after all five pass.</p></li>
 <li><h3>Later: realistic figures</h3><p>You can already ask for one, but they join the tests only when the engine gets cartoons right.</p></li>
 </ol>
 </section>
@@ -112,7 +112,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 .ex ul{margin:0;padding-left:20px}
 </style>
 <section class="band ex" id="examples">
-<div class="head"><h2>Examples straight from the engine</h2><p>Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
+<div class="head"><h2>Examples straight from the engine</h2><p>The first five are what Claude Opus made from a request of two or three words, as it left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
 <div class="row" id="ex-tabs" style="margin-bottom:22px"></div>
 <div class="two">
 <div class="stage"><canvas id="c-ex" tabindex="0" role="img"></canvas>
@@ -163,12 +163,12 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.rounds{grid-template-columns:repeat(2,minmax(0,1fr))}.ln{grid-template-columns:118px minmax(0,1fr)}}
 </style>
 <section class="band">
-<div class="head"><h2>More features have not meant better shapes yet</h2><p>These rounds came before the cartoon style. Two Claude models got the same requests, on the phase 2 engine and on the phase 3 engine. The project's owner graded the shapes from 1 to 5, on sheets that did not say which round was which.</p></div>
+<div class="head"><h2>Two rounds of cartoons, side by side</h2><p>Two Claude models got the same requests, twice. Between the rounds the junctions became smoother, limbs could stay apart from the body, the shading of the pictures became fairer and the agent's instructions improved. A separate Claude session graded the figures from 1 to 5, on sheets that did not say which was which.</p></div>
 <div class="row" id="rd-b"></div>
 <div class="rounds" id="rd"></div>
 <div class="two meas">
-<div><h3>Mean shape grade, five requests</h3><div id="grades"></div>
-<p class="note">A small sample: one session per request, and ten models graded again on another sheet moved by 0.7 on average. In these phase 3 rounds the agent's instructions were cut short. With the whole language delivered, a later sheet gave Sonnet 2.4 and Opus 3.4.</p></div>
+<div><h3>Mean grade, first four requests</h3><div id="grades"></div>
+<p class="note">The dark outline around the ears and the melted arms are gone, but the mean grade stayed within the noise of one session per request. The owner graded the first round, not the second. The open hand joined in round 2.</p></div>
 <div><h3>Mushroom exported to STL</h3><div id="mesh"></div>
 <p class="note">Default command, 60 mm piece, measured by building each version. Phase 3 thins flat areas down to a limit of 100,000 triangles. The fish, at 79,000, already fit and did not change.</p></div>
 </div>
@@ -275,7 +275,7 @@ function Stage(c,{yaw=.6,pitch=.25,zoom=1,sway=false}={}){
 {const c=$('c-fuse'),gl=c.getContext('webgl2'),k=$('k'),d=$('dist');let u=null;
 if(gl)u=program(gl,`void main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}`,
 `uniform vec2 R;uniform float k;uniform float d;out vec4 o;${LIGHT}
-float smin(float a,float b){if(k<=0.)return min(a,b);float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*k*.25;}
+float smin(float a,float b){if(k<=0.)return min(a,b);float h=max(k-abs(a-b),0.)/k;return min(a,b)-h*h*h*k/6.;}
 float f(vec3 p){return smin(length(p-vec3(-d*.5,-.05,0))-.6,length(p-vec3(d*.5,.07,0))-.45);}
 void main(){float z=min(R.y,R.x/1.75);vec2 q=(gl_FragCoord.xy*2.-R)/z;vec4 s=vec4(0);for(int a=0;a<4;a++){vec3 p=vec3(q+vec2(a%2,a/2)/z,1.6);bool ok=false;for(int i=0;i<70;i++){float v=f(p);if(v<.001){ok=true;break;}p.z-=v*.95;if(p.z<-1.6)break;}
 if(ok){vec2 e=vec2(.001,0);vec3 n=normalize(vec3(f(p+e.xyy)-f(p-e.xyy),f(p+e.yxy)-f(p-e.yxy),f(p+e.yyx)-f(p-e.yyx)));s+=vec4(light(n),1);}}o=s/4.;}`);else noGL(c);
@@ -291,10 +291,11 @@ $('phases').innerHTML=D.phases.map(f=>`<div class="phase"><strong>${f.n}</strong
 
 /* Rounds and measures */
 const round=i=>{press('rd-b',i);
-$('rd').innerHTML=D.grades.flatMap((g,m)=>[2,3].map((f,j)=>`<figure><img src="img/r${i}${m*2+j}.jpg" width="426" height="424" alt="${esc(D.requests[i])} in four views, ${g.model}, phase ${f}"><figcaption><b>${g.model}, phase ${f}</b>grade ${num(g['phase'+f][i],1)}</figcaption></figure>`)).join('')};
-buttons('rd-b',D.requests,round);round(2);
+$('rd').innerHTML=D.rounds.map((g,m)=>g.shape[i]===undefined?'':`<figure><img src="img/r${i}${m}.jpg" width="426" height="424" alt="${esc(D.requests[i])} in four views, ${g.model}, round ${g.round}"><figcaption><b>${g.model}, round ${g.round}</b>shape ${num(g.shape[i],1)}, finish ${num(g.finish[i],1)}</figcaption></figure>`).join('')};
+buttons('rd-b',D.requests,round);round(0);
 const line=(r,p,t,f)=>`<div class="ln"><span>${r}</span><div class="${f?'f':''}"><i style="width:${p*62}%"></i><b>${t}</b></div></div>`;
-$('grades').innerHTML=D.grades.flatMap(g=>[2,3].map(f=>line(`${g.model}, phase ${f}`,g['mean'+f]/5,num(g['mean'+f],1),f===3))).join('');
+const mean=v=>v.slice(0,4).reduce((a,b)=>a+b)/4;
+$('grades').innerHTML=['shape','finish'].map(w=>`<p class="note">${w==='shape'?'Shape':'Finish'}</p>`+D.rounds.map(g=>line(`${g.model}, round ${g.round}`,mean(g[w])/5,num(mean(g[w]),1),g.round===2)).join('')).join('');
 {const top=Math.max(...D.mesh.map(m=>m.mb));$('mesh').innerHTML=D.mesh.map((m,i)=>line(m.label,m.mb/top,num(m.mb,1)+' MB',i===D.mesh.length-1)+`<div class="ln note" style="margin-top:-8px"><span></span><div>${num(m.triangles)} triangles</div></div>`).join('')}
 $('hist').innerHTML=D.commits.map(c=>`<li><code>${esc(c.h)}</code><span>${esc(c.d)}</span><span>${esc(c.s)}</span></li>`).join('');
 
@@ -302,7 +303,7 @@ document.querySelectorAll('.cp button').forEach(b=>b.onclick=async()=>{try{await
 
 /* Models */
 const cover=Stage($('c-cover'),{yaw:-.5,pitch:.14,zoom:1.04,sway:true}),toon=Stage($('c-toon'),{yaw:-.6,pitch:.18}),gallery=Stage($('c-ex'),{yaw:-.7,pitch:.25}),critter=Stage($('c-sc'),{yaw:-.75,pitch:.2,zoom:1.04});
-let M=null,toonAt=1,exAt=Math.min(1,D.examples.length-1),stepAt=4;
+let M=null,toonAt=1,exAt=0,stepAt=4;
 const example=i=>{exAt=i;const e=D.examples[i];press('ex-tabs',i);
 $('ex-t').textContent=e.title;$('ex-n').textContent=e.note;$('ex-c').innerHTML=paint(e.code);$('ex-c').scrollTop=0;$('c-ex')?.setAttribute('aria-label',e.title+' in 3D. Drag or use the arrow keys to turn it.');
 $('ex-d').innerHTML=[['At 60 mm tall',e.mm.map(v=>num(v)).join(' × ')+' mm'],['Volume',num(e.cm3)+' cm³'],['Thinnest wall',num(e.wall,1)+' mm']].map(([a,b])=>`<div><dt>${a}</dt><dd>${b}</dd></div>`).join('');

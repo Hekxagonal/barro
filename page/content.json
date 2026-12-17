@@ -1,5 +1,5 @@
 {
-  "source": "e05f850",
+  "source": "97da533",
   "cartoon": {
     "recipes": [
       {"title": "Bear cub", "model": "cub", "note": "A sitting animal. The eyes are tall domes, and the smile is a thin tube carved into the face."},
@@ -8,12 +8,17 @@
     ]
   },
   "examples": {
+    "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus. The arms are soft at the shoulder only: that is the blend with at and r."},
+    "rabbit": {"title": "Rabbit", "note": "Asked for as \"a rabbit\" and modelled by Claude Opus, with the same junction on the front legs."},
+    "cartoon-fish": {"title": "Cartoon fish", "note": "Asked for as \"a fish\" and modelled by Claude Opus. The weakest of the five: the gill runs into the side fin."},
+    "cartoon-mushroom": {"title": "Cartoon mushroom", "note": "Asked for as \"a mushroom\" and modelled by Claude Opus. Eleven spots, each one held by an anchor of the cap."},
+    "open-hand": {"title": "Open hand", "note": "Asked for as \"an open hand\" and modelled by Claude Opus. The thumb has a soft root; the lines of the palm are creases."},
     "fish": {
-      "title": "Fish",
+      "title": "First fish",
       "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."
     },
     "mushroom": {
-      "title": "Mushroom",
+      "title": "First mushroom",
       "note": "The stem is a sweep with four radii. The cap is hollowed from below, and the spots hold on to its surface through anchors."
     },
     "two-spheres": {"title": "Two spheres", "note": "The engine's first test: fuse two spheres with no artifacts at the junction."},
@@ -66,10 +71,12 @@
     }
   ],
   "mesh": [{"label": "Phase 1", "triangles": 264284, "mb": 13.2}, {"label": "Phase 2", "triangles": 264284, "mb": 13.2}],
-  "requests": ["Mushroom", "Fish", "Sitting cat", "Standing dog", "Open hand"],
-  "grades": [
-    {"model": "Sonnet", "mean2": 2.3, "mean3": 2.3, "phase2": [2, 2, 3.5, 2, 2], "phase3": [2, 2, 3.5, 2, 2]},
-    {"model": "Opus", "mean2": 3.9, "mean3": 3.4, "phase2": [4, 3.5, 4, 3.5, 4.5], "phase3": [4, 4, 4, 2, 3]}
+  "requests": ["Mouse", "Rabbit", "Fish", "Mushroom", "Open hand"],
+  "rounds": [
+    {"model": "Sonnet", "round": 1, "shape": [4, 4, 3.5, 3], "finish": [3.5, 4, 3, 3.5]},
+    {"model": "Sonnet", "round": 2, "shape": [3.5, 3.5, 3.5, 3.5, 3], "finish": [3.5, 3, 3, 4, 3]},
+    {"model": "Opus", "round": 1, "shape": [4, 4.5, 3.5, 4.5], "finish": [3.5, 4, 3, 3.5]},
+    {"model": "Opus", "round": 2, "shape": [4.5, 4.5, 4, 4, 4], "finish": [4, 4, 2.5, 4, 3]}
   ],
   "sculpt": {
     "base": [

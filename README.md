@@ -199,7 +199,7 @@ Round 2 has a smoother junction, a junction that can be soft in one place only (
 | Model | Shape, round 1 | Shape, round 2 | Finish, round 1 | Finish, round 2 |
 | --- | --- | --- | --- | --- |
 | Sonnet | 3.6 | 3.5 | 3.5 | 3.4 |
-| Opus | 4.1 | 4.2 | 3.5 | 3.6 |
+| Opus | 4.1 | 4.3 | 3.5 | 3.6 |
 
 - **The defects that started round 2 are gone from the pictures:** the dark outline around the ears, and arms that melted into the body for their whole length. Both models used the new junction on the arms of the mouse and the rabbit.
 - **The mean grade did not move.** The differences are within the noise of one session per request. A person graded round 1 but not round 2.

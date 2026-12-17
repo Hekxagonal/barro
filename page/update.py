@@ -24,7 +24,8 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ORDER = ["fish", "mushroom", "two-spheres", "figure"]
+ORDER = ["mouse", "rabbit", "cartoon-fish", "cartoon-mushroom", "open-hand",
+         "fish", "mushroom", "two-spheres", "figure"]
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
 HEIGHT = 60         # mm
 
@@ -153,7 +154,7 @@ def main():
         mesh = {"label": "Now", "triangles": struct.unpack("<I", stl.read_bytes()[80:84])[0],
                 "mb": round(stl.stat().st_size / 1e6, 1)}
         status = (src / "docs/status.md").read_text("utf-8")
-        sheet = Image.open(src / "docs/img/eval-phases.png").convert("RGB")
+        sheets = [Image.open(src / f"docs/img/eval-{name}.png").convert("RGB") for name in ("engines", "models")]
 
     # Tests at the end of each phase and at the source commit.
     def tests(c):
@@ -172,13 +173,21 @@ def main():
         if now.strip() != f["status_md"]:
             print(f"warning: phase {n} changed in docs/status.md ('{now.strip()}'); review content.json")
 
-    # Crops of the comparison sheet: five requests, four rounds.
-    if sheet.size == (1864, 3208):
-        for row, y in enumerate((357, 901, 1445, 1989, 2533)):
+    # Crops of the comparison sheets: four requests in four rounds, and the
+    # hand, which only the second round has.
+    engines, models = sheets
+    if (engines.size, models.size) == ((1864, 2694), (946, 3238)):
+        def crop(sheet, row, x, col):
+            y = 356 + 544 * row
+            sheet.crop((x + 2, y + 2, x + 428, y + 426)).save(out / f"img/r{row}{col}.jpg", quality=86)
+
+        for row in range(4):
             for col, x in enumerate((36, 480, 954, 1398)):
-                sheet.crop((x + 2, y + 2, x + 428, y + 426)).save(out / f"img/r{row}{col}.jpg", quality=86)
+                crop(engines, row, x, col)
+        for col, x in ((1, 36), (3, 480)):
+            crop(models, 4, x, col)
     else:
-        print("warning: eval-phases.png changed size; check the crops")
+        print("warning: the comparison sheets changed size; check the crops")
 
     log = run("git", "log", "--format=%h\t%ad\t%s", "--date=format:%b %d, %Y", source, cwd=repo).strip().split("\n")
     commits = [dict(zip(("h", "d", "s"), line.split("\t", 2))) for line in log]
