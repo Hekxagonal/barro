@@ -417,6 +417,21 @@ impl Node {
     }
 
     /// Box that contains the whole surface of this node.
+    /// Where a part is, for a close look at it: the strokes of a brush, the
+    /// box of anything else.
+    pub fn region(&self) -> Aabb {
+        match self {
+            Node::Brush { points, radius, .. } => {
+                let first = Aabb::new(points[0], points[0]);
+                points
+                    .iter()
+                    .fold(first, |all, p| all.union(&Aabb::new(*p, *p)))
+                    .expanded(*radius)
+            }
+            _ => self.bounds(),
+        }
+    }
+
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
         match self {

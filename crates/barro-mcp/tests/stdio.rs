@@ -153,6 +153,17 @@ fn an_agent_can_model_look_and_export() {
 
     let (error, text, images) = client.call("view", json!({"part": "b", "size": 128}));
     assert!(!error && images == 1 && text.contains("part `b`"), "{text}");
+    let (error, text, images) = client.call("view", json!({"focus": "b", "size": 128}));
+    assert!(!error && images == 1, "{text}");
+    assert!(
+        text.contains("close on `b`") && text.contains("times closer"),
+        "{text}"
+    );
+    let (error, text, _) = client.call("view", json!({"focus": "nose"}));
+    assert!(
+        error && text.contains("part `nose` does not exist"),
+        "{text}"
+    );
 
     // The file lands in the output folder whatever name is asked.
     let (error, text, _) = client.call(

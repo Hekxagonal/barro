@@ -77,7 +77,7 @@ claude mcp add barro -- /path/to/barro/target/release/barro-mcp --viewer
 The server carries the language reference in its instructions and in the description of `eval`, so the agent needs nothing else. Ask for a shape and a height.
 
 - `eval` runs a script on the scene. Errors say the line, the part and how to fix, and change nothing.
-- `view` returns one image with the four views; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
+- `view` returns one image with the four views; `focus` draws them close around one part, in place on the model, to check a small feature; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
@@ -110,7 +110,7 @@ To write the image and a mesh ready for a slicer:
 cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
 
 ## The language
 

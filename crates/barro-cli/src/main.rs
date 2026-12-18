@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use barro_core::{Engine, Revision};
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_render::{render_grid, Mode, RenderOptions};
+use barro_render::{render_grid, render_grid_close, Mode, RenderOptions};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use clap::{Parser, Subcommand};
 use notify::{RecursiveMode, Watcher};
@@ -69,6 +69,9 @@ struct Run {
     /// Shows and exports only this part instead of the whole model
     #[arg(long, value_name = "NAME")]
     part: Option<String>,
+    /// Draws the views close around this part, in place on the model
+    #[arg(long, value_name = "NAME")]
+    focus: Option<String>,
     /// Opens the live viewer on a local page
     #[arg(long)]
     viewer: bool,
@@ -283,7 +286,16 @@ fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
         mode,
         ..RenderOptions::default()
     };
-    let image = render_grid(&program, options);
+    let image = match &run.focus {
+        None => render_grid(&program, options),
+        Some(focus) => match revision.region_of(focus) {
+            Ok(place) => render_grid_close(&program, options, &place).0,
+            Err(diagnostic) => {
+                eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+                return false;
+            }
+        },
+    };
     match image.save(path) {
         Ok(()) => {
             println!(

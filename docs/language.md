@@ -168,10 +168,12 @@ all   = blend(torso, head, nose, knob, k: 0.05)
 | `up` `down` `left` `right` `front` `back` | The six directions, to add to a point: `head.top + up * 0.2`. |
 | `p.x` `p.y` `p.z` | One coordinate of a point. |
 
-## Measuring and exporting
+## Looking, measuring and exporting
 
-Not part of the language, but they give the units a meaning:
+Not part of the language: these belong to the tools of the MCP server (and to `barro run`, as `--focus`, `--part`, `--height`).
 
 | Parameter | Where | Means |
 | --- | --- | --- |
+| `focus` | `view` | The name of a part to look at closely. The whole model is drawn, with the four views centred on that part and about twice its size. For a brush, they go to where its strokes are. |
+| `part` | `view`, `inspect` | Shows or measures that part alone, without the rest of the model. |
 | `height_mm` | the `inspect` and `export` tools of the MCP server | The real height of the model, in millimetres. Everything else is scaled with it, and the thin wall check needs it. |

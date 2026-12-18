@@ -1052,3 +1052,15 @@ fn a_groove_keeps_the_promises_of_the_field() {
     let code = program.bytecode();
     assert!(code.ops.chunks(16).any(|op| op[0] == 5.0 && op[2] == -0.3));
 }
+
+#[test]
+fn the_region_of_a_brush_is_where_its_strokes_are() {
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    assert_eq!(ball.region(), ball.bounds());
+    let (from, to) = (Vec3::new(-0.2, 0.0, 1.0), Vec3::new(0.2, 0.0, 1.0));
+    let groove = Node::brush(ball, Brush::Crease, vec![from, to], 0.1, 0.02, Vec3::Z);
+    let region = groove.region();
+    assert!((region.min - Vec3::new(-0.3, -0.1, 0.9)).length() < 1e-5);
+    assert!((region.max - Vec3::new(0.3, 0.1, 1.1)).length() < 1e-5);
+    assert!(groove.bounds().size().x > 1.9);
+}

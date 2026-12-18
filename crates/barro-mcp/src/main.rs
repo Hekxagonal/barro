@@ -14,7 +14,9 @@ use barro_core::{Changes, Engine, Revision};
 use barro_inspect::{inspect, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_render::{part_color_name, png, render_compare, render_grid, Mode, RenderOptions};
+use barro_render::{
+    part_color_name, png, render_compare, render_grid, render_grid_close, Mode, RenderOptions,
+};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use base64::Engine as _;
 use clap::Parser;
@@ -51,7 +53,7 @@ How to work:
 1. `eval` the main masses. Place parts with the anchors of other parts, not with computed coordinates.
 2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`).
 3. `eval` only the parts that change. Go from big to small: masses, junctions, then what makes the subject recognisable (a face, paws, fingers, fins), then sculpting on the joined model.
-4. Review before you stop: name the three things that most keep the model from looking like the subject, fix what `eval` can fix and `view` again. A defect you could list for the user is one to fix now.
+4. Review before you stop: look closely at each small feature (`view` with `focus: \"mouth\"`, the name of its part), name the three things that most keep the model from looking like the subject, fix what `eval` can fix and `view` again. A defect you could list for the user is one to fix now.
 5. `inspect` with the height in millimetres and fix what it lists. It only judges printing.
 6. `export` when the views show a finished model and `inspect` has nothing to fix.
 
@@ -106,6 +108,9 @@ struct ViewParams {
     /// Show only this part instead of the whole model.
     #[serde(default)]
     part: Option<String>,
+    /// Look closely at this part, in place on the model: the four views are centred on it. For a brush (`crease`, `pinch`, ...), that is where its strokes are.
+    #[serde(default)]
+    focus: Option<String>,
     /// Side of each of the four views, in pixels (128 to 1024). Default 384.
     #[serde(default)]
     size: Option<u32>,
@@ -289,6 +294,18 @@ fn grid_image(
     size: u32,
     mode: Mode,
 ) -> Result<Vec<u8>, String> {
+    Ok(grid_image_close(revision, part, None, size, mode)?.0)
+}
+
+/// The four views, of everything or close around the part `focus`; then also
+/// how many times closer that is.
+fn grid_image_close(
+    revision: &Revision,
+    part: Option<&str>,
+    focus: Option<&str>,
+    size: u32,
+    mode: Mode,
+) -> Result<(Vec<u8>, Option<f32>), String> {
     let program = revision
         .program_of(part)
         .map_err(|diagnostic| describe(&diagnostic))?;
@@ -297,7 +314,14 @@ fn grid_image(
         supersample: 2,
         mode,
     };
-    Ok(png(&render_grid(&program, options)))
+    let Some(focus) = focus else {
+        return Ok((png(&render_grid(&program, options)), None));
+    };
+    let place = revision
+        .region_of(focus)
+        .map_err(|diagnostic| describe(&diagnostic))?;
+    let (image, closer) = render_grid_close(&program, options, &place);
+    Ok((png(&image), Some(closer)))
 }
 
 /// What the colours of a mode mean, for the text next to the image.
@@ -428,7 +452,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `part` shows a single part; `mode` picks silhouette, colour by part or curvature instead of the lit surface.",
+        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `focus` looks closely at one part in place, to check a small feature such as a mouth or an eye; `part` shows a single part alone; `mode` picks silhouette, colour by part or curvature instead of the lit surface.",
         annotations(read_only_hint = true)
     )]
     async fn view(&self, Parameters(params): Parameters<ViewParams>) -> CallToolResult {
@@ -450,14 +474,21 @@ impl Barro {
         let size = params.size.unwrap_or(384).clamp(128, 1024);
         let this = self.clone();
         self.run("view", input, move || {
-            match grid_image(&revision, params.part.as_deref(), size, mode) {
-                Ok(png) => {
-                    if params.part.is_none() {
+            let focus = params.focus.as_deref().map(str::trim).filter(|f| !f.is_empty());
+            match grid_image_close(&revision, params.part.as_deref(), focus, size, mode) {
+                Ok((png, closer)) => {
+                    if params.part.is_none() && focus.is_none() {
                         this.mark_seen(&revision);
                     }
                     let what = match &params.part {
                         Some(part) => format!("part `{part}`"),
                         None => format!("revision {}", revision.id),
+                    };
+                    let what = match (focus, closer) {
+                        (Some(focus), Some(closer)) => format!(
+                            "{what}, close on `{focus}` ({closer:.1} times closer than the whole model; the four views are centred on it, and in some of them another part may be in front)"
+                        ),
+                        _ => what,
                     };
                     CallToolResult::success(vec![
                         ContentBlock::text(format!(

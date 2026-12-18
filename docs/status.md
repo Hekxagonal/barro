@@ -271,6 +271,14 @@ A study of the defects the graders named in the third round, with no paid sessio
 
 In the order the study recommends: a close-up in `view`, an anchor on the surface that also works on joined shapes, strokes with three or more points and ends that fade, a `sweep` whose tip narrows to the end, then recipes and shallower examples. The person decided on 2026-12-18 to follow that order, and that an open pose (A or T) waits until models for games are tried: an A pose fails the print check on a 60 mm mouse, the arm would start in mid-air.
 
+#### A close look at one part
+
+First item of that list. `view` takes `focus: "<part>"` (`--focus` in `barro run`): the whole model is drawn, with the four views centred on that part and about twice its size; for a brush, on its strokes (`Node::region`). The answer says how many times closer it is, and that another part may be in front in some of the views. Step 4 of the server's instructions and step 7 of the skill ask for it before the review.
+
+- On the mouse of `inward-opus`, the broken mouth that is a few pixels in the four views is plain to see in the close-up (`eval-runs/close/compare.png`).
+- A close-up takes three to four times as long as the four views of the whole model at the same size (3 to 11 s at 384 px on four scenes of the round), since nearly every ray hits the model.
+- It only frames named parts: a feature made inline, without a name, has to be reached through a neighbour. **No agent has used it yet.**
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.
