@@ -36,7 +36,7 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `r` | `sphere` | The radius; it has to be given. |
 | `size[x, y, z]` | `ellipsoid` | The three radii: half the width, half the height, half the depth. An ellipsoid follows the axes; there is no rotation. |
 | `from`, `to` | `capsule` | The centres of its two round ends. |
-| `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. `radius: 0.2` or `r: 0.2` is one thickness all along. |
+| `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. A sweep draws a smooth curve through its values that never passes them and keeps its slope up to each end, so a small last value gives a tip that narrows to a point. `radius: 0.2` or `r: 0.2` is one thickness all along. |
 | `spline[...]` | `sweep` | The points the tube passes through, as a smooth curve. |
 | `from`, `dir`, `len` | `sweep` | A straight tube instead of a curve: where it starts, which way it goes and how long it is. |
 

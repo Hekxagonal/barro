@@ -299,6 +299,16 @@ Third item of that list. A stroke of `pinch`, `crease` or `inflate` can follow a
 - Scenes written before change a little: the ends of their strokes are no longer blunt. Not done from the list: two strokes that cross still add up instead of keeping the deeper one.
 - Exact and Mesh draw the same in the viewer. **No agent has used any of this yet.**
 
+#### The profile of a sweep
+
+Fourth item of that list, without the flat section. Only `spline.rs` changed: the evaluators still get a chain of cones.
+
+- **No knob:** the curve through `radius[...]` keeps the slope of its last stretch up to each end, where it used to level off. An ear `radius[0.065, 0.09, 0.05]` now narrows to its tip.
+- **No lines across:** that curve was cut off where it passed the radii it was given, which left two creases around the thinnest place of a stem. It is now a curve that never passes them (flat where they turn from growing to shrinking).
+- **Fewer bands:** a sweep gets more cones when its outline turns (the centre line and the profile together), about 3 degrees a cone, 128 at most, and spends half of them where it turns. Views of a model with such sweeps take about 40% longer to draw; 1.5 degrees was tried, cost 100% and looked the same in clay.
+- What is left: a faint band where the profile is thinnest, seen only in the curvature view, and the section is still round, so a blade or a wrist needs an ellipsoid. Scenes written before change a little: tips are thinner and a start that widens does so sooner.
+- Pictures before and after: `eval-runs/sweep/compare.png`.
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.
@@ -325,4 +335,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (143 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the change that made strokes into lines, only exact against mesh was compared.
+`cargo test --workspace` (146 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.

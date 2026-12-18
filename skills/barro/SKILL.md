@@ -77,7 +77,7 @@ smile  = crease(formed, spline[snout.surface(-0.7, -0.05, 1), snout.surface(0, -
 cub    = blend(smile, nose, k: 0.006) |> blend(mirror_x(eye), k: 0.006) |> flat_base(y: 0)
 ```
 
-What the face above relies on: eyes are tall domes, half of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. What sits on a surface is placed with `surface(u, v, w)`, never with `local`: it is the place of the surface closest to that point of the box, on a joined shape too, so the centre of an eye, a nose or a spot lands exactly there and half of it shows. A fourth number moves it out (`head.surface(0.4, 0.2, 1, 0.01)`) or in, when negative. The hollow of an ear sits towards its outer tip, with a rim left all around: one that reaches the head opens a slit there. The mouth is a thin tube through three `surface` points, carved, so it is a real curve that keeps one depth. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
+What the face above relies on: eyes are tall domes, half of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. What sits on a surface is placed with `surface(u, v, w)`, never with `local`: it is the place of the surface closest to that point of the box, on a joined shape too, so the centre of an eye, a nose or a spot lands exactly there and half of it shows. A fourth number moves it out (`head.surface(0.4, 0.2, 1, 0.01)`) or in, when negative. The hollow of an ear sits towards its outer tip, with a rim left all around: one that reaches the head opens a slit there. The mouth is a narrow `crease` along a `spline[...]` of three `surface` points, so it is a real curve that fades at its two ends. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
 
 A standing animal, here a lamb without its details. Short thick legs, the head in front of the body and above it, with no neck to see:
 
@@ -146,7 +146,7 @@ Fractions of the total height `H` to the top of the head, ears not counted. Star
 
 Sitting: the body is an upright pear 0.48 wide, straight front legs 0.085 either side, haunches as two ellipsoids low at the sides, feet ahead of them, the tail lying on the bed against the body.
 
-Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit, discs for a mouse or a bear.
+Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit, discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw.
 
 ### Other subjects
 

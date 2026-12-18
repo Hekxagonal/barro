@@ -14,7 +14,7 @@ sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
 sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 ```
 
-`sweep` is a tube along a smooth curve through the points; `radius[...]` is its profile, spread evenly from start to end (any number of values, or one number). Use it for limbs, tails, bodies, stems. `at` defaults to the origin.
+`sweep` is a tube on a smooth curve through the points; `radius[...]` is its profile, spread evenly from start to end (any number of values, or one); a small last one makes a point. For limbs, tails, bodies, stems. `at` defaults to the origin.
 
 ## Operations
 
