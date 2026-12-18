@@ -179,8 +179,12 @@ enum Op {
         brush: Brush,
         first: u32,
         count: u32,
-        /// First point of the stroke.
+        /// First and last point of the stroke.
         from: Vec3A,
+        to: Vec3A,
+        /// One over the distance from an end at which the stroke is whole;
+        /// zero for a stroke that does not fade.
+        inv_fade: f32,
         radius: f32,
         amount: f32,
         normal: Vec3A,
@@ -351,6 +355,8 @@ impl Program {
                     first,
                     count,
                     from,
+                    to,
+                    inv_fade,
                     radius,
                     amount,
                     normal,
@@ -366,7 +372,14 @@ impl Program {
                     // The segments go after the cones, in the same list.
                     (r[4], r[5]) = ((self.cones.len() as u32 + first) as f32, count as f32);
                     v3(&mut r, 8, from);
-                    v3(&mut r, 12, normal);
+                    // A stroke has no use for the normal: its other end goes
+                    // there.
+                    if brush == Brush::Flatten {
+                        v3(&mut r, 12, normal);
+                    } else {
+                        v3(&mut r, 12, to);
+                        r[11] = inv_fade;
+                    }
                 }
                 Op::Noise {
                     inv_scale,
@@ -612,6 +625,8 @@ impl Program {
                     first,
                     count,
                     from,
+                    to,
+                    inv_fade,
                     radius,
                     amount,
                     normal,
@@ -642,7 +657,29 @@ impl Program {
                             // Round at the stroke for a bump, pointed for a
                             // ridge or a groove.
                             let u = 1.0 - if brush == Brush::Inflate { t * t } else { t };
-                            *d += amount * u * u;
+                            let whole = if inv_fade > 0.0 {
+                                let (begin, end) = (
+                                    &self.segments[first as usize],
+                                    &self.segments[(first + count - 1) as usize],
+                                );
+                                let reach = 1.2 * radius.max(1.0 / inv_fade);
+                                let a = stroke_end(
+                                    pa,
+                                    begin.along * begin.inv_len2.sqrt(),
+                                    inv_fade,
+                                    reach,
+                                );
+                                let b = stroke_end(
+                                    p - to,
+                                    -end.along * end.inv_len2.sqrt(),
+                                    inv_fade,
+                                    reach,
+                                );
+                                a.min(b)
+                            } else {
+                                1.0
+                            };
+                            *d += amount * u * u * whole;
                         }
                     }
                 }
@@ -782,6 +819,7 @@ impl Program {
                 radius,
                 amount,
                 normal,
+                fade,
             } => {
                 self.emit(a);
                 let first = self.segments.len() as u32;
@@ -799,12 +837,15 @@ impl Program {
                 }
                 self.segments
                     .extend(points.windows(2).map(|w| segment(w[0], w[1])));
+                let fades = points.len() > 1 && *fade > 0.0;
                 let amount = push(*brush, *amount, *radius);
                 self.ops.push(Op::Brush {
                     brush: *brush,
                     first,
                     count: self.segments.len() as u32 - first,
                     from: points[0].into(),
+                    to: points[points.len() - 1].into(),
+                    inv_fade: if fades { 1.0 / fade } else { 0.0 },
                     radius: *radius,
                     amount,
                     normal: (*normal).into(),
@@ -884,6 +925,19 @@ fn stretch(node: &Node) -> f32 {
             own * stretch(a)
         }
     }
+}
+
+/// How much of a stroke there is near one of its ends, from 0 to 1. `q` is
+/// measured from that end and `into` points along the stroke, away from it:
+/// the stroke grows from nothing at the end to whole `1 / inv_fade` further
+/// in. Far from the end it is whole whatever the side, so that a stroke that
+/// curls back behind its own start is not cut there.
+fn stroke_end(q: Vec3A, into: Vec3A, inv_fade: f32, reach: f32) -> f32 {
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    smooth(q.dot(into) * inv_fade).max(smooth(q.length() / reach - 1.0))
 }
 
 /// What a brush adds to the distance at its stroke: positive pushes the

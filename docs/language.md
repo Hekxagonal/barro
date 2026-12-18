@@ -111,13 +111,13 @@ all    = blend(curled, thin, turned, k: 0)
 
 ## Brushes
 
-They move the surface of one shape in one place. A brush is a dab (`at:`) or a stroke (`from:`, `to:`).
+They move the surface of one shape in one place. A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
 
 ```barro
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
-cheek  = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05)
+cheek  = inflate(head, at: head.surface(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheek, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
-mouth  = crease(brow, from: head.local(-0.3, -0.45, 0.95), to: head.local(0.3, -0.45, 0.95), r: 0.06, by: 0.02)
+mouth  = crease(brow, spline[head.surface(-0.3, -0.4, 1), head.surface(0, -0.5, 1), head.surface(0.3, -0.4, 1)], r: 0.06, by: 0.02)
 seat   = flatten(mouth, at: head.bottom, r: 0.3, by: 0.05)
 skin   = noise(seat, scale: 0.1, amp: 0.01)
 ```
@@ -132,11 +132,15 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | Parameter | Means |
 | --- | --- |
 | `at` | Where a dab touches. |
-| `from`, `to` | The two ends of a stroke. It is laid on the surface, so a point near it is close enough. |
+| `from`, `to` | The two ends of a straight stroke. It is laid on the surface, so a point near it is close enough. |
+| `spline[...]` | 2 to 12 points of a curved stroke, a smooth line through them laid on the surface: a smile, a gill, the line of a palm. |
+| `both_sides` | A word, not a value: the brush is repeated on the other side of X. For a brush that is all on one side, on a shape that is the same on both. |
 | `r` | How far the brush reaches from the dab or the stroke. |
 | `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` takes a negative one, for a dent. |
 
-A brush works on one side. For the other side, apply it again with `local(-u, v, w)`.
+A stroke fades out at its two ends, over a length of `r` (less on a short stroke, never on a dab), like a line drawn with a lifted hand. A line of a face looks right with a narrow brush and `by` at about a third of `r`.
+
+A brush works on one side unless `both_sides` is given. A stroke across the middle is one stroke: give it the points of both sides.
 
 `noise` is a relief over the whole shape:
 

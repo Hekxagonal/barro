@@ -40,7 +40,7 @@ mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -
 skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
 ```
 
-`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface (`from:`, `to:`), with a reach `r` and a depth `by`. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
 
 ### Junctions
 

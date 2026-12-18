@@ -521,14 +521,28 @@ fn a_stroke_follows_the_surface() {
     let source = "head = sphere(at: (0, 0, 0), r: 1)
 mouth = crease(head, from: head.local(-0.6, -0.3, 1), to: head.local(0.6, -0.3, 1), r: 0.1, by: 0.04)";
     let (head, creased) = (program("head = sphere(r: 1)"), program(source));
-    for i in 0..=10 {
-        let x = -0.5 + i as f32 * 0.1;
-        // The point of the head right behind this point of the stroke.
+    // The point of the head right behind a point of the stroke.
+    let depth = |x: f32| {
         let on = Vec3A::new(x, -0.3, 1.0).normalize();
         assert!(head.eval(on).abs() < 1e-5);
-        let depth = creased.eval(on);
-        assert!(depth > 0.03, "the groove is only {depth} deep at x = {x}");
+        creased.eval(on)
+    };
+    for i in 0..=8 {
+        let x = -0.4 + i as f32 * 0.1;
+        assert!(
+            depth(x) > 0.03,
+            "the groove is only {} deep at x = {x}",
+            depth(x)
+        );
     }
+    // It fades towards its two ends instead of stopping short.
+    let fading: Vec<f32> = (0..=6).map(|i| depth(0.42 + i as f32 * 0.03)).collect();
+    assert!(fading.windows(2).all(|w| w[1] <= w[0] + 1e-3), "{fading:?}");
+    assert!(
+        fading[0] > 0.03 && fading[6] < fading[0] / 10.0,
+        "{fading:?}"
+    );
+    assert!((depth(-0.5) - depth(0.5)).abs() < 1e-3);
     // Away from the stroke the head is untouched.
     assert_eq!(creased.eval(Vec3A::new(0.0, 1.0, 0.0)), 0.0);
 }
@@ -555,7 +569,8 @@ fn deformations_say_how_to_fix() {
     assert!(with(tail, "taper(tail, to: 0)").contains("from 0.05 to 20"));
     assert!(with(tail, "twist(tail, angle: 30, towards: up)").contains("no argument `towards`"));
     assert!(with(tail, "twist(angle: 30)").contains("takes one shape, got 0"));
-    assert!(with(head, "crease(head, r: 0.1)").contains("either `at` (a dab) or `from` and `to`"));
+    assert!(with(head, "crease(head, r: 0.1)")
+        .contains("one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]`"));
     assert!(with(head, "crease(head, at: head.front)").contains("needs `r`"));
     assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0.5)")
         .contains("use `by: 0.300` at most; for more, `blend` or `carve`"));
@@ -951,4 +966,61 @@ all = blend(rough, dot, k: 0)"
         .as_ref()
         .unwrap()
         .contains("did you mean `surface`?"));
+}
+
+#[test]
+fn a_stroke_can_curve_and_go_on_both_sides() {
+    let head = "head = sphere(at: (0, 0, 0), r: 1)";
+    let on = |x: f32, y: f32| Vec3A::new(x, y, 1.0).normalize();
+    // A smile through three points: the middle of it is lower than a
+    // straight line between its ends.
+    let smile = program(&format!(
+        "{head}
+mouth = crease(head, spline[head.surface(-0.4, -0.2, 1), head.surface(0, -0.4, 1), head.surface(0.4, -0.2, 1)], r: 0.08, by: 0.02)"
+    ));
+    assert!(smile.eval(on(0.0, -0.4)) > 0.015);
+    assert!(smile.eval(on(0.0, -0.2)).abs() < 0.004);
+    // It is the same on its two halves, and gone at its ends.
+    for x in [0.1, 0.2, 0.3, 0.4] {
+        let y = -0.3;
+        assert!((smile.eval(on(x, y)) - smile.eval(on(-x, y))).abs() < 1e-4);
+    }
+    assert!(smile.eval(on(0.4, -0.2)) < 0.002);
+
+    // One brush on the two sides is the same as two brushes.
+    let both = program(&format!(
+        "{head}
+cheeks = inflate(head, at: head.surface(0.5, -0.2, 0.8), r: 0.2, by: 0.05, both_sides)"
+    ));
+    let two = program(&format!(
+        "{head}
+cheek = inflate(head, at: head.surface(0.5, -0.2, 0.8), r: 0.2, by: 0.05)
+cheeks = inflate(cheek, at: head.surface(-0.5, -0.2, 0.8), r: 0.2, by: 0.05)"
+    ));
+    for p in [on(0.5, -0.2), on(-0.5, -0.2), on(0.0, 0.5), on(-0.3, 0.1)] {
+        assert!((both.eval(p) - two.eval(p)).abs() < 1e-5);
+    }
+    assert!(both.eval(on(-0.5, -0.2) * 1.02) < 0.0);
+
+    let message = |brush: &str| {
+        let diagnostics = errors(&format!("{head}\nface = {brush}"));
+        let first = diagnostics.first().expect("an error");
+        format!(
+            "{} {}",
+            first.message,
+            first.help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message("crease(head, from: head.surface(-0.3, 0, 1), to: head.surface(0.3, 0, 1), r: 0.05, both_sides)")
+        .contains("on the middle or crosses it"));
+    assert!(message("crease(head, spline[head.front], r: 0.05)").contains("2 to 12 points"));
+    assert!(
+        message("crease(head, spline[head.front], from: head.top, r: 0.05)")
+            .contains("needs one of")
+    );
+    assert!(message("flatten(head, spline[head.front, head.top], r: 0.05)").contains("needs `at`"));
+    assert!(message("blend(head, both_sides)").contains("only goes in a brush"));
+    assert!(errors("both_sides = sphere(r: 1)")[0]
+        .message
+        .contains("cannot name a part"));
 }

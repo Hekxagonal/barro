@@ -1054,6 +1054,70 @@ fn a_groove_keeps_the_promises_of_the_field() {
 }
 
 #[test]
+fn a_stroke_fades_at_its_two_ends() {
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    // A quarter of a ring on the front of the ball.
+    let points: Vec<Vec3> = (0..=20)
+        .map(|i| {
+            let angle = (i as f32 / 20.0 - 0.5) * 1.2;
+            Vec3::new(angle.sin(), 0.0, angle.cos())
+        })
+        .collect();
+    let (first, last) = (points[0], points[20]);
+    let blunt = Node::brush(ball, Brush::Crease, points, 0.1, 0.02, Vec3::Z);
+    let faded = blunt.clone().fading(0.15);
+    let (blunt, faded) = (Program::compile(&blunt), Program::compile(&faded));
+
+    // The same in the middle, nothing at the ends and past them, where the
+    // blunt stroke still has its round cap.
+    let middle = Vec3A::Z;
+    assert!(blunt.eval(middle) > 0.02 && blunt.eval(middle) == faded.eval(middle));
+    for end in [first, last] {
+        let end = Vec3A::from(end);
+        assert!(blunt.eval(end) > 0.02 && faded.eval(end).abs() < 1e-6);
+        let past = (end * 2.0 - middle * 0.1).normalize();
+        assert!(blunt.eval(past) > 0.0 && faded.eval(past).abs() < 1e-6);
+    }
+    // In between it only grows, with no step.
+    let depth: Vec<f32> = (0..=30)
+        .map(|i| {
+            let angle = 0.6 - i as f32 * 0.006;
+            faded.eval(Vec3A::new(angle.sin(), 0.0, angle.cos()))
+        })
+        .collect();
+    assert!(
+        depth
+            .windows(2)
+            .all(|w| w[1] >= w[0] && w[1] - w[0] < 0.004),
+        "{depth:?}"
+    );
+    let whole = blunt.eval(Vec3A::new(0.42f32.sin(), 0.0, 0.42f32.cos()));
+    assert!(
+        (depth[30] - whole).abs() < 1e-5,
+        "{} and {whole}",
+        depth[30]
+    );
+
+    // The page gets the other end and the length of the fade.
+    let code = faded.bytecode();
+    let op = code
+        .ops
+        .chunks(16)
+        .find(|op| op[0] == 14.0)
+        .expect("a stroke");
+    assert!((op[11] - 1.0 / 0.15).abs() < 1e-4);
+    assert_eq!(&op[12..15], &last.to_array());
+    let op = blunt
+        .bytecode()
+        .ops
+        .chunks(16)
+        .find(|op| op[0] == 14.0)
+        .unwrap()
+        .to_vec();
+    assert_eq!(op[11], 0.0);
+}
+
+#[test]
 fn the_region_of_a_brush_is_where_its_strokes_are() {
     let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
     assert_eq!(ball.region(), ball.bounds());

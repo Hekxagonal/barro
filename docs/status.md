@@ -288,6 +288,17 @@ Second item of that list. `part.surface(u, v, w)` is the place of the surface cl
 - A flat shape placed there still follows the axes, not the surface: a spot on a slope sits tilted. There is no rotation yet.
 - To fit the client's limit, the manual lost its last line ("work from big to small"), which the server's instructions already say. **No agent has used the anchor yet.**
 
+#### Strokes that are lines
+
+Third item of that list. A stroke of `pinch`, `crease` or `inflate` can follow a curve, `spline[p1, p2, p3]` with 2 to 12 points, laid on the surface like the straight one; every stroke now fades out at its two ends, over a length of `r` or a fifth of the stroke; and the word `both_sides` repeats a brush on the other side of X.
+
+- The fade is measured along the first and the last piece of the stroke, not from the closest point of it. Two other ways were tried and left marks at high zoom: a weight at each point of the stroke drew stripes across the fading end, and a distance to the end point left a pimple there.
+- A stroke is cut into shorter pieces than before (0.4 of `r`, up to 40 straight or 64 curved): a bend between two long pieces showed as a tick beside the groove.
+- The mouth of the bear recipe is now a `crease` along a spline instead of a thin `sweep` carved out: one line less, no rim around the mouth, and softer (`eval-runs/close/strokes-compare.png`). It needed a narrow brush and `by` at about a third of `r` to read as a smile, so that is what the manual and the skill say; the study had suggested 0.15 to 0.2, which was too faint here.
+- `both` was the word at first, but scenes already name a part `both`; `both_sides` cannot name a part.
+- Scenes written before change a little: the ends of their strokes are no longer blunt. Not done from the list: two strokes that cross still add up instead of keeping the deeper one.
+- Exact and Mesh draw the same in the viewer. **No agent has used any of this yet.**
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.
@@ -314,4 +325,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (119 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save.
+`cargo test --workspace` (143 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the change that made strokes into lines, only exact against mesh was compared.

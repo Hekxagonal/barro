@@ -306,7 +306,20 @@ fn map(start: vec3f, band: f32) -> vec4f {
         if (t < 1.0) {
           // Round at the stroke for a bump, pointed for a ridge or a groove.
           let v = 1.0 - select(t * t, t, h.y > 0.5);
-          stack[top - 1].w += h.w * v * v;
+          // A stroke that fades grows from nothing at its two ends (`b` and
+          // `c`), along its first and its last segment.
+          var whole = 1.0;
+          if (b.w > 0.0) {
+            let last = first + i32(a.y) - 1;
+            let reach = 1.2 * max(h.z, 1.0 / b.w);
+            let into = records[3 * first + 1].xyz * sqrt(records[3 * first].w);
+            let back = -records[3 * last + 1].xyz * sqrt(records[3 * last].w);
+            whole = min(
+              stroke_end(p - b.xyz, into, b.w, reach),
+              stroke_end(p - c.xyz, back, b.w, reach),
+            );
+          }
+          stack[top - 1].w += h.w * v * v * whole;
         }
       }
       case 15 {
@@ -335,6 +348,15 @@ fn map(start: vec3f, band: f32) -> vec4f {
     }
   }
   return stack[0];
+}
+
+// How much of a stroke there is near one of its ends, the same as
+// `stroke_end` in `barro_sdf`.
+fn stroke_end(q: vec3f, into: vec3f, inv_fade: f32, reach: f32) -> f32 {
+  return max(
+    smoothstep(0.0, 1.0, dot(q, into) * inv_fade),
+    smoothstep(0.0, 1.0, length(q) / reach - 1.0),
+  );
 }
 
 fn normal_at(p: vec3f, h: f32) -> vec3f {

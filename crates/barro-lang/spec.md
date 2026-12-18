@@ -55,16 +55,15 @@ noise(rock, scale: 0.1, amp: 0.01)          # fine relief all over: skin, bark, 
 
 `bend`, `twist` and `taper` work along the centre line of a `sweep` or `capsule`, from its start to its end, and from bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow the limb.
 
-A brush is a dab (`at:`) or a stroke (`from:`, `to:`). The stroke is laid on the surface, so a point of the part's box (`local`) is close enough. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r` (a deeper one widens the brush and says so). A brush works on one side: for the other side apply it again, with `local(-u, v, w)`. `by` is positive for every brush: `crease` sinks and `pinch` raises on their own.
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r` (a deeper one widens the brush and says so); a line of a face wants a third. A brush works on one side: add `both_sides` to repeat it on the other. `by` is positive for every brush: `crease` sinks and `pinch` raises on their own.
 
 Brushes chain, each over the result of the one before. Prefer them to more small shapes for what belongs to the surface, like the features of a face:
 
 ```
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
-cheek  = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05)
-cheeks = inflate(cheek, at: head.local(-0.55, -0.25, 0.75), r: 0.22, by: 0.05)
+cheeks = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheeks, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
-face   = crease(brow, from: head.local(-0.3, -0.45, 0.95), to: head.local(0.3, -0.45, 0.95), r: 0.06, by: 0.02)
+face   = crease(brow, spline[head.local(-0.3, -0.4, 0.95), head.local(0, -0.5, 0.95), head.local(0.3, -0.4, 0.95)], r: 0.06, by: 0.02)
 ```
 
 ## Anchors

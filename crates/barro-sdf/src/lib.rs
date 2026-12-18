@@ -118,6 +118,9 @@ pub enum Node {
         radius: f32,
         amount: f32,
         normal: Vec3,
+        /// How far from its two ends a stroke is whole: it fades to nothing
+        /// at them. Zero for a dab, and for a stroke with blunt ends.
+        fade: f32,
     },
     /// `a` with a fine relief: bumps about `scale` wide and `amp` high.
     Noise {
@@ -404,7 +407,17 @@ impl Node {
             radius,
             amount,
             normal,
+            fade: 0.0,
         }
+    }
+
+    /// This brush with a stroke that fades to nothing at its two ends, and
+    /// is whole `length` away from them, like a line drawn with a lifted hand.
+    pub fn fading(mut self, length: f32) -> Self {
+        if let Node::Brush { fade, .. } = &mut self {
+            *fade = length.max(0.0);
+        }
+        self
     }
 
     pub fn noise(a: Node, scale: f32, amp: f32, seed: u32) -> Self {

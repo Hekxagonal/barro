@@ -64,6 +64,8 @@ const DIRECTIONS: [(&str, Vec3); 6] = [
 ];
 /// Turns the curve of a junction into the parts.
 const INWARD: &str = "inward";
+/// Applies a brush on the two sides of the model.
+const BOTH: &str = "both_sides";
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -214,14 +216,16 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             );
             builder.state[i] = State::Failed;
         }
-        if name.node == INWARD {
-            builder.error(
-                i,
-                &name.span,
-                Diagnostic::error("`inward` is a word of `blend` and cannot name a part")
-                    .help("pick another name, such as `inward_part`"),
-            );
-            builder.state[i] = State::Failed;
+        for (word, of) in [(INWARD, "`blend`"), (BOTH, "the brushes")] {
+            if name.node == word {
+                builder.error(
+                    i,
+                    &name.span,
+                    Diagnostic::error(format!("`{word}` is a word of {of} and cannot name a part"))
+                        .help(format!("pick another name, such as `{word}_part`")),
+                );
+                builder.state[i] = State::Failed;
+            }
         }
         builder.definition(i);
     }
@@ -318,8 +322,14 @@ impl<'a> Args<'a> {
 
     /// Whether the word `inward` is among the arguments; takes it out.
     fn take_inward(&mut self) -> bool {
+        self.take_word(INWARD)
+    }
+
+    /// Whether a word is among the arguments; takes it out.
+    fn take_word(&mut self, word: &str) -> bool {
         let before = self.positional.len();
-        self.positional.retain(|value| !is_inward(value));
+        self.positional
+            .retain(|value| !matches!(&value.node, Expr::Ref(name) if name == word));
         self.positional.len() < before
     }
 
@@ -515,6 +525,15 @@ impl<'a> Builder<'a> {
                     &expr.span,
                     Diagnostic::error("`inward` only goes in a `blend`")
                         .help("example: blend(head, body, k: 0.2, inward)"),
+                );
+                return None;
+            }
+            if name == BOTH {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`both_sides` only goes in a brush")
+                        .help("example: inflate(head, at: head.surface(0.5, -0.2, 1), r: 0.2, by: 0.05, both_sides)"),
                 );
                 return None;
             }
@@ -1306,21 +1325,26 @@ impl<'a> Builder<'a> {
             _ => (Brush::Crease, "crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)"),
         };
         let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
+        let spline = args.take("spline");
         let (r, by) = (args.take("r"), args.take("by"));
-        self.finish(args, &["at", "from", "to", "r", "by"], def);
+        let both = args.take_word(BOTH);
+        self.finish(args, &["at", "from", "to", "spline", "r", "by"], def);
         let shape = self.only_shape(args, expr, example, def);
 
-        let ends = match (at, from, to) {
-            (Some(at), None, None) => self.point(at, def).map(|p| (p, p)),
-            (None, Some(from), Some(to)) if brush != Brush::Flatten => {
+        let ends = match (at, from, to, spline) {
+            (Some(at), None, None, None) => self.point(at, def).map(|p| vec![p]),
+            (None, Some(from), Some(to), None) if brush != Brush::Flatten => {
                 let (from, to) = (self.point(from, def), self.point(to, def));
-                from.zip(to)
+                from.zip(to).map(|(from, to)| vec![from, to])
+            }
+            (None, None, None, Some(spline)) if brush != Brush::Flatten => {
+                self.stroke_points(spline, kind, def)
             }
             _ => {
                 let message = if brush == Brush::Flatten {
                     "`flatten` needs `at` (the middle of the flat area)".to_string()
                 } else {
-                    format!("`{kind}` needs either `at` (a dab) or `from` and `to` (a stroke)")
+                    format!("`{kind}` needs one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]` (a curved one)")
                 };
                 self.error(
                     def,
@@ -1348,7 +1372,7 @@ impl<'a> Builder<'a> {
             Some(value) => self.number(value, def).map(|n| Some((n, value))),
             None => Some(None),
         };
-        let (shape, (from, to), mut radius, amount) = (shape?, ends?, radius?, amount?);
+        let (shape, through, mut radius, amount) = (shape?, ends?, radius?, amount?);
         let reach = shape.frame.bounds.size().max_element();
         let amount = match amount {
             None => 0.25 * radius,
@@ -1437,14 +1461,65 @@ impl<'a> Builder<'a> {
                 start
             }
         };
-        let pieces = (((to - from).length() / (0.75 * radius)).ceil() as usize).clamp(1, 24);
-        let points: Vec<Vec3A> = if from == to {
-            vec![snap(from)]
+        // The line the hand follows: straight between two points, a smooth
+        // curve through more.
+        let line: Vec<Vec3> = if through.len() > 2 {
+            let curve = spline::sample(&through, &[1.0]);
+            curve.into_iter().map(|(p, _)| p).collect()
         } else {
+            through.clone()
+        };
+        let mut along = vec![0.0f32];
+        for pair in line.windows(2) {
+            along.push(along[along.len() - 1] + pair[0].distance(pair[1]));
+        }
+        let length = along[along.len() - 1];
+        let points: Vec<Vec3A> = if length <= 0.0 {
+            vec![snap(line[0])]
+        } else {
+            // Short pieces: a bend between two of them shows as a mark.
+            let most = if through.len() > 2 { 64 } else { 40 };
+            let pieces = ((length / (0.4 * radius)).ceil() as usize).clamp(1, most);
+            let mut at = 0;
             (0..=pieces)
-                .map(|i| snap(from.lerp(to, i as f32 / pieces as f32)))
+                .map(|i| {
+                    let target = length * i as f32 / pieces as f32;
+                    while at + 2 < along.len() && along[at + 1] < target {
+                        at += 1;
+                    }
+                    let span = (along[at + 1] - along[at]).max(1e-12);
+                    let t = ((target - along[at]) / span).clamp(0.0, 1.0);
+                    snap(line[at].lerp(line[at + 1], t))
+                })
                 .collect()
         };
+        // A stroke ends like a line drawn with a lifted hand, not cut off.
+        let fade = radius.min(0.2 * length);
+        let mirrored = |p: &Vec3A| Vec3A::new(-p.x, p.y, p.z);
+        if both {
+            let side = through[0].x.signum();
+            let one_side = through
+                .iter()
+                .all(|p| p.x * side > 1e-4 * reach.max(radius));
+            let same = points
+                .iter()
+                .all(|p| program.eval(mirrored(p)).abs() <= reach);
+            if !one_side || !same {
+                let (message, help) = if one_side {
+                    (
+                        "`both_sides` needs a shape that is the same on the two sides, and this one is not there",
+                        "apply the brush a second time, with points of the other side",
+                    )
+                } else {
+                    (
+                        "`both_sides` repeats a brush on the other side, and this one is on the middle or crosses it",
+                        "leave `both_sides` out: one stroke across the middle is already on the two sides",
+                    )
+                };
+                self.error(def, &expr.span, Diagnostic::error(message).help(help));
+                return None;
+            }
+        }
         if points.iter().any(|p| program.eval(*p).abs() > reach) {
             self.error(
                 def,
@@ -1456,17 +1531,66 @@ impl<'a> Builder<'a> {
             return None;
         }
         let normal = program.normal(points[0], eps);
-        let node = Node::brush(
-            shape.node,
-            brush,
-            points.into_iter().map(Vec3::from).collect(),
-            radius,
-            amount,
-            normal.into(),
-        );
+        let stroke = |on: Node, points: &[Vec3A], normal: Vec3A| {
+            let points = points.iter().copied().map(Vec3::from).collect();
+            Node::brush(on, brush, points, radius, amount, normal.into()).fading(fade)
+        };
+        let mut node = stroke(shape.node, &points, normal);
+        if both {
+            let other: Vec<Vec3A> = points.iter().map(mirrored).collect();
+            node = stroke(node, &other, mirrored(&normal));
+        }
         let mut frame = shape.frame;
         frame.bounds = node.bounds();
         Some(Shape { node, frame })
+    }
+
+    /// The points of `spline[...]` in a brush: the curve its stroke follows.
+    fn stroke_points(
+        &mut self,
+        spline: &'a Spanned<Expr>,
+        kind: &str,
+        def: usize,
+    ) -> Option<Vec<Vec3>> {
+        let example = format!(
+            "{kind}(head, spline[head.surface(-0.3, -0.4, 1), head.surface(0, -0.5, 1), head.surface(0.3, -0.4, 1)], r: 0.05)"
+        );
+        let Expr::List(items) = &spline.node else {
+            self.error(
+                def,
+                &spline.span,
+                Diagnostic::error("`spline` is a list of points")
+                    .help(format!("example: {example}")),
+            );
+            return None;
+        };
+        let points: Vec<Option<Vec3>> = items.iter().map(|item| self.point(item, def)).collect();
+        let points = points.into_iter().collect::<Option<Vec<Vec3>>>()?;
+        if !(2..=12).contains(&points.len()) {
+            self.error(
+                def,
+                &spline.span,
+                Diagnostic::error(format!(
+                    "the `spline` of a brush needs 2 to 12 points, got {}",
+                    points.len()
+                ))
+                .help(format!("example: {example}")),
+            );
+            return None;
+        }
+        if let Some(i) = points
+            .windows(2)
+            .position(|w| (w[1] - w[0]).length() < 1e-5)
+        {
+            self.error(
+                def,
+                &items[i + 1].span,
+                Diagnostic::error("two points in a row of the spline are the same")
+                    .help("remove one of them"),
+            );
+            return None;
+        }
+        Some(points)
     }
 
     /// `noise`: a fine relief all over the shape.
