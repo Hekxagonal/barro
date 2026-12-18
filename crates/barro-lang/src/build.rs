@@ -48,9 +48,10 @@ const OPERATIONS: &[&str] = &[
 ];
 const ANCHORS: &[&str] = &[
     "top", "bottom", "left", "right", "front", "back", "center", "start", "end", "axis", "local",
+    "surface",
 ];
 const ANCHOR_HELP: &str =
-    "top, bottom, left, right, front, back, center, start, end, axis(t), local(u, v, w)";
+    "top, bottom, left, right, front, back, center, start, end, axis(t), local(u, v, w), surface(u, v, w)";
 
 /// Unit vectors with a name. X is right, Y is up, Z is the front.
 const DIRECTIONS: [(&str, Vec3); 6] = [
@@ -605,7 +606,17 @@ impl<'a> Builder<'a> {
             _ => 0,
         };
         let given = args.map_or(0, |a| a.len());
-        if given != wanted {
+        if anchor == "surface" && !(3..=4).contains(&given) {
+            self.error(
+                def,
+                &name.span,
+                Diagnostic::error(format!("`surface` takes 3 or 4 numbers, got {given}")).help(
+                    "part.surface(0.4, 0.2, 1) is the place of the surface closest to part.local(0.4, 0.2, 1); a fourth number moves it that far out of the surface, or into it when negative",
+                ),
+            );
+            return None;
+        }
+        if anchor != "surface" && given != wanted {
             let help = match anchor {
                 "axis" => "part.axis(0.5) is the middle of the centre line".to_string(),
                 "local" => {
@@ -637,6 +648,23 @@ impl<'a> Builder<'a> {
         }
         let point = match anchor {
             "center" => frame.bounds.center(),
+            "surface" => {
+                let from = frame.bounds.center()
+                    + frame.bounds.size() * 0.5 * Vec3::new(numbers[0], numbers[1], numbers[2]);
+                let out = numbers.get(3).copied().unwrap_or(0.0);
+                match on_surface(&shape.node, from, out) {
+                    Some(point) => point,
+                    None => {
+                        self.error(
+                            def,
+                            &name.span,
+                            Diagnostic::error("no place of the surface was found from there")
+                                .help("pick a point closer to the part: each of the three numbers goes from -1 to 1"),
+                        );
+                        return None;
+                    }
+                }
+            }
             "local" => {
                 frame.bounds.center()
                     + frame.bounds.size() * 0.5 * Vec3::new(numbers[0], numbers[1], numbers[2])
@@ -2081,6 +2109,26 @@ impl<'a> Builder<'a> {
             self.error(def, &name.span, Diagnostic::error(message).help(help));
         }
     }
+}
+
+/// The place of the surface of a shape that is closest to `from`, moved `out`
+/// along the normal there. Walks down the field, so it lands on what is
+/// nearest, whatever the shape was built from.
+fn on_surface(node: &Node, from: Vec3, out: f32) -> Option<Vec3> {
+    let program = Program::compile(node);
+    let size = node.bounds().size().max_element().max(1e-6);
+    let eps = size * 1e-3;
+    let mut q = Vec3A::from(from);
+    let mut d = program.eval(q);
+    for _ in 0..96 {
+        if d.abs() < eps * 0.05 {
+            break;
+        }
+        q -= program.normal(q, eps) * (d * program.step_scale());
+        d = program.eval(q);
+    }
+    // A brush or a relief can leave the walk a little off: that much is fine.
+    (d.abs() < eps * 2.0 + program.moved()).then(|| Vec3::from(q + program.normal(q, eps) * out))
 }
 
 fn is_inward(value: &Spanned<Expr>) -> bool {

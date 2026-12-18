@@ -153,7 +153,7 @@ A way to say where, relative to a part, without computing coordinates.
 ```barro
 torso = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
 head  = sphere(at: torso.end + up * 0.5, r: 0.5)
-nose  = sphere(at: head.local(0, -0.1, 1), r: 0.1)
+nose  = sphere(at: head.surface(0, -0.1, 1), r: 0.1)
 knob  = sphere(at: torso.axis(0.5) + front * 0.7, r: 0.1)
 all   = blend(torso, head, nose, knob, k: 0.05)
 ```
@@ -163,6 +163,7 @@ all   = blend(torso, head, nose, knob, k: 0.05)
 | `.top` `.bottom` `.left` `.right` `.front` `.back` | The farthest point of the part on that side. |
 | `.center` | The middle of the part. |
 | `.local(u, v, w)` | A point of the part's box, each number from -1 to 1 along X, Y and Z: `local(0, 1, 0)` is the top. On an ellipsoid the point is on the surface when `u*u + v*v + w*w` is 1. |
+| `.surface(u, v, w)` | The place of the surface closest to `.local(u, v, w)`, on any shape, joined ones too. What is centred there shows half of itself: an eye, a nose, a spot. A fourth number moves it that far out of the surface, or into it when negative: `head.surface(0.4, 0.2, 1, 0.01)`. |
 | `.start` `.end` | The two ends of the centre line. `sweep` and `capsule` only. |
 | `.axis(t)` | A point along the centre line, `t` from 0 (start) to 1 (end). `sweep` and `capsule` only. |
 | `up` `down` `left` `right` `front` `back` | The six directions, to add to a point: `head.top + up * 0.2`. |

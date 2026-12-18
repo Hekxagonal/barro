@@ -71,13 +71,13 @@ masses = blend(body, mirror_x(low), k: 0.05) |> blend(mirror_x(arm), k: 0.05, at
 inner  = ellipsoid(at: ear.front + up * 0.025 + right * 0.02 + front * 0.01, size[0.06, 0.06, 0.03])
 cupped = carve(ear, inner, k: 0.02)
 formed = blend(masses, snout, k: 0.06) |> blend(mirror_x(cupped), k: 0.03)
-nose   = sphere(at: snout.local(0, 0.6, 0.85), r: 0.035)
-eye    = ellipsoid(at: head.local(0.42, 0.2, 0.85), size[0.035, 0.052, 0.03])
-smile  = sweep(spline[snout.local(-0.6, -0.1, 0.75), snout.local(0, -0.5, 0.86), snout.local(0.6, -0.1, 0.75)], radius: 0.011)
+nose   = sphere(at: snout.surface(0, 0.6, 1), r: 0.035)
+eye    = ellipsoid(at: head.surface(0.42, 0.2, 1), size[0.035, 0.052, 0.03])
+smile  = sweep(spline[snout.surface(-0.6, -0.1, 1), snout.surface(0, -0.5, 1), snout.surface(0.6, -0.1, 1)], radius: 0.011)
 cub    = carve(formed, smile, k: 0.006) |> blend(nose, k: 0.006) |> blend(mirror_x(eye), k: 0.006) |> flat_base(y: 0)
 ```
 
-What the face above relies on: eyes are tall domes, half of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. On an ellipsoid, `local(u, v, w)` is on the surface when `u*u + v*v + w*w` is 1: put the centre of an eye at 0.85 to 0.95. Above 1 it bulges like a frog's, below 0.8 it drowns. The hollow of an ear sits towards its outer tip, with a rim left all around: one that reaches the head opens a slit there. The mouth is a thin tube laid on the surface and carved, so it is a real curve. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
+What the face above relies on: eyes are tall domes, half of each inside the head, wide apart and at mid height or lower; no pupils, which turn into cones. What sits on a surface is placed with `surface(u, v, w)`, never with `local`: it is the place of the surface closest to that point of the box, on a joined shape too, so the centre of an eye, a nose or a spot lands exactly there and half of it shows. A fourth number moves it out (`head.surface(0.4, 0.2, 1, 0.01)`) or in, when negative. The hollow of an ear sits towards its outer tip, with a rim left all around: one that reaches the head opens a slit there. The mouth is a thin tube through three `surface` points, carved, so it is a real curve that keeps one depth. A cat or a rabbit has two small puffs under the nose instead of a snout: `mirror_x(ellipsoid(at: head.local(0.2, -0.38, 0.88), size[0.065, 0.05, 0.05]))`.
 
 A standing animal, here a lamb without its details. Short thick legs, the head in front of the body and above it, with no neck to see:
 

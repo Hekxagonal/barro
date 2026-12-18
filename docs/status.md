@@ -279,6 +279,15 @@ First item of that list. `view` takes `focus: "<part>"` (`--focus` in `barro run
 - A close-up takes three to four times as long as the four views of the whole model at the same size (3 to 11 s at 384 px on four scenes of the round), since nearly every ray hits the model.
 - It only frames named parts: a feature made inline, without a name, has to be reached through a neighbour. **No agent has used it yet.**
 
+#### An anchor on the surface
+
+Second item of that list. `part.surface(u, v, w)` is the place of the surface closest to `part.local(u, v, w)`: a walk down the field of the part, so it works on any shape, joined, bent or brushed ones too. A fourth number moves it out along the normal, or in when negative. It replaces the sum of squares the skill asked the agent to do for an eye, which only held on an ellipsoid.
+
+- The bear recipe of the skill and the example of the manual use it for the nose, the eyes and the three points of the mouth; the face comes out the same, with no number worked out by hand (`eval-runs/close/cub-compare.png`).
+- On the fish of `inward-sonnet`, whose eyes stuck out, changing `local` to `surface` in the one line of the eye sets them a little deeper: the difference is slight, since that eye was only just outside (`eval-runs/close/surface-compare.png`).
+- A flat shape placed there still follows the axes, not the surface: a spot on a slope sits tilted. There is no rotation yet.
+- To fit the client's limit, the manual lost its last line ("work from big to small"), which the server's instructions already say. **No agent has used the anchor yet.**
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.

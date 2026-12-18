@@ -889,3 +889,66 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         assert!(m.warnings.is_empty(), "{scene}\n{:#?}", m.warnings);
     }
 }
+
+#[test]
+fn surface_is_the_closest_place_of_the_surface() {
+    let scene = |anchor: &str| {
+        format!(
+            "head = ellipsoid(at: (0, 1, 0), size[0.6, 0.5, 0.4])
+ear = sphere(at: head.local(0.8, 0.9, 0), r: 0.2)
+skull = blend(head, mirror_x(ear), k: 0.05)
+rough = noise(skull, scale: 0.05, amp: 0.01)
+p = {anchor}
+dot = sphere(at: p, r: 0.05)
+all = blend(rough, dot, k: 0)"
+        )
+    };
+    let on = |shape: &str, anchor: &str| {
+        let m = model(&scene(anchor));
+        let field = |name: &str| {
+            let i = m.parts.iter().position(|p| p == name).unwrap();
+            Program::compile(m.nodes[i].as_ref().unwrap())
+        };
+        // The dot is a ball of radius 0.05 around the point.
+        let (dot, shape) = (field("dot"), field(shape));
+        let p = (0..3).fold(Vec3A::ZERO, |p, _| {
+            p - dot.normal(p, 1e-3) * (dot.eval(p) + 0.05)
+        });
+        (p, shape.eval(p))
+    };
+    for (shape, anchor) in [
+        ("head", "head.surface(0.4, 0.2, 1)"),
+        ("head", "head.surface(1, 1, 1)"),
+        ("head", "head.surface(0, 0, 0.2)"),
+        ("skull", "skull.surface(0.3, -0.5, 1)"),
+        ("skull", "skull.surface(-1, 1, 0)"),
+    ] {
+        let (p, d) = on(shape, anchor);
+        assert!(d.abs() < 2e-3, "{anchor}: {d} at {p}");
+    }
+    // On an ellipsoid along an axis, it is the point of `local` on that axis.
+    let (p, _) = on("head", "head.surface(0, 0, 3)");
+    assert!((p - Vec3A::new(0.0, 1.0, 0.4)).length() < 2e-3, "{p}");
+    // A fourth number goes out of the surface, or into it.
+    assert!((on("head", "head.surface(0, 0, 1, 0.1)").1 - 0.1).abs() < 2e-3);
+    assert!(on("head", "head.surface(0.4, 0.2, 1, -0.05)").1 < -0.03);
+    // A relief leaves it within its height.
+    assert!(on("rough", "rough.surface(0.3, 0.2, 1)").1.abs() < 0.012);
+
+    for (anchor, says) in [
+        (
+            "head.surface(0.4, 0.2)",
+            "`surface` takes 3 or 4 numbers, got 2",
+        ),
+        ("head.surface", "`surface` takes 3 or 4 numbers, got 0"),
+        ("head.surfase(0, 0, 1)", "there is no anchor `surfase`"),
+    ] {
+        let found = errors(&scene(anchor));
+        assert!(found[0].message.contains(says), "{anchor}: {found:#?}");
+    }
+    assert!(errors(&scene("head.surfase(0, 0, 1)"))[0]
+        .help
+        .as_ref()
+        .unwrap()
+        .contains("did you mean `surface`?"));
+}

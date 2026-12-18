@@ -75,6 +75,7 @@ Place parts relative to other parts instead of computing coordinates:
 part.top  .bottom  .left  .right  .front  .back    # farthest point of the part on that side
 part.center
 part.local(u, v, w)     # inside the part's box, each from -1 to 1: local(0, 1, 0) is the top
+part.surface(u, v, w)   # on the surface, closest to local(u, v, w): eyes, a nose, spots
 part.start  .end  .axis(t)     # sweep and capsule only: along the centre line, t from 0 to 1
 ```
 
@@ -97,8 +98,6 @@ torso  = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.4
 neck   = sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 head   = ellipsoid(at: neck.end + up * 0.35, size[0.4, 0.5, 0.45])
 body   = blend(torso, neck, k: 0.15) |> blend(head, k: 0.1)
-eye_l  = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.08)
+eye_l  = sphere(at: head.surface(0.4, 0.2, 1), r: 0.08)
 figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 ```
-
-Work from big to small: main masses first, check the views, then junctions, then sculpting and detail.

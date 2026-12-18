@@ -125,7 +125,7 @@ figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 
 - Each `name = ...` creates a part. Defining the same name again replaces the definition and recomputes what depends on it.
 - The model is the part no other part uses.
-- Parts are placed relative to each other, not by computed coordinates.
+- Parts are placed relative to each other, not by computed coordinates: `head.top`, `tail.end`, `head.local(u, v, w)` inside its box, `head.surface(u, v, w)` on its surface.
 - X is to the right, Y is up and Z is to the front. Units are relative; the real size is given at export.
 
 The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.md), also printed by `barro spec`. What each parameter means (`k`, `at`, `r`, `by` and the others), with its defaults and limits, is in [docs/language.md](docs/language.md).
