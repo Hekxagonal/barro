@@ -104,6 +104,52 @@ tailed = blend(body, root, k: 0.12) |> blend(blend(lobe_u, lobe_d, k: 0.04), k: 
 
 A groove such as a gill is cut before the fins next to it are joined, one brush on each side, and keeps a gap to the eye in front and the fin behind: a groove that meets another part reads as damage.
 
+The long ears of a rabbit are blades, not tubes: a flat ellipsoid, hollowed while it is still upright, then leaned with `bend`. A `sweep` is always round, so it cannot be thin from the side:
+
+```
+head   = ellipsoid(at: (0, 0.5, 0), size[0.27, 0.24, 0.24])
+blade  = ellipsoid(at: head.local(0.42, 1.6, -0.25), size[0.085, 0.25, 0.055])
+hollow = ellipsoid(at: blade.front + up * 0.04, size[0.045, 0.15, 0.025])
+ear    = bend(carve(blade, hollow, k: 0.015), angle: 20, towards: right)
+puff   = ellipsoid(at: head.local(0.2, -0.38, 0.86), size[0.075, 0.06, 0.06])
+nose   = sphere(at: head.surface(0, -0.2, 1), r: 0.03)
+eye    = ellipsoid(at: head.surface(0.45, 0.15, 1), size[0.04, 0.06, 0.03])
+rabbit = blend(head, mirror_x(ear), k: 0.04) |> blend(mirror_x(puff), k: 0.03) |> blend(nose, k: 0.008) |> blend(mirror_x(eye), k: 0.006)
+```
+
+A mushroom. The stem widens into a foot, the cap is hollowed from below with `carve`, and the spots are balls set a third of their radius into the cap with the fourth number of `surface`, of two or three sizes, all around. Join the stem with a plain `blend`: `inward` cuts a groove where the stem should flow into the cap:
+
+```
+stem   = sweep(from: (0, 0, 0), dir: up, len: 0.62, radius[0.22, 0.14, 0.12, 0.15])
+cap    = ellipsoid(at: stem.end + up * 0.12, size[0.52, 0.34, 0.52])
+under  = ellipsoid(at: cap.bottom + up * 0.02, size[0.46, 0.2, 0.46])
+top    = carve(cap, under, k: 0.1)
+body   = blend(stem, top, k: 0.07)
+spot1  = sphere(at: cap.surface(0.25, 0.6, 0.75, -0.03), r: 0.09)
+spot2  = sphere(at: cap.surface(-0.6, 0.5, 0.3, -0.02), r: 0.065)
+spot3  = sphere(at: cap.surface(0.75, 0.45, -0.2, -0.025), r: 0.075)
+spot4  = sphere(at: cap.surface(-0.2, 0.7, -0.7, -0.03), r: 0.09)
+spot5  = sphere(at: cap.surface(-0.1, 1, 0.1, -0.02), r: 0.06)
+mushroom = blend(body, spot1, spot2, spot3, spot4, spot5, k: 0.02) |> flat_base(y: 0)
+```
+
+An open hand, the palm facing +Z. The palm and the wrist are flat ellipsoids: a round tube as wide as the palm is a ball from the side. The fingers fan out with air between them and lean forward at the tips; the thumb starts low on the side and is joined wide above, where the web is, and tight below. Folds are wide, shallow creases, `by` about a fifth of `r`:
+
+```
+palm   = ellipsoid(at: (0, 0.62, 0), size[0.32, 0.3, 0.13])
+wrist  = ellipsoid(at: (0, 0.2, 0), size[0.2, 0.32, 0.12])
+index  = sweep(spline[palm.local(-0.62, 0.6, 0), palm.local(-0.8, 1.5, 0.1), palm.local(-0.92, 2.2, 0.4)], radius[0.1, 0.095, 0.08])
+middle = sweep(spline[palm.local(-0.1, 0.7, 0), palm.local(-0.12, 1.7, 0.1), palm.local(-0.12, 2.5, 0.4)], radius[0.105, 0.1, 0.085])
+ring   = sweep(spline[palm.local(0.42, 0.65, 0), palm.local(0.55, 1.55, 0.1), palm.local(0.65, 2.25, 0.4)], radius[0.1, 0.095, 0.08])
+little = sweep(spline[palm.local(0.82, 0.35, 0), palm.local(1.1, 1.1, 0.1), palm.local(1.3, 1.7, 0.4)], radius[0.09, 0.085, 0.07])
+thumb  = sweep(spline[palm.local(-0.7, -0.4, 0.2), palm.local(-1.35, 0, 0.6), palm.local(-1.7, 0.6, 0.9)], radius[0.125, 0.11, 0.09])
+base   = blend(palm, wrist, k: 0.1) |> blend(index, middle, ring, little, k: 0.035)
+whole  = blend(base, thumb, k[(thumb.start + up * 0.12, 0.2), (thumb.start + down * 0.12, 0.08)])
+pad    = inflate(whole, at: palm.surface(-0.45, -0.35, 1), r: 0.2, by: 0.03)
+line   = crease(pad, spline[palm.surface(-0.7, 0.3, 1), palm.surface(-0.1, 0.12, 1), palm.surface(0.75, 0.25, 1)], r: 0.045, by: 0.008)
+hand   = flat_base(line, y: 0)
+```
+
 ## Fixing what `inspect` lists
 
 | It says | Do |
@@ -146,14 +192,14 @@ Fractions of the total height `H` to the top of the head, ears not counted. Star
 
 Sitting: the body is an upright pear 0.48 wide, straight front legs 0.085 either side, haunches as two ellipsoids low at the sides, feet ahead of them, the tail lying on the bed against the body.
 
-Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit, discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw.
+Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw.
 
 ### Other subjects
 
 - **Fish:** body 1 long, 0.8 tall, 0.7 wide; tail fin two thirds of the height of the body; a fin on the back, one on each side. Cut the belly flat so that it stands.
 - **Bird:** a round body with the head almost as wide on top, a short thick beak, wings pressed to the sides, feet as two flat ovals or none.
-- **Tree, mushroom, plant:** a thick stem that widens into a foot; the crown or cap wide and round, its underside hollowed or flat; spots are domes a third out of the surface, of two or three sizes, spread all around.
-- **Hand:** a round palm, 0.4 of the length; a thumb and three or four fat fingers (radius 0.07 to 0.08) with round ends, spread so that there is air between them, joined with a small `k`.
+- **Tree, mushroom, plant:** a thick stem that widens into a foot; the crown or cap wide and round, its underside hollowed or flat. The mushroom recipe shows it.
+- **Hand:** a round palm, 0.4 of the length; a thumb and three or four fat fingers with round ends, a third of the palm wide, spread so that there is air between them, joined with a small `k`. The hand recipe shows it.
 
 ## Realistic, only when asked
 
@@ -177,8 +223,8 @@ A finger is not a tube. Knuckles on the back, folds on the palm side, a nail at 
 finger   = sweep(spline[(0, 0, 0), (0, 0.5, 0.02), (0, 0.95, 0.1)], radius[0.1, 0.095, 0.08])
 knuckle1 = inflate(finger, at: finger.axis(0.36) + back * 0.1, r: 0.14, by: 0.02)
 knuckle2 = inflate(knuckle1, at: finger.axis(0.7) + back * 0.1, r: 0.12, by: 0.015)
-fold1    = crease(knuckle2, from: finger.axis(0.36) + left * 0.07 + front * 0.1, to: finger.axis(0.36) + right * 0.07 + front * 0.1, r: 0.04, by: 0.015)
-fold2    = crease(fold1, from: finger.axis(0.7) + left * 0.06 + front * 0.1, to: finger.axis(0.7) + right * 0.06 + front * 0.1, r: 0.04, by: 0.015)
+fold1    = crease(knuckle2, from: finger.axis(0.36) + left * 0.07 + front * 0.1, to: finger.axis(0.36) + right * 0.07 + front * 0.1, r: 0.05, by: 0.01)
+fold2    = crease(fold1, from: finger.axis(0.7) + left * 0.06 + front * 0.1, to: finger.axis(0.7) + right * 0.06 + front * 0.1, r: 0.05, by: 0.01)
 nail     = ellipsoid(at: finger.axis(0.95) + back * 0.07, size[0.05, 0.075, 0.025])
 finished = blend(fold2, nail, k: 0.008)
 ```

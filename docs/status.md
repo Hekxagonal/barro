@@ -309,6 +309,14 @@ Fourth item of that list, without the flat section. Only `spline.rs` changed: th
 - What is left: a faint band where the profile is thinnest, seen only in the curvature view, and the section is still round, so a blade or a wrist needs an ellipsoid. Scenes written before change a little: tips are thinner and a start that widens does so sooner.
 - Pictures before and after: `eval-runs/sweep/compare.png`.
 
+#### Recipes for the detail
+
+Fifth item of that list, in the skill only: no engine change.
+
+- Three recipes more, each a scene that a test builds: the head of a rabbit with ears as flat ellipsoids hollowed and then leaned with `bend`; a mushroom with the cap carved from below, a plain `blend` at the stem and spots set into the cap with the fourth number of `surface`; an open hand with a flat palm and wrist, the thumb joined with `k[...]` and one wide shallow crease (`eval-runs/recipes/draft.png`).
+- The creases of the finger in the realistic part and the first `crease` of the manual are shallower (a fifth and 0.3 of `r`, they were at 0.4, the most allowed).
+- **These are three of the five requests of the cartoon rounds.** A next round measures the recipes as much as the engine on the rabbit, the mushroom and the hand: compare it with the earlier ones knowing that, or add requests the skill has no recipe for.
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.

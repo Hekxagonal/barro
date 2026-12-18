@@ -441,7 +441,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
     let skill = include_str!("../../../skills/barro/SKILL.md");
     // Every code block of the skill is a scene: cartoon recipes, then realistic ones.
     let scripts: Vec<&str> = skill.split("```").skip(1).step_by(2).collect();
-    assert_eq!(scripts.len(), 5);
+    assert_eq!(scripts.len(), 8);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");

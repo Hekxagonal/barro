@@ -48,7 +48,7 @@ twist(body, angle: 30)                      # turn the top against the base, in 
 taper(leg, to: 0.6)                         # narrow towards the tip (to: 1.5 widens)
 inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)     # soft bump: cheek, belly, knuckle (by: -0.05 dents)
 pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)    # sharp ridge: brow, spine, fin edge
-crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)     # sharp groove: mouth, eyelid, joint, gill
+crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)    # sharp groove: mouth, eyelid, joint, gill
 flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)     # press a flat spot
 noise(rock, scale: 0.1, amp: 0.01)          # fine relief all over: skin, bark, stone
 ```
