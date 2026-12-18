@@ -68,7 +68,7 @@ The shader takes a few seconds to compile when the page first loads; the mesh sh
 
 ### Grading page
 
-`/grade` on the viewer shows the models an agent put up with the `grade` tool, side by side, each with the grades the agent asked for: buttons from 1 to 5 with a half step, a note for each model and one for the whole sheet. Turning one model turns all of them (each around its own centre and at its own size), with the same view modes and the same choice between Exact and Mesh. "Send to the agent" gives the grades to the agent that is waiting; they can be changed and sent again. What was filled in survives a reload of the page. It is the only thing a page sends back: the scene stays read-only.
+`/grade` on the viewer shows the models an agent put up with the `grade` tool, all on one page, each with the grades the agent asked for. Models the agent gave the same `group` share a row under that heading, so that versions of the same thing stay together: buttons from 1 to 5 with a half step, a note for each model and one for the whole sheet. Turning one model turns all of them (each around its own centre and at its own size), with the same view modes and the same choice between Exact and Mesh. Only the models on screen are drawn, so a long sheet stays light. "Send to the agent" gives every grade at once to the agent that is waiting; they can be changed and sent again. What was filled in survives a reload of the page. It is the only thing a page sends back: the scene stays read-only.
 
 ## With an agent (MCP)
 
@@ -86,7 +86,7 @@ The server carries the language reference in its instructions and in the descrip
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
-- `grade`, only with `--viewer`, asks the person to grade models: it takes up to 12 models (a name and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
+- `grade`, only with `--viewer`, asks the person to grade models: it takes up to 48 models (a name, an optional `group` and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 
 ### Requirements
 
@@ -187,11 +187,13 @@ python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
 The counts say how the agent worked, not how good the shape is. For that a person grades the rounds without knowing which is which:
 
 ```
-python eval/grade.py sheet --out eval-runs/grades-1 eval-runs/<round> eval-runs/<round>
+python eval/grade.py page --out eval-runs/grades-1 --requests eval/requests-cartoon-2.txt eval-runs/<round> eval-runs/<round>
 python eval/grade.py score eval-runs/grades-1
 ```
 
-The first command draws the models side by side under letters, in an order that changes from row to row, and writes `grades.md`: what each grade means, from [eval/rubric.md](eval/rubric.md), and one table per request to fill in with shape and finish from 1 to 5. The second one gives the mean of each round.
+The first command opens the [grading page](#grading-page) on `http://localhost:7781/grade` with every request on it, a row for each: its models in 3D, side by side under letters, in an order that changes with the request. "Send to the agent", once every grade is given, writes `grades.md`; the page keeps what was filled in if it is reloaded. The second one gives the mean of each round. What each grade means is in [eval/rubric.md](eval/rubric.md).
+
+`python eval/grade.py sheet` draws the same comparison as pictures instead, with a `grades.md` to fill in by hand: that is what a model session grades.
 
 #### Rounds compared
 

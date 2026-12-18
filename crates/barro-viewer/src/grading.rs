@@ -1,4 +1,5 @@
 //! Grading: several models side by side on one page, for a person to grade.
+//! Models of the same group share a row, so that what is compared stays together.
 //!
 //! Whoever runs the viewer puts a sheet up with [`Viewer::ask`]: the models,
 //! and the grades wanted for each. The page `/grade` draws them and sends the
@@ -20,7 +21,7 @@ use tokio::sync::{watch, OnceCell};
 use crate::{frame, same_origin, Shared, Viewer};
 
 /// Most models on one sheet.
-pub const MAX_MODELS: usize = 12;
+pub const MAX_MODELS: usize = 48;
 /// Most grades asked for each model.
 pub const MAX_CRITERIA: usize = 8;
 /// Lowest and highest grade; halves count.
@@ -40,6 +41,8 @@ pub struct Criterion {
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub name: String,
+    /// What it is a version of: models of one group share a row of the page.
+    pub group: Option<String>,
     pub revision: Arc<Revision>,
 }
 
@@ -55,6 +58,7 @@ pub struct Sheet {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Graded {
     pub name: String,
+    pub group: Option<String>,
     /// `None` where the person gave no grade.
     pub grades: Vec<Option<f32>>,
     pub note: String,
@@ -158,6 +162,7 @@ fn answer_json(answer: &Answer) -> Value {
         "comment": answer.comment,
         "models": answer.models.iter().map(|m| json!({
             "name": m.name,
+            "group": m.group,
             "grades": m.grades,
             "note": m.note,
         })).collect::<Vec<_>>(),
@@ -181,6 +186,7 @@ pub(crate) async fn sheet(State(shared): State<Arc<Shared>>) -> Response {
         })).collect::<Vec<_>>(),
         "models": open.sheet.models.iter().map(|m| json!({
             "name": m.name,
+            "group": m.group,
             "parts": m.revision.parts.len(),
         })).collect::<Vec<_>>(),
         "answer": answer.as_deref().map(answer_json),
@@ -285,6 +291,7 @@ fn read(open: &Open, body: &Value) -> Result<Answer, String> {
         }
         models.push(Graded {
             name: model.name.clone(),
+            group: model.group.clone(),
             grades,
             note: clipped(&sent["note"]),
         });

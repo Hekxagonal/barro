@@ -1,4 +1,4 @@
-/* The grading page: models side by side, a few grades under each. */
+/* The grading page: models side by side, a few grades under each, one row for each group. */
 
 html, body.grading { height: auto; min-height: 100%; }
 body.grading { display: block; }
@@ -40,6 +40,15 @@ body.grading { display: block; }
 .about dt { font-weight: 650; }
 .about dd { margin: 0; color: var(--muted); }
 
+.group + .group { margin-top: 22px; }
+.group > h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.group[data-done="true"] > h2::after { content: " ✓"; color: var(--ok); }
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -55,7 +64,7 @@ body.grading { display: block; }
   background: var(--panel);
   overflow: hidden;
 }
-.card h2 {
+.card h3 {
   margin: 0;
   padding: 9px 12px;
   font-size: 15px;
@@ -63,7 +72,7 @@ body.grading { display: block; }
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--line);
 }
-.card[data-done="true"] h2::after { content: " ✓"; color: var(--ok); }
+.card[data-done="true"] h3::after { content: " ✓"; color: var(--ok); }
 
 .card .view {
   position: relative;

@@ -172,6 +172,9 @@ struct ExportParams {
 struct GradedModel {
     /// Name shown above the model, and the one its grades come back under.
     name: String,
+    /// What the model is a version of, such as "mouse". Models of the same group share a row of the page, under that heading, and a name only has to be new within its group.
+    #[serde(default)]
+    group: Option<String>,
     /// A scene file in the Barro language (`.barro`). A relative path is looked for in the output folder first.
     #[serde(default)]
     file: Option<String>,
@@ -191,7 +194,7 @@ struct WantedGrade {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct GradeParams {
-    /// The models to put side by side, 1 to 12. Leave out to read the answer for the models already there.
+    /// The models to put side by side, 1 to 48. Leave out to read the answer for the models already there.
     #[serde(default)]
     models: Option<Vec<GradedModel>>,
     /// The grades the user gives to each model, 1 to 8. Needed with `models`.
@@ -703,7 +706,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Asks the user to grade models side by side. With `models` (each a name and a scene `file`) and `grades` (the names of the grades wanted, each with an optional description), puts them on a page of the live viewer, where the user turns the models, gives every grade from 1 to 5 in steps of 0.5, writes notes and sends. Give the user the address it returns. Called without `models`, waits for the answer and returns it; a grade the user left out comes back as not graded. New models replace the ones on the page."
+        description = "Asks the user to grade models side by side. With `models` (each a name and a scene `file`) and `grades` (the names of the grades wanted, each with an optional description), puts them all on one page of the live viewer, models of the same `group` in the same row, where the user turns the models, gives every grade from 1 to 5 in steps of 0.5, writes notes and sends. Give the user the address it returns. Called without `models`, waits for the answer and returns it; a grade the user left out comes back as not graded. New models replace the ones on the page."
     )]
     async fn grade(&self, Parameters(params): Parameters<GradeParams>) -> CallToolResult {
         let input = json!(params);
@@ -740,7 +743,13 @@ fn describe_answer(answer: &Answer, criteria: &[String]) -> String {
             .zip(&model.grades)
             .map(|(name, grade)| format!("{name} {}", grade_text(*grade)))
             .collect();
-        out += &format!("\n{}: {}", model.name, grades.join(", "));
+        let group = model.group.as_ref().map(|g| format!("{g} / "));
+        out += &format!(
+            "\n{}{}: {}",
+            group.unwrap_or_default(),
+            model.name,
+            grades.join(", ")
+        );
         if !model.note.is_empty() {
             out += &format!("\n  note: {}", model.note);
         }
@@ -757,7 +766,7 @@ fn describe_answer(answer: &Answer, criteria: &[String]) -> String {
                 .zip(&model.grades)
                 .map(|(name, grade)| (name.clone(), json!(grade)))
                 .collect();
-            json!({ "name": model.name, "grades": grades, "note": model.note })
+            json!({ "name": model.name, "group": model.group, "grades": grades, "note": model.note })
         })
         .collect();
     format!(
@@ -860,9 +869,12 @@ impl Barro {
         let mut candidates: Vec<Candidate> = Vec::new();
         for model in models {
             let name = model.name.trim().to_string();
-            if name.is_empty() || candidates.iter().any(|c| c.name == name) {
+            let group = model.group.map(|g| g.trim().to_string());
+            let group = group.filter(|g| !g.is_empty());
+            let twice = |c: &Candidate| c.name == name && c.group == group;
+            if name.is_empty() || candidates.iter().any(twice) {
                 return Err(format!(
-                    "error: every model needs a name of its own, got `{name}` empty or twice\n  fix: rename it, the grades come back under that name"
+                    "error: every model needs a name of its own in its group, got `{name}` empty or twice\n  fix: rename it, the grades come back under that name"
                 ));
             }
             let script = match (model.file, model.script) {
@@ -884,7 +896,11 @@ impl Barro {
                     "error: model `{name}` has no shape\n  fix: its scene must define at least one part"
                 ));
             }
-            candidates.push(Candidate { name, revision });
+            candidates.push(Candidate {
+                name,
+                group,
+                revision,
+            });
         }
         Ok(Sheet {
             title: title

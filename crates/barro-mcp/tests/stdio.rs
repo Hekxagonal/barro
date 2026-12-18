@@ -358,7 +358,7 @@ fn an_agent_can_ask_the_user_to_grade_models() {
             "title": "Balls",
             "models": [
                 {"name": "plain", "file": "ball.barro"},
-                {"name": "double", "script": "a = sphere(r: 1)\nb = sphere(at: a.top, r: 0.5)\nboth = blend(a, b)"}
+                {"name": "double", "group": "snowman", "script": "a = sphere(r: 1)\nb = sphere(at: a.top, r: 0.5)\nboth = blend(a, b)"}
             ],
             "grades": grades
         }),
@@ -401,12 +401,13 @@ fn an_agent_can_ask_the_user_to_grade_models() {
     );
     assert!(text.contains("plain: shape 4, finish not graded"), "{text}");
     assert!(
-        text.contains("double: shape 4.5, finish 3\n  note: a snowman"),
+        text.contains("snowman / double: shape 4.5, finish 3\n  note: a snowman"),
         "{text}"
     );
     assert!(text.contains("comment: the second one"), "{text}");
     let json: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
     assert_eq!(json["models"][1]["grades"]["shape"], 4.5);
+    assert_eq!(json["models"][1]["group"], "snowman");
     assert!(json["models"][0]["grades"]["finish"].is_null());
 
     let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();

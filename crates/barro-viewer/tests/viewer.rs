@@ -322,6 +322,7 @@ async fn models_put_up_for_grading_come_back_with_the_grades_of_the_page() {
             .iter()
             .map(|(name, scene)| Candidate {
                 name: name.to_string(),
+                group: Some("balls".to_string()),
                 revision: Engine::new().load(scene).unwrap(),
             })
             .collect(),
@@ -346,6 +347,7 @@ async fn models_put_up_for_grading_come_back_with_the_grades_of_the_page() {
     let json: Value = serde_json::from_str(&body[body.find('{').unwrap()..]).unwrap();
     assert_eq!(json["sheet"], id);
     assert_eq!(json["models"][1]["name"], "joined");
+    assert_eq!(json["models"][1]["group"], "balls");
     assert_eq!(json["criteria"][0]["description"], "how round it is");
     assert!(json["answer"].is_null());
     let program = http_get(port, &format!("/grade/sdf/{id}/1")).await;

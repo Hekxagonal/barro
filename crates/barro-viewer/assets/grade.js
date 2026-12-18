@@ -1,5 +1,6 @@
 // Barro grading page: the models an agent put up, side by side, with the
-// grades it asked for under each. What the person sends goes back to the
+// grades it asked for under each. Models of the same group share a row, and
+// everything is sent at once, at the end. What the person sends goes back to the
 // agent; nothing here changes the scene.
 //
 // Each model is drawn like in the viewer: exactly, from the program of its
@@ -73,8 +74,19 @@ function geometryOf(buffer) {
   return geometry;
 }
 
+// A long sheet has many models: only the ones on screen are drawn, and one
+// that scrolls into view is drawn then.
+const onScreen = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    const card = cards.find((c) => c.view === entry.target);
+    if (!card) continue;
+    card.visible = entry.isIntersecting;
+    if (card.visible) draw(card);
+  }
+}, { rootMargin: '200px' });
+
 function draw(card) {
-  if (card.pending) return;
+  if (card.pending || !card.visible) return;
   card.pending = true;
   requestAnimationFrame(() => {
     card.pending = false;
@@ -233,6 +245,9 @@ function progress() {
   cards.forEach((card, i) => {
     card.root.dataset.done = String(filled.grades[i].every((g) => g !== null));
   });
+  for (const row of document.querySelectorAll('.group')) {
+    row.dataset.done = String([...row.querySelectorAll('.card')].every((c) => c.dataset.done === 'true'));
+  }
 }
 
 function changed() {
@@ -251,7 +266,7 @@ function mark(model, index) {
   if (criterion.description) name.title = criterion.description;
   const steps = el('div', 'steps');
   steps.setAttribute('role', 'group');
-  steps.setAttribute('aria-label', `${criterion.name} of ${sheet.models[model].name}`);
+  steps.setAttribute('aria-label', `${criterion.name} of ${label(sheet.models[model])}`);
   const whole = [];
   for (let value = low; value <= high; value++) {
     const button = el('button', null, String(value));
@@ -287,6 +302,8 @@ function mark(model, index) {
   return row;
 }
 
+const label = (model) => (model.group ? `${model.group}, ${model.name}` : model.name);
+
 function build() {
   document.title = sheet.title ? `${sheet.title} · Barro grading` : 'Barro · grading';
   $('title').textContent = sheet.title ?? '';
@@ -319,7 +336,7 @@ function build() {
     note.rows = 2;
     note.maxLength = 2000;
     note.placeholder = 'Notes on this model (optional)';
-    note.setAttribute('aria-label', `Notes on ${model.name}`);
+    note.setAttribute('aria-label', `Notes on ${label(model)}`);
     note.value = filled.notes[index];
     note.addEventListener('input', () => {
       filled.notes[index] = note.value;
@@ -327,18 +344,34 @@ function build() {
     });
     const noteBox = el('div', 'note');
     noteBox.append(note);
-    root.append(el('h2', null, model.name), view, marks, noteBox);
+    root.append(el('h3', null, model.name), view, marks, noteBox);
 
     const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
     const controls = new OrbitControls(camera, meshCanvas);
-    const card = { index, root, view, meshCanvas, exactCanvas, camera, controls, center: new THREE.Vector3(), radius: 0 };
+    const card = { index, root, view, meshCanvas, exactCanvas, camera, controls, center: new THREE.Vector3(), radius: 0, visible: false };
     controls.addEventListener('change', () => follow(card));
     // The page scrolls with the wheel; a model zooms only with Ctrl held.
     view.addEventListener('wheel', (e) => !e.ctrlKey && e.stopPropagation(), { capture: true });
     new ResizeObserver(() => draw(card)).observe(view);
     return card;
   });
-  $('cards').replaceChildren(...cards.map((c) => c.root));
+  // One row for each group, in the order the groups first appear.
+  const rows = new Map();
+  cards.forEach((card, i) => {
+    const group = sheet.models[i].group ?? '';
+    if (!rows.has(group)) rows.set(group, []);
+    rows.get(group).push(card.root);
+  });
+  onScreen.disconnect();
+  $('cards').replaceChildren(...[...rows].map(([group, members]) => {
+    const row = el('section', 'group');
+    const line = el('div', 'cards');
+    line.append(...members);
+    if (group) row.append(el('h2', null, group));
+    row.append(line);
+    return row;
+  }));
+  cards.forEach((card) => onScreen.observe(card.view));
   $('comment').value = filled.comment;
   progress();
   cards.forEach(load);
