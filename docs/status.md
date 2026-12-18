@@ -258,6 +258,50 @@ All ten sessions exported. Graded blind on one sheet with the second round, by t
 - The graders agree more than in the first round: correlation 0.59 in shape and 0.44 in finish, mean difference 0.62.
 - **What costs now is detail, not junctions:** mouths that break up or come out uneven, eyes that stick out, gill grooves that run into a fin or sit on one side only, knobs on the tips of ears, a swollen wrist, palm lines that look stamped, spots that sink into a cap. The person: the joins are enough for now; refine the detail tools next. Also from the person: arms still sit too close to the body, and a default open pose (A or T) may help.
 
+#### The fourth cartoon round, with the detail tools (`4800189`)
+
+Same requests, options and models as the second and third rounds, on 2026-12-18. The engine has the close-up, the anchor on the surface, strokes that are lines, the new profile of a sweep and the fix of the ellipsoid; the skill has three recipes more, for the rabbit, the mushroom and the hand, which are three of the five requests.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `detail-sonnet` | Sonnet | 8 of 8 | 1.6 | 12.4 | 1389 | 0.06 |
+| `detail-opus` | Opus | 16 of 16 | 3.2 | 16.2 | 2695 | 0.19 |
+
+All ten sessions exported; no folder of the round has a line with `truncated`.
+
+- **The new tools are used, this time.** Final scenes that use each, of 5: `surface` 5 with Sonnet and 5 with Opus (0 before), a brush along a `spline[...]` 3 and 4, `both_sides` 1 and 1, `k[...]` 1 and 3. A close-up (`focus`) was asked for 5 times over the Opus sessions and never by Sonnet.
+- Sessions are no longer: Sonnet still exports the mushroom and the hand after one `eval`.
+- Blind sheets with the third round beside it: `eval-runs/grades-7` for the person, `eval-runs/judge-7` for a fresh Fable session. Only the Fable session graded: the person found the figures too good to tell apart on this scale and left the page empty. Shape / finish, one grader:
+
+| Round | Fable |
+| --- | --- |
+| `inward-sonnet` | 3.70 / 3.80 |
+| `detail-sonnet` | 4.00 / 3.90 |
+| `inward-opus` | 4.00 / 3.50 |
+| `detail-opus` | 4.30 / 4.00 |
+
+- Up 0.3 in shape with both models, and 0.5 in finish with Opus (0.1 with Sonnet). One grader, and the same grader gave the third round 3.6 / 3.3 and 4.2 / 3.5 on another sheet, so half of that is inside its noise. The rabbit, the mushroom and the hand also had a recipe this time.
+- What it still names: mouths that break up on the mouse, lumpy ear tips on one rabbit, a gill on one side, a wrist wider than the palm, a palm line that is a straight slash (`eval-runs/judge-7/notes.md`).
+
+#### A new list of requests
+
+Decided with the person on 2026-12-18: the first cartoon test is near its ceiling (every Opus request at 3.5 or more, differences between rounds inside the noise) and three of its requests are now recipes. From the next round on the test is `eval/requests-cartoon-2.txt`: the mouse as an anchor to the old series, then a mud monster, an octopus, a dragon, a wizard with a hat and a staff, and a turtle, none of which has a recipe. Requests 7 and 8 are the dragon and the wizard again with every feature spelled out, to see whether the model comes out as asked and how much the length of the request weighs. The two dragons and the two wizards (4, 5, 7 and 8) are optional: the person decides before each round which of them run. With all eight, a round of Sonnet and Opus costs about 2.90 USD; with the four that always run, about 1.10. Rounds on the new list are a new series, compared with the old one only through the mouse.
+
+First round on the new list, the baseline of the series, on 2026-12-18 with the engine at `4800189`, all eight requests, `--skill`:
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `series2-sonnet` | Sonnet | 21 of 21 | 2.6 | 17.2 | 2513 | 0.08 |
+| `series2-opus` | Opus | 42 of 42 | 5.2 | 24.0 | 4803 | 0.28 |
+
+All sixteen sessions exported; no folder of the round has a line with `truncated`. The round cost about 2.90 USD, not the 2.00 foreseen: without a recipe the sessions are longer (5.2 evals with Opus against 3.2 on the old list), and the detailed dragon is the dearest request (0.46 USD with Opus, 9 evals). Graded blind by a fresh Fable session (`eval-runs/judge-8`): `series2-sonnet` 3.56 in shape and 3.81 in finish, `series2-opus` 4.44 and 4.25, over the eight requests. The person has the sheets of `eval-runs/grades-8` and did not grade them yet.
+
+- **The models are further apart than on the old list:** 0.9 in shape, against 0.3 in the fourth round. Without a recipe Sonnet makes drafts (a dragon that reads as a winged pig, a wizard with two dots for a face) where Opus makes finished figures.
+- **A request spelled out is followed.** Of the eight features of the detailed dragon, Opus has all eight and Sonnet five and two in part; of the eight of the detailed wizard, Opus all eight and Sonnet seven and one in part. The grades of the short and the long request are close with both models: the length added what was asked for, not a better figure.
+- The person named the wizard, the octopus and the turtle of Opus the best models so far; they are now the examples of the repository, of the README and of the project page, with the wizard at its top. The five figures of the old list moved to `crates/barro-mesh/tests/scenes`, where the mesh tests still build them.
+
+Proposed and not done: a sheet that shows two pictures of the same request and asks which is better, which separates good figures better than a grade from 1 to 5.
+
 #### Where the detail goes wrong
 
 A study of the defects the graders named in the third round, with no paid session: each one traced to the lines of its scene and fixed by hand where the tools allow (`eval-runs/detail-study/report.md` and `before-after.png`, not versioned). Its findings were not checked a second time.

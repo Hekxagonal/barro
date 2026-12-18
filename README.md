@@ -19,11 +19,11 @@ What exists:
 - a live viewer in the browser that draws the model itself on the GPU (raymarching in WGSL, with the mesh as the fallback and for the wireframe), with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
-These five were modelled by Claude Opus through the MCP tools, each from a request as short as "a mouse, 60 mm tall", and are shown as the agent left them:
+These three were modelled by Claude Opus through the MCP tools, each from a request as short as "an octopus, 60 mm tall", and are shown as the agent left them:
 
-![A mouse, a rabbit, a fish, a mushroom and an open hand, in clay](docs/img/cartoons.png)
+![A wizard with a hat and a staff, an octopus and a turtle, in clay](docs/img/cartoons.png)
 
-The scenes are [mouse](examples/mouse.barro), [rabbit](examples/rabbit.barro), [cartoon-fish](examples/cartoon-fish.barro), [cartoon-mushroom](examples/cartoon-mushroom.barro) and [open-hand](examples/open-hand.barro). The agent models a cartoon unless it is asked for something realistic.
+The scenes are [wizard](examples/wizard.barro), [octopus](examples/octopus.barro) and [turtle](examples/turtle.barro). The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
 
@@ -169,7 +169,7 @@ Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the short cartoon test in use now (`--requests`). `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon-2.txt](eval/requests-cartoon-2.txt) is the short cartoon test in use now (`--requests`); [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the one before it. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
 
 ```
 cargo build --release -p barro-mcp -p barro-cli

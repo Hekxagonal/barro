@@ -2,17 +2,15 @@
   "source": "97da533",
   "cartoon": {
     "recipes": [
-      {"title": "Bear cub", "model": "cub", "note": "A sitting animal. The eyes are tall domes, and the smile is a thin tube carved into the face."},
+      {"title": "Bear cub", "model": "cub", "note": "A sitting animal. The eyes are tall domes, and the smile is a crease drawn along a curve on the snout."},
       {"title": "Lamb", "model": "lamb", "note": "A standing animal, before its details: short thick legs, and no neck to see."},
       {"title": "Fins", "model": "tailed", "note": "The start of a fish. Each fin is a flat ellipsoid, and bend gives two of them their sweep."}
     ]
   },
   "examples": {
-    "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus. The arms are soft at the shoulder only: that is the blend with at and r."},
-    "rabbit": {"title": "Rabbit", "note": "Asked for as \"a rabbit\" and modelled by Claude Opus, with the same junction on the front legs."},
-    "cartoon-fish": {"title": "Cartoon fish", "note": "Asked for as \"a fish\" and modelled by Claude Opus. The weakest of the five: the gill runs into the side fin."},
-    "cartoon-mushroom": {"title": "Cartoon mushroom", "note": "Asked for as \"a mushroom\" and modelled by Claude Opus. Eleven spots, each one held by an anchor of the cap."},
-    "open-hand": {"title": "Open hand", "note": "Asked for as \"an open hand\" and modelled by Claude Opus. The thumb has a soft root; the lines of the palm are creases."},
+    "wizard": {"title": "Wizard", "note": "Asked for as \"a wizard with a hat and a staff\" and modelled by Claude Opus. The hat is a sweep that narrows to its bent tip; the face sits on the head through surface anchors."},
+    "octopus": {"title": "Octopus", "note": "Asked for as \"an octopus\" and modelled by Claude Opus. Four arms are sweeps and mirror_x makes the other four; the smile is a crease along a curve."},
+    "turtle": {"title": "Turtle", "note": "Asked for as \"a turtle\" and modelled by Claude Opus. The pattern of the shell is one crease around the top and straight ones down the sides, some of them on both sides at once."},
     "fish": {
       "title": "First fish",
       "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."

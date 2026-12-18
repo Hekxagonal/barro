@@ -1,0 +1,15 @@
+# Asked for as "an octopus", 60 mm tall, in an evaluation session of Claude Opus.
+# Exactly as the agent left it.
+mantle = ellipsoid(at: (0, 1.38, -0.18), size[0.58, 0.68, 0.6])
+face   = ellipsoid(at: (0, 0.72, 0.05), size[0.6, 0.45, 0.55])
+t1 = sweep(spline[(0.1, 0.5, 0.23), (0.23, 0.2, 0.55), (0.38, 0.14, 0.92), (0.48, 0.32, 1.15), (0.43, 0.48, 1.02)], radius[0.22, 0.17, 0.12, 0.09, 0.075])
+t2 = sweep(spline[(0.23, 0.5, 0.1), (0.55, 0.2, 0.23), (0.92, 0.14, 0.38), (1.15, 0.32, 0.48), (1.02, 0.48, 0.43)], radius[0.22, 0.17, 0.12, 0.09, 0.075])
+t3 = sweep(spline[(0.23, 0.5, -0.1), (0.55, 0.2, -0.23), (0.92, 0.14, -0.38), (1.15, 0.32, -0.48), (1.02, 0.48, -0.43)], radius[0.22, 0.17, 0.12, 0.09, 0.075])
+t4 = sweep(spline[(0.1, 0.5, -0.23), (0.23, 0.2, -0.55), (0.38, 0.14, -0.92), (0.48, 0.32, -1.15), (0.43, 0.48, -1.02)], radius[0.22, 0.17, 0.12, 0.09, 0.075])
+legs = blend(t1, t2, t3, t4, k: 0.05)
+body = blend(mantle, face, k: 0.2) |> blend(mirror_x(legs), k: 0.12)
+octopus = flat_base(dressed, y: 0.05)
+eye = ellipsoid(at: face.surface(0.36, 0.2, 1), size[0.12, 0.16, 0.08])
+cheeks = inflate(body, at: face.surface(0.55, -0.3, 0.8), r: 0.15, by: 0.03, both_sides)
+smile = crease(cheeks, spline[face.surface(-0.22, -0.3, 1), face.surface(0, -0.42, 1), face.surface(0.22, -0.3, 1)], r: 0.03, by: 0.012)
+dressed = blend(smile, mirror_x(eye), k: 0.01)

@@ -24,7 +24,7 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ORDER = ["mouse", "rabbit", "cartoon-fish", "cartoon-mushroom", "open-hand",
+ORDER = ["wizard", "octopus", "turtle",
          "fish", "mushroom", "two-spheres", "figure"]
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
 HEIGHT = 60         # mm
