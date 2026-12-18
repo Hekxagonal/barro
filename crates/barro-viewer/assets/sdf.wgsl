@@ -201,12 +201,19 @@ fn map(start: vec3f, band: f32) -> vec4f {
         top++;
       }
       case 2 {
-        let q = p - a.xyz;
-        let k0 = length(q * b.xyz);
-        let k1 = length(q * b.xyz * b.xyz);
+        let s = (p - a.xyz) * b.xyz;
+        let k0 = length(s);
+        let k1 = length(s * b.xyz);
         var d = -a.w;
         if (k1 >= 1e-12) {
           d = k0 * (k0 - 1.0) / k1;
+          if (k0 < 1.0) {
+            // Inside, never farther than the way out along each axis.
+            let squares = s * s;
+            let others = vec3f(squares.x + squares.y + squares.z) - squares;
+            let out = (sqrt(max(vec3f(1.0) - others, vec3f(0.0))) - abs(s)) / b.xyz;
+            d = max(d, -min(out.x, min(out.y, out.z)));
+          }
         }
         stack[top] = vec4f(part_color(h.y), d);
         top++;

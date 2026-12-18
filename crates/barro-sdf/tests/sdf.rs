@@ -124,6 +124,43 @@ fn ellipsoid_scaled_by_step_scale_never_overestimates() {
     println!("worst estimate/true ratio: {worst}");
 }
 
+/// Inside too: a ray that crosses a shape carved out steps by this distance,
+/// and deep inside a flat ellipsoid the first estimate is several times off.
+#[test]
+fn ellipsoid_scaled_by_step_scale_never_overestimates_inside() {
+    let shapes = [
+        Vec3A::new(0.7, 0.26, 0.7),
+        Vec3A::new(1.0, 0.5, 0.75),
+        Vec3A::new(1.0, 0.1, 1.0),
+        Vec3A::new(0.15, 1.2, 0.15),
+        Vec3A::new(2.0, 0.1, 0.4),
+    ];
+    let mut worst = 0.0f32;
+    for radii in shapes {
+        let program = Program::compile(&Node::ellipsoid(Vec3::ZERO, radii.into(), 0));
+        let scale = program.step_scale();
+        let n = 8;
+        for ix in 0..n {
+            for iy in 0..n {
+                for iz in 0..n {
+                    let p = Vec3A::new(ix as f32, iy as f32, iz as f32) / n as f32 * radii;
+                    let d = -program.eval(p);
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    let truth = ellipsoid_distance(p, radii);
+                    worst = worst.max(d / truth);
+                    assert!(
+                        d * scale <= truth + 5e-3,
+                        "radii {radii:?} p {p:?}: estimate {d} (x{scale}) > true {truth}"
+                    );
+                }
+            }
+        }
+    }
+    println!("worst estimate/true ratio inside: {worst}");
+}
+
 #[test]
 fn part_follows_the_closest_primitive() {
     let node = Node::blend(

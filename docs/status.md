@@ -309,6 +309,15 @@ Fourth item of that list, without the flat section. Only `spline.rs` changed: th
 - What is left: a faint band where the profile is thinnest, seen only in the curvature view, and the section is still round, so a blade or a wrist needs an ellipsoid. Scenes written before change a little: tips are thinner and a start that widens does so sooner.
 - Pictures before and after: `eval-runs/sweep/compare.png`.
 
+#### Square steps in the views of a carved shape
+
+Found by the person on 2026-12-18, on a boot whose mouth is carved with a capsule joined to a flat ellipsoid: in the top view the agent gets, the edge of the hole came out in steps of 8 pixels, while the viewer drew it round.
+
+- **Cause:** the distance of an ellipsoid is an estimate, and deep inside a flat one it grew with the long radii, to 2.5 times the distance on that boot. `step_scale` allows for 1.43. The views are traced in blocks of 8 by 8 pixels that share one wide ray; a ray that crossed the inside of the shape carved out stepped past the edge, and the whole block started behind it.
+- **Fix:** inside, the estimate is held to the way out straight along each axis, which the distance never passes (`ellipsoid` in `ops.rs`, case 2 of `map` in `sdf.wgsl`). The worst ratio inside is now 1.18. The surface does not move; values deep inside a flat ellipsoid are smaller.
+- The test that guarded the estimate only looked outside the surface; one for the inside was added.
+- Before and after: `eval-runs/blocky/compare.png`.
+
 #### Recipes for the detail
 
 Fifth item of that list, in the skill only: no engine change.
@@ -343,4 +352,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (146 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.
+`cargo test --workspace` (147 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.
