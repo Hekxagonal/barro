@@ -1,14 +1,16 @@
 //! MCP server of Barro, over stdio.
 //!
 //! Five tools: `eval` changes the scene, `view` shows it, `inspect` measures
-//! it, `history` goes back and compares, `export` writes the mesh. Standard
-//! output belongs to the protocol: nothing else is ever printed there.
+//! it, `history` goes back and compares, `export` writes the mesh. With the
+//! viewer there is a sixth, `grade`, which puts models side by side on a page
+//! and brings back the grades a person gives them. Standard output belongs to
+//! the protocol: nothing else is ever printed there.
 
 use std::collections::HashSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use barro_core::{Changes, Engine, Revision};
 use barro_inspect::{inspect, PartBox, Report};
@@ -17,7 +19,8 @@ use barro_mesh::export::{export, ExportOptions, Format};
 use barro_render::{
     part_color_name, png, render_compare, render_grid, render_grid_close, Mode, RenderOptions,
 };
-use barro_viewer::{ViewerOptions, DEFAULT_PORT};
+use barro_viewer::grading::{Answer, Candidate, Criterion, Sheet, MAX_CRITERIA, MAX_MODELS, SCALE};
+use barro_viewer::{Viewer, ViewerOptions, DEFAULT_PORT};
 use base64::Engine as _;
 use clap::Parser;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -165,6 +168,43 @@ struct ExportParams {
     triangles: Option<usize>,
 }
 
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct GradedModel {
+    /// Name shown above the model, and the one its grades come back under.
+    name: String,
+    /// A scene file in the Barro language (`.barro`). A relative path is looked for in the output folder first.
+    #[serde(default)]
+    file: Option<String>,
+    /// The scene itself, instead of `file`.
+    #[serde(default)]
+    script: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct WantedGrade {
+    /// Name of the grade, such as "shape".
+    name: String,
+    /// What it measures and what a low and a high grade mean, shown to the user.
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct GradeParams {
+    /// The models to put side by side, 1 to 12. Leave out to read the answer for the models already there.
+    #[serde(default)]
+    models: Option<Vec<GradedModel>>,
+    /// The grades the user gives to each model, 1 to 8. Needed with `models`.
+    #[serde(default)]
+    grades: Option<Vec<WantedGrade>>,
+    /// Heading of the page, such as what the models are.
+    #[serde(default)]
+    title: Option<String>,
+    /// Seconds to wait for the user to send the grades, up to 3600. Default 0 with `models`, 300 without.
+    #[serde(default)]
+    wait_s: Option<u32>,
+}
+
 struct State {
     engine: Engine,
     /// Told the agent where the viewer is yet?
@@ -173,6 +213,8 @@ struct State {
     seen: HashSet<String>,
     /// Asked the agent to review the shape yet?
     review_asked: bool,
+    /// The sheet put up for grading: its number and the names of its grades.
+    grading: Option<(u32, Vec<String>)>,
 }
 
 #[derive(Clone)]
@@ -181,7 +223,9 @@ struct Barro {
     out_dir: Arc<PathBuf>,
     /// The output folder is the default one in the temp directory.
     temporary: bool,
-    viewer_url: Option<Arc<String>>,
+    viewer: Option<Viewer>,
+    /// The tools this server offers: `grade` only with the viewer.
+    router: ToolRouter<Self>,
     started: Instant,
 }
 
@@ -429,7 +473,7 @@ impl Barro {
             };
             let mut out = describe_revision(&revision);
             this.save_scene(&revision, &mut out);
-            if let (true, Some(url)) = (announce, &this.viewer_url) {
+            if let (true, Some(url)) = (announce, this.viewer.as_ref().map(Viewer::url)) {
                 out += &format!(
                     "\nlive viewer: {url} (a page only reachable from the machine where this server runs; tell the user)"
                 );
@@ -657,15 +701,247 @@ impl Barro {
         })
         .await
     }
+
+    #[tool(
+        description = "Asks the user to grade models side by side. With `models` (each a name and a scene `file`) and `grades` (the names of the grades wanted, each with an optional description), puts them on a page of the live viewer, where the user turns the models, gives every grade from 1 to 5 in steps of 0.5, writes notes and sends. Give the user the address it returns. Called without `models`, waits for the answer and returns it; a grade the user left out comes back as not graded. New models replace the ones on the page."
+    )]
+    async fn grade(&self, Parameters(params): Parameters<GradeParams>) -> CallToolResult {
+        let input = json!(params);
+        let started = Instant::now();
+        let result = self.ask_or_read(params).await;
+        self.log("grade", input, &result, started);
+        result
+    }
+}
+
+/// One grade as people write it: `4`, `3.5`.
+fn grade_text(grade: Option<f32>) -> String {
+    match grade {
+        Some(grade) if grade.fract() == 0.0 => format!("{grade:.0}"),
+        Some(grade) => format!("{grade:.1}"),
+        None => "not graded".to_string(),
+    }
+}
+
+/// What the user sent, for the agent: a line for each model, then the same as JSON.
+fn describe_answer(answer: &Answer, criteria: &[String]) -> String {
+    let mut out = format!(
+        "the user graded {} (from {} to {}, higher is better)",
+        match answer.models.len() {
+            1 => "1 model".to_string(),
+            n => format!("{n} models"),
+        },
+        SCALE.0,
+        SCALE.1
+    );
+    for model in &answer.models {
+        let grades: Vec<String> = criteria
+            .iter()
+            .zip(&model.grades)
+            .map(|(name, grade)| format!("{name} {}", grade_text(*grade)))
+            .collect();
+        out += &format!("\n{}: {}", model.name, grades.join(", "));
+        if !model.note.is_empty() {
+            out += &format!("\n  note: {}", model.note);
+        }
+    }
+    if !answer.comment.is_empty() {
+        out += &format!("\ncomment: {}", answer.comment);
+    }
+    let models: Vec<serde_json::Value> = answer
+        .models
+        .iter()
+        .map(|model| {
+            let grades: serde_json::Map<String, serde_json::Value> = criteria
+                .iter()
+                .zip(&model.grades)
+                .map(|(name, grade)| (name.clone(), json!(grade)))
+                .collect();
+            json!({ "name": model.name, "grades": grades, "note": model.note })
+        })
+        .collect();
+    format!(
+        "{out}\n{}",
+        json!({ "models": models, "comment": answer.comment })
+    )
 }
 
 impl Barro {
+    /// `grade`: puts a sheet up when there are models, then waits for the answer.
+    async fn ask_or_read(&self, params: GradeParams) -> CallToolResult {
+        let Some(viewer) = self.viewer.clone() else {
+            return failure(
+                "error: grading needs the live viewer\n  fix: start the server with `--viewer`",
+            );
+        };
+        let asking = params.models.is_some();
+        let mut out = String::new();
+        if let Some(models) = params.models {
+            let this = self.clone();
+            let (grades, title) = (params.grades.unwrap_or_default(), params.title);
+            let sheet =
+                tokio::task::spawn_blocking(move || this.sheet(models, grades, title)).await;
+            let sheet = match sheet {
+                Ok(Ok(sheet)) => sheet,
+                Ok(Err(why)) => return failure(format!("{why}\nnothing was put on the page")),
+                Err(e) => return failure(format!("internal error: {e}")),
+            };
+            let criteria: Vec<String> = sheet.criteria.iter().map(|c| c.name.clone()).collect();
+            let count = sheet.models.len();
+            let id = viewer.ask(sheet);
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.grading = Some((id, criteria));
+            out = format!(
+                "{count} {} to grade at {} (a page only reachable from the machine where this server runs)\ngive the user that address and ask them to grade and press \"Send to the agent\"",
+                if count == 1 { "model is" } else { "models are" },
+                viewer.grading_url()
+            );
+        }
+        let criteria = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match &state.grading {
+                Some((id, criteria)) if viewer.asked() == Some(*id) => criteria.clone(),
+                _ => {
+                    return failure(
+                        "error: there are no models on the grading page\n  fix: call `grade` with `models` and `grades` first",
+                    )
+                }
+            }
+        };
+        let wait = params
+            .wait_s
+            .unwrap_or(if asking { 0 } else { 300 })
+            .min(3600);
+        match viewer.answer(Duration::from_secs(wait.into())).await {
+            Some(answer) => text(describe_answer(&answer, &criteria)),
+            None if asking => text(format!(
+                "{out}\nthen call `grade` without `models` to read the answer; it waits for it"
+            )),
+            None => text(format!(
+                "the user has not sent the grades yet (waited {wait} s) at {}\ncall `grade` again without `models` to keep waiting, or ask the user",
+                viewer.grading_url()
+            )),
+        }
+    }
+
+    /// Builds every model of a sheet. An error names the model it is in.
+    fn sheet(
+        &self,
+        models: Vec<GradedModel>,
+        grades: Vec<WantedGrade>,
+        title: Option<String>,
+    ) -> Result<Sheet, String> {
+        if models.is_empty() || models.len() > MAX_MODELS {
+            return Err(format!(
+                "error: `models` must have 1 to {MAX_MODELS} models, got {}\n  fix: grade the rest on another call, after this answer",
+                models.len()
+            ));
+        }
+        if grades.is_empty() || grades.len() > MAX_CRITERIA {
+            return Err(format!(
+                "error: `grades` must name 1 to {MAX_CRITERIA} grades, got {}\n  fix: such as [{{\"name\": \"shape\", \"description\": \"how much it looks like the subject\"}}]",
+                grades.len()
+            ));
+        }
+        let mut criteria: Vec<Criterion> = Vec::new();
+        for grade in grades {
+            let name = grade.name.trim().to_string();
+            if name.is_empty() || criteria.iter().any(|c| c.name == name) {
+                return Err(format!(
+                    "error: every grade needs a name of its own, got `{name}` empty or twice\n  fix: rename it"
+                ));
+            }
+            let description = grade.description.map(|d| d.trim().to_string());
+            criteria.push(Criterion {
+                name,
+                description: description.filter(|d| !d.is_empty()),
+            });
+        }
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for model in models {
+            let name = model.name.trim().to_string();
+            if name.is_empty() || candidates.iter().any(|c| c.name == name) {
+                return Err(format!(
+                    "error: every model needs a name of its own, got `{name}` empty or twice\n  fix: rename it, the grades come back under that name"
+                ));
+            }
+            let script = match (model.file, model.script) {
+                (Some(file), None) => self.read_scene(&name, &file)?,
+                (None, Some(script)) => script,
+                _ => {
+                    return Err(format!(
+                        "error: model `{name}` needs either `file` or `script`\n  fix: give the path of its `.barro` scene in `file`"
+                    ))
+                }
+            };
+            let revision = Engine::new().load(&script).map_err(|errors| {
+                let mut lines = vec![format!("error: model `{name}` does not build")];
+                lines.extend(errors.iter().map(describe));
+                lines.join("\n")
+            })?;
+            if revision.program.is_none() {
+                return Err(format!(
+                    "error: model `{name}` has no shape\n  fix: its scene must define at least one part"
+                ));
+            }
+            candidates.push(Candidate { name, revision });
+        }
+        Ok(Sheet {
+            title: title
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty()),
+            models: candidates,
+            criteria,
+        })
+    }
+
+    /// The scene in `file`: in the output folder when the path is relative
+    /// and it is there, else where the path says.
+    fn read_scene(&self, model: &str, file: &str) -> Result<String, String> {
+        let inside = self.out_dir.join(file);
+        let path = if Path::new(file).is_relative() && inside.is_file() {
+            inside
+        } else {
+            PathBuf::from(file)
+        };
+        let fix = format!(
+            "  fix: give the path of a `.barro` scene; the one of this session is {}",
+            self.out_dir.join("scene.barro").display()
+        );
+        match std::fs::metadata(&path) {
+            Ok(found) if found.len() > 1_000_000 => {
+                return Err(format!(
+                "error: the file of model `{model}`, {}, is not a scene: it has {} bytes\n{fix}",
+                path.display(),
+                found.len()
+            ))
+            }
+            _ => {}
+        }
+        std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "error: could not read the file of model `{model}`, {}: {e}\n{fix}",
+                path.display()
+            )
+        })
+    }
+
     /// The tools, with the language reference in the description of `eval`.
     fn tools() -> ToolRouter<Self> {
         let mut router = Self::tool_router();
         if let Some(eval) = router.map.get_mut("eval") {
             let what = eval.attr.description.take().unwrap_or_default();
             eval.attr.description = Some(format!("{what}\n\n{}", split_spec().1).into());
+        }
+        router
+    }
+
+    /// Without the viewer there is no page to grade on, so no `grade`: the
+    /// agent is not offered a tool that can only fail.
+    fn router_for(viewer: bool) -> ToolRouter<Self> {
+        let mut router = Self::tools();
+        if !viewer {
+            router.remove_route("grade");
         }
         router
     }
@@ -878,7 +1154,7 @@ impl Barro {
     }
 }
 
-#[tool_handler(router = Self::tools())]
+#[tool_handler(router = self.router)]
 impl ServerHandler for Barro {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -921,13 +1197,13 @@ async fn main() -> std::process::ExitCode {
         }
     };
     let engine = Engine::new();
-    let viewer_url = if cli.viewer {
+    let viewer = if cli.viewer {
         let options = ViewerOptions {
             port: cli.port,
             ..ViewerOptions::default()
         };
         match barro_viewer::start(engine.subscribe(), options).await {
-            Ok(viewer) => Some(Arc::new(viewer.url())),
+            Ok(viewer) => Some(viewer),
             Err(e) => {
                 eprintln!(
                     "error: could not open the viewer on port {}: {e}. Try another one with --port",
@@ -947,10 +1223,12 @@ async fn main() -> std::process::ExitCode {
             viewer_announced: false,
             seen: HashSet::new(),
             review_asked: false,
+            grading: None,
         })),
         out_dir: Arc::new(out_dir),
         temporary,
-        viewer_url,
+        router: Barro::router_for(viewer.is_some()),
+        viewer,
         started: Instant::now(),
     };
     let running = match server.serve(rmcp::transport::stdio()).await {

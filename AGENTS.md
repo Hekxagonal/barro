@@ -26,7 +26,7 @@ cargo clippy --workspace --all-targets
 cargo fmt --all --check
 ```
 
-A change to the viewer page is also checked in a browser: `cargo run -p barro-cli -- run examples/two-spheres.barro --viewer --watch`.
+A change to the viewer page is also checked in a browser: `cargo run -p barro-cli -- run examples/two-spheres.barro --viewer --watch`. The grading page (`/grade`) only has models when an MCP client calls `grade` on a server started with `--viewer`: drive the binary over stdio, as `crates/barro-mcp/tests/stdio.rs` does.
 
 A change to the language is also made in `crates/barro-lang/spec.md`: that file is what the agent reads (the section on sculpting goes into the MCP server's instructions, the rest into the description of `eval`, and all of it into `barro spec`), and a test builds its examples.
 
@@ -60,7 +60,7 @@ A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests
 
 ## Rules from the plan
 
-- `barro-core` knows nothing about MCP, the CLI or the viewer. The viewer only listens to the core's events and is read-only.
+- `barro-core` knows nothing about MCP, the CLI or the viewer. The viewer only listens to the core's events and never changes the scene. The one thing a page sends back is the grades of the grading page (`grading.rs`), which go to whoever put the models up, not to the core.
 - The renderer and the mesher read the SDF graph; they do not know the language.
 - An error message says what to fix and where (line and part), with an example or a suggestion.
 - The MCP server only writes inside its output folder, whatever file name it is asked for.

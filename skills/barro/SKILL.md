@@ -240,3 +240,7 @@ toe1   = crease(hind, from: paw.local(-0.33, 0.7, 0.6), to: paw.local(-0.33, -0.
 toe2   = crease(toe1, from: paw.local(0.33, 0.7, 0.6), to: paw.local(0.33, -0.3, 1), r: 0.022, by: 0.008)
 animal = blend(body, mirror_x(toe2), k: 0.08)
 ```
+
+## Asking the person to choose
+
+Only when the server has the `grade` tool (it runs with its viewer). To let the person compare variants, or to have a set of models graded, save each one as a `.barro` scene and call `grade` with `models` (a name and the `file` of each, or its `script`) and `grades` (the name of each grade and what it means, such as shape and finish). Give the person the address it returns, then call `grade` without `models`: it waits for the answer. Grades go from 1 to 5; one the person skipped comes back as not graded. Read the notes before the numbers: they say what to change.

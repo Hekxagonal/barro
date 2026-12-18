@@ -14,9 +14,14 @@ struct Client {
 
 impl Client {
     fn start(out_dir: &std::path::Path) -> Client {
+        Client::start_with(out_dir, &[])
+    }
+
+    fn start_with(out_dir: &std::path::Path, more: &[&str]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_barro-mcp"))
             .arg("--out-dir")
             .arg(out_dir)
+            .args(more)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -282,4 +287,128 @@ fn an_agent_can_model_look_and_export() {
 
     drop(client);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the grading page does when the user presses the button.
+fn send_grades(port: u16, body: &Value) -> String {
+    use std::io::Read;
+    let body = body.to_string();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "POST /grade/answer HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn an_agent_can_ask_the_user_to_grade_models() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-grade-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start_with(&dir, &["--viewer", "--port", "0"]);
+
+    let tools = client.request("tools/list", json!({}));
+    let tools = tools["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "grade"), "{tools:?}");
+
+    let (error, text, _) = client.call("grade", json!({}));
+    assert!(
+        error && text.contains("no models on the grading page"),
+        "{text}"
+    );
+
+    // One model from a file of the output folder, one from a script.
+    std::fs::write(dir.join("ball.barro"), "ball = sphere(r: 0.5)\n").unwrap();
+    let grades = json!([
+        {"name": "shape", "description": "how much it looks like a ball"},
+        {"name": "finish"}
+    ]);
+    let (error, text, _) = client.call(
+        "grade",
+        json!({
+            "models": [
+                {"name": "plain", "file": "ball.barro"},
+                {"name": "broken", "script": "a = sphere(r: 1)\nb = sphere(at: a.topp, r: 0.2)"}
+            ],
+            "grades": grades
+        }),
+    );
+    assert!(error, "{text}");
+    assert!(
+        text.contains("model `broken` does not build") && text.contains("did you mean `top`?"),
+        "{text}"
+    );
+    assert!(text.contains("nothing was put on the page"), "{text}");
+    let (error, text, _) = client.call(
+        "grade",
+        json!({"models": [{"name": "lost", "file": "nowhere.barro"}], "grades": grades}),
+    );
+    assert!(
+        error && text.contains("could not read the file of model `lost`"),
+        "{text}"
+    );
+
+    let (error, text, _) = client.call(
+        "grade",
+        json!({
+            "title": "Balls",
+            "models": [
+                {"name": "plain", "file": "ball.barro"},
+                {"name": "double", "script": "a = sphere(r: 1)\nb = sphere(at: a.top, r: 0.5)\nboth = blend(a, b)"}
+            ],
+            "grades": grades
+        }),
+    );
+    assert!(
+        !error && text.starts_with("2 models are to grade at http://localhost:"),
+        "{text}"
+    );
+    assert!(text.contains("call `grade` without `models`"), "{text}");
+    let port: u16 = text
+        .split("http://localhost:")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|port| port.parse().ok())
+        .expect("the address of the page");
+
+    let (error, text, _) = client.call("grade", json!({"wait_s": 0}));
+    assert!(
+        !error && text.contains("has not sent the grades yet"),
+        "{text}"
+    );
+
+    let sent = send_grades(
+        port,
+        &json!({
+            "sheet": 1,
+            "comment": "the second one",
+            "models": [
+                {"grades": [4, null], "note": ""},
+                {"grades": [4.5, 3], "note": "a snowman"}
+            ]
+        }),
+    );
+    assert!(sent.starts_with("HTTP/1.1 204"), "{sent}");
+
+    let (error, text, _) = client.call("grade", json!({}));
+    assert!(
+        !error && text.starts_with("the user graded 2 models"),
+        "{text}"
+    );
+    assert!(text.contains("plain: shape 4, finish not graded"), "{text}");
+    assert!(
+        text.contains("double: shape 4.5, finish 3\n  note: a snowman"),
+        "{text}"
+    );
+    assert!(text.contains("comment: the second one"), "{text}");
+    let json: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    assert_eq!(json["models"][1]["grades"]["shape"], 4.5);
+    assert!(json["models"][0]["grades"]["finish"].is_null());
+
+    let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
+    assert!(log.contains(r#""tool":"grade""#), "{log}");
 }

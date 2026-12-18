@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-15; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-18; update it when a phase moves.
 
 ## Phases
 
@@ -38,6 +38,16 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - WASM build published to npm, to run with `npx`.
 - Documentation and a gallery of examples.
 - Release 1.0.
+
+### The grading page
+
+Asked for by the person on 2026-12-18, outside the phases of the plan: a way for an agent to show several models and get grades back.
+
+- The MCP tool `grade` takes up to 12 models (a name and a `.barro` file or a script) and up to 8 grades (a name and an optional description), builds each model in an engine of its own and puts them on the page `/grade` of the viewer. Called without models, it waits for the person and returns the grades, the notes and the comment, as lines and as JSON. The tool is only offered when the server runs with `--viewer`, so the evaluation sessions, which run without it, see the same five tools as before.
+- The page draws the models side by side, Exact or Mesh, in the four view modes, and turns them together. Grades go from 1 to 5 in steps of 0.5; one left out comes back as not graded.
+- With this the viewer is no longer strictly read-only, as the plan says: a page can send grades. They go to whoever put the models up (`Viewer::answer`), never to the core, and the request is refused from another origin. `planejamento.md` was not changed.
+- Checked in a browser with WebGPU on the wizard, the octopus and the turtle, through the real binary over stdio: both surfaces, clay, parts and silhouette, turning together, grades with a half, a note, and the answer arriving at the client.
+- Not done: nothing writes the grades to a file, the sheets of `eval/grade.py` are still pictures graded in `grades.md`, the models are not shuffled or hidden behind letters (the agent names them), and `barro` itself has no command that opens the page.
 
 ### Smaller things noticed on the way
 
@@ -396,4 +406,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (147 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.
+`cargo test --workspace` (149 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.

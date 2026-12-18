@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Barro · grading</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/grade.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.min.js" } }
+</script>
+</head>
+<body class="grading">
+<header class="bar">
+  <h1><a href="/">barro</a></h1>
+  <span class="status" id="status" data-state="connecting"><i></i><span>connecting</span></span>
+  <span class="sheet-title" id="title"></span>
+  <div class="options" id="options" hidden>
+    <label>View
+      <select id="opt-mode">
+        <option value="clay">Clay</option>
+        <option value="parts">Color by part</option>
+        <option value="silhouette">Silhouette</option>
+        <option value="curvature">Curvature</option>
+      </select>
+    </label>
+    <label id="surface" title="Exact draws the model itself on the GPU; Mesh draws the triangles an export would have" hidden>Surface
+      <select id="opt-surface">
+        <option value="exact">Exact</option>
+        <option value="mesh">Mesh</option>
+      </select>
+    </label>
+    <label title="Turning one model turns all of them the same way"><input type="checkbox" id="opt-link" checked> Turn together</label>
+    <button type="button" id="btn-reset">Reset views</button>
+  </div>
+</header>
+
+<main>
+  <p class="nothing" id="nothing" hidden>No models to grade yet. When the agent puts some up, they show here.</p>
+
+  <section class="about" id="about" hidden>
+    <p class="how">Grade each model from <b id="scale-low">1</b> (worst) to <b id="scale-high">5</b> (best); <b>½</b> adds half a point. Drag a model to turn it, hold Ctrl and scroll to zoom, drag with the right button to move it.</p>
+    <dl id="criteria"></dl>
+  </section>
+
+  <section class="cards" id="cards" aria-label="Models"></section>
+
+  <footer class="send" id="send" hidden>
+    <label for="comment">Anything else for the agent (optional)</label>
+    <textarea id="comment" rows="2" maxlength="2000"></textarea>
+    <div class="row">
+      <button type="button" id="btn-send">Send to the agent</button>
+      <span id="progress"></span>
+      <span id="sent" role="status"></span>
+    </div>
+  </footer>
+</main>
+
+<script type="module" src="/grade.js"></script>
+</body>
+</html>

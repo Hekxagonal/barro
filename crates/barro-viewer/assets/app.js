@@ -500,6 +500,11 @@ function onMessage(m) {
       if (m.rev === (shown ?? live)) showLegend(m.rev);
       break;
     }
+    case 'grading':
+      // The agent put models up for grading, on a page of their own.
+      $('to-grade').hidden = false;
+      $('to-grade').textContent = m.models === 1 ? '1 model to grade' : `${m.models} models to grade`;
+      break;
     case 'inspect':
       reports.set(m.rev, m.report);
       if (m.rev === (shown ?? live)) showChecks(m.rev);

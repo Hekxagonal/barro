@@ -20,9 +20,9 @@ export function describe(buffer) {
   };
 }
 
-// Returns null when this browser or this machine cannot do it; the page then
-// keeps showing the mesh.
-export async function createRenderer(canvas) {
+// The device and the compiled shader, which every canvas of a page can share.
+// Returns null when this browser or this machine cannot do it.
+export async function createGpu() {
   if (!navigator.gpu) return null;
   let device;
   try {
@@ -32,10 +32,7 @@ export async function createRenderer(canvas) {
   } catch {
     return null;
   }
-  const context = canvas.getContext('webgpu');
-  if (!context) return null;
   const format = navigator.gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'premultiplied' });
 
   const code = await (await fetch('/sdf.wgsl')).text();
   const module = device.createShaderModule({ code });
@@ -57,6 +54,23 @@ export async function createRenderer(canvas) {
     console.error(error);
     return null;
   }
+  const gpu = { device, format, pipeline, lost: false };
+  device.lost.then(() => {
+    gpu.lost = true;
+  });
+  return gpu;
+}
+
+// Returns null when this browser or this machine cannot do it; the page then
+// keeps showing the mesh. A page with several canvases makes one `createGpu`
+// and gives it to each.
+export async function createRenderer(canvas, shared) {
+  const gpu = shared ?? (await createGpu());
+  if (!gpu) return null;
+  const { device, format, pipeline } = gpu;
+  const context = canvas.getContext('webgpu');
+  if (!context) return null;
+  context.configure({ device, format, alphaMode: 'premultiplied' });
 
   const uniforms = new Float32Array(44);
   const uniformBuffer = device.createBuffer({
@@ -65,10 +79,6 @@ export async function createRenderer(canvas) {
   });
   let bindGroup = null;
   let buffers = [];
-  let lost = false;
-  device.lost.then(() => {
-    lost = true;
-  });
 
   // A storage buffer cannot be empty: there is always room for one record.
   function storage(numbers) {
@@ -82,7 +92,7 @@ export async function createRenderer(canvas) {
 
   return {
     get lost() {
-      return lost;
+      return gpu.lost;
     },
 
     // Takes a frame; returns false when it is not one.
@@ -118,7 +128,7 @@ export async function createRenderer(canvas) {
     // Draws what `camera` (a three.js perspective camera) sees, into a canvas
     // of `width` by `height` pixels.
     render(camera, mode, width, height) {
-      if (!bindGroup || lost) return;
+      if (!bindGroup || gpu.lost) return;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;

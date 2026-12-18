@@ -17,6 +17,7 @@ What exists:
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
 - meshing with Surface Nets over a pruned grid, with Dual Contouring vertices in the exported mesh so that creases stay sharp;
 - a live viewer in the browser that draws the model itself on the GPU (raymarching in WGSL, with the mesh as the fallback and for the wireframe), with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
+- a grading page in that viewer: the agent puts several models side by side, a person grades them, and the grades go back to the agent;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
 These three were modelled by Claude Opus through the MCP tools, each from a request as short as "an octopus, 60 mm tall", and are shown as the agent left them:
@@ -65,6 +66,10 @@ The page draws the model in one of two ways, picked by "Surface" in the toolbar:
 
 The shader takes a few seconds to compile when the page first loads; the mesh shows until then.
 
+### Grading page
+
+`/grade` on the viewer shows the models an agent put up with the `grade` tool, side by side, each with the grades the agent asked for: buttons from 1 to 5 with a half step, a note for each model and one for the whole sheet. Turning one model turns all of them (each around its own centre and at its own size), with the same view modes and the same choice between Exact and Mesh. "Send to the agent" gives the grades to the agent that is waiting; they can be changed and sent again. What was filled in survives a reload of the page. It is the only thing a page sends back: the scene stays read-only.
+
 ## With an agent (MCP)
 
 Build the server and register it in your MCP client as a stdio server:
@@ -81,6 +86,7 @@ The server carries the language reference in its instructions and in the descrip
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+- `grade`, only with `--viewer`, asks the person to grade models: it takes up to 12 models (a name and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 
 ### Requirements
 
@@ -140,7 +146,7 @@ The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.
 | `barro-mesh` | Surface Nets, Dual Contouring vertices, decimation and the export to STL, 3MF, GLB and OBJ |
 | `barro-render` | raymarching on the CPU |
 | `barro-inspect` | measures and print checks, read from the field and a mesh of it |
-| `barro-viewer` | local, read-only page that listens to the core's events and draws the field on the GPU |
+| `barro-viewer` | local page that listens to the core's events and draws the field on the GPU, read-only but for the grades of the grading page |
 | `barro-cli` | the `barro` command |
 | `barro-mcp` | the MCP server, over stdio |
 
@@ -162,8 +168,8 @@ What the tests cover, by crate:
 | `barro-mesh` | closed meshes on real scenes, sharp vertices, decimation (closed, volume kept, on the surface), the export formats and the triangle budget |
 | `barro-render` | views, modes, silhouettes |
 | `barro-inspect` | pieces, walls, overhangs, balance |
-| `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, and that the WGSL shader is valid |
-| `barro-mcp` | the five tools over stdio against the real binary |
+| `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, a grading sheet from the models to the grades sent back, and that the WGSL shader is valid |
+| `barro-mcp` | the tools over stdio against the real binary, `grade` with the viewer and a page that answers |
 
 Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
