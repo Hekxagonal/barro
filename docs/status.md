@@ -233,6 +233,44 @@ Graded blind by a fresh Fable session (`eval-runs/judge-5`). The person chose no
 - So a `blend` now warns when `k` is over four times the radius of its thinnest part, in all its forms. None of the 95 saved scenes and examples gets the warning.
 - The person approved it; the skill says when to use it. No recipe does, and **no agent has used it yet**: the next round shows whether they use it, and where they should not.
 
+#### The third cartoon round, with `k[...]` and `inward` (`da77a6e`)
+
+Same requests, options and models as the second round. Nothing else changed but the engine, its manual and the skill.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `inward-sonnet` | Sonnet | 10 of 10 | 2.0 | 12.8 | 1675 | 0.06 |
+| `inward-opus` | Opus | 20 of 21 | 4.2 | 17.8 | 3392 | 0.21 |
+
+All ten sessions exported. Graded blind on one sheet with the second round, by the person (`eval-runs/grades-6`) and by a fresh Fable session (`eval-runs/judge-6`). Shape / finish:
+
+| Round | Person | Fable | Mean of the two |
+| --- | --- | --- | --- |
+| `spot-sonnet` | 3.70 / 3.50 | 3.40 / 3.30 | 3.55 / 3.40 |
+| `inward-sonnet` | 3.60 / 3.80 | 3.60 / 3.30 | 3.60 / 3.55 |
+| `spot-opus` | 4.10 / 4.00 | 4.30 / 3.30 | 4.20 / 3.65 |
+| `inward-opus` | 4.60 / 4.00 | 4.20 / 3.50 | 4.40 / 3.75 |
+
+- **The new joins were hardly used, so the round does not measure them.** `k[...]` is in one final scene (the snout of the Opus mouse) and `inward` in one (stem and cap of the Sonnet mushroom, where Fable read the groove as a notch). `at:`/`r:` is in four, as in the second round. No session got the warning of parts cut apart.
+- **The difference between the rounds is inside the noise:** +0.2 in shape and +0.1 in finish with Opus, +0.05 and +0.15 with Sonnet, on the mean of the two graders. The person gave Opus +0.5 in shape and Fable -0.1.
+- **The level is well above the first cartoon round** (3.44 / 3.12 with Sonnet and 3.94 / 3.19 with Opus on four requests, another sheet). The person had not graded the second round before, and sees a clear gain in shape.
+- **With Opus, the rabbit and the mushroom pass with both graders** (4 or more in both marks), and the mouse with the person. The fish and the hand fail in finish with both: 3 and 3.
+- The graders agree more than in the first round: correlation 0.59 in shape and 0.44 in finish, mean difference 0.62.
+- **What costs now is detail, not junctions:** mouths that break up or come out uneven, eyes that stick out, gill grooves that run into a fin or sit on one side only, knobs on the tips of ears, a swollen wrist, palm lines that look stamped, spots that sink into a cap. The person: the joins are enough for now; refine the detail tools next. Also from the person: arms still sit too close to the body, and a default open pose (A or T) may help.
+
+#### Where the detail goes wrong
+
+A study of the defects the graders named in the third round, with no paid session: each one traced to the lines of its scene and fixed by hand where the tools allow (`eval-runs/detail-study/report.md` and `before-after.png`, not versioned). Its findings were not checked a second time.
+
+- **The agent does not see the detail it makes.** `eval` answers with the four views at 384 px of the whole figure, where a mouth is about 15 by 2 pixels, and `view` cannot frame a region of the finished model. In the 20 sessions of the last two rounds `view` was called once at most, never with `size` or `part`.
+- **Sessions are short:** 3 to 5 evals with Opus, 1 to 3 with Sonnet; the hand and the mushroom of Sonnet are one `eval`, `inspect`, `export`.
+- **Tools:** a mouth as a carved tube needs points computed by hand to sit on the surface; a `sweep` always rounds its tip into a knob and shows bands between its cones; a stroke has two points and blunt ends, and two strokes that meet dig twice.
+- **Instructions:** no recipe for a hand or a mushroom; every `crease` in the manual and the skill has `by` at the most allowed, 0.4 of `r`, and agents copy it; the bear recipe and the print table ask for arms that rest on the body.
+- **The agent's choice on that run:** eyes of a fish past the surface, a gill on one side, `inward` between the stem and the cap of a mushroom, where it left a band.
+- Not found out: why the two halves of the mouth of the Opus mouse differ, and small square marks inside shallow ear hollows in views of 1000 px and more.
+
+In the order the study recommends: a close-up in `view`, an anchor on the surface that also works on joined shapes, strokes with three or more points and ends that fade, a `sweep` whose tip narrows to the end, then recipes and shallower examples. The person decided on 2026-12-18 to follow that order, and that an open pose (A or T) waits until models for games are tried: an A pose fails the print check on a 60 mm mouse, the arm would start in mid-air.
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.

@@ -873,3 +873,19 @@ figure = {join}"
         .message
         .contains("cannot name a part"));
 }
+
+#[test]
+fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
+    let page = include_str!("../../../docs/language.md");
+    let scenes: Vec<&str> = page
+        .split("```barro\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap())
+        .collect();
+    assert_eq!(scenes.len(), 6);
+    for scene in scenes {
+        let m = model(scene);
+        assert_eq!(m.roots.len(), 1, "{scene}");
+        assert!(m.warnings.is_empty(), "{scene}\n{:#?}", m.warnings);
+    }
+}

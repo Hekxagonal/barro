@@ -1,0 +1,177 @@
+# The parameters of the language
+
+What every name between the parentheses means: `k`, `at`, `r` and the others. This page is for people. The short manual that an agent reads is [crates/barro-lang/spec.md](../crates/barro-lang/spec.md), printed by `barro spec`; when the two disagree, that one and the engine are right, and this page needs fixing.
+
+Every block marked `barro` below is a whole scene, and a test builds each of them.
+
+## Before the parameters
+
+- **Axes:** X is right, Y is up, Z is the front, towards the viewer.
+- **Units are relative.** Pick any scale: the real size, in millimetres, is given when the model is measured or exported.
+- **A value is a number, a point or a shape.** A point is `(x, y, z)` or an anchor of a part, such as `head.top`. Points and numbers do arithmetic: `neck.end + up * 0.35`.
+- **A parameter has a name** (`k: 0.1`) **or is a list** (`size[0.4, 0.5, 0.45]`). The shapes an operation works on come first, without a name.
+
+Some names mean something different from one function to the next. The table says where:
+
+| Name | In a shape | In `blend` | In a brush | Elsewhere |
+| --- | --- | --- | --- | --- |
+| `at` | its centre | where the junction is soft | where a dab touches | |
+| `r` | radius of a sphere | how far the soft junction reaches | how far the brush reaches | |
+| `from`, `to` | the two ends of a capsule; `from` is the start of a straight `sweep` | | the two ends of a stroke | in `taper`, how wide the start and the tip become |
+
+## Shapes
+
+```barro
+ball  = sphere(at: (0, 1, 0), r: 0.5)
+egg   = ellipsoid(at: (1.5, 1, 0), size[0.4, 0.5, 0.45])
+bone  = capsule(from: (3, 0.3, 0), to: (3, 1.5, 0), radius[0.3, 0.2])
+tail  = sweep(spline[(4.5, 0.3, 0), (4.5, 1.2, 0.3), (4.5, 2, 0)], radius[0.3, 0.35, 0.15])
+neck  = sweep(from: egg.top, dir: up, len: 0.4, radius[0.2, 0.15])
+all   = blend(ball, egg, bone, tail, neck, k: 0)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| `at` | `sphere`, `ellipsoid` | The centre. The origin when left out. |
+| `r` | `sphere` | The radius; it has to be given. |
+| `size[x, y, z]` | `ellipsoid` | The three radii: half the width, half the height, half the depth. An ellipsoid follows the axes; there is no rotation. |
+| `from`, `to` | `capsule` | The centres of its two round ends. |
+| `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. `radius: 0.2` or `r: 0.2` is one thickness all along. |
+| `spline[...]` | `sweep` | The points the tube passes through, as a smooth curve. |
+| `from`, `dir`, `len` | `sweep` | A straight tube instead of a curve: where it starts, which way it goes and how long it is. |
+
+## Junctions
+
+```barro
+body  = sphere(at: (0, 1, 0), r: 0.8)
+head  = sphere(at: (0, 2.1, 0), r: 0.55)
+arm   = capsule(from: (0.75, 1.3, 0), to: (1.2, 0.6, 0.1), radius[0.2, 0.16])
+belly = sphere(at: (0, 0.8, 0.6), r: 0.4)
+eye   = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.1)
+
+torso  = blend(body, head, k: 0.2, inward)
+armed  = blend(torso, mirror_x(arm), k: 0.12, at: arm.start, r: 0.4)
+full   = blend(armed, belly, k[(belly.top, 0.4), (belly.bottom, 0.05)])
+figure = carve(full, mirror_x(eye), k: 0.03)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| `k` | `blend`, `carve` | The size of the curve where the parts meet. `k: 0` is a hard edge; a larger `k` is a longer, softer passage. It is never negative. Left out, it is a quarter of the radius of the thinner part for `blend`, and half of that for `carve`. |
+| `at`, `r` | `blend` | Makes the junction soft in one place only and hard everywhere else. The curve is whole up to half of `r` from `at` and gone at `r`. `r` is usually two to three times `k`, and it has to reach the place where the parts meet. |
+| `k[(point, k), ...]` | `blend` | Its own `k` at each of 2 to 8 points, changing evenly in between: one side of the junction flows, the other folds. |
+| `inward` | `blend` | A word, not a value. Turns the curve into the parts, which leaves a groove between them instead of a fillet. After `k` it holds for the whole junction; inside a point of the list, `(belly.bottom, 0.2, inward)`, for that point. |
+
+What the engine says about `k`:
+
+- A `k` over four times the radius of the thinnest part swells the parts into one mass: a warning.
+- An `inward` curve too large cuts the parts apart: a warning, with the largest `k` that still holds them together. The model is built all the same, in case that was meant.
+- A negative `k` is an error.
+
+With a `mirror_x` pair, `at` and the points of `k[...]` given on one side hold for both.
+
+## Other operations
+
+```barro
+body   = sphere(at: (0, 1, 0), r: 1)
+ear    = sphere(at: (0.7, 1.9, 0), r: 0.3)
+both   = blend(body, mirror_x(ear), k: 0.1)
+seated = flat_base(both, y: 0.2)
+shell  = hollow(seated, wall: 0.1)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| `y` | `flat_base` | The height of the flat cut that lets the piece sit on the print bed. Left out, a thin slice comes off the bottom (4% of the height). |
+| `wall` | `hollow` | The thickness of the shell that is kept; it has to be given. `hollow` goes last, over the finished model. |
+
+`mirror_x(a)` takes no parameter: it is `a` plus its copy on the other side of X. `a |> blend(b, k: 0.1)` is another way to write `blend(a, b, k: 0.1)`.
+
+## Warps
+
+They change a whole shape along a line: the centre line of a `sweep` or `capsule`, from its start to its end, and from bottom to top on any other shape.
+
+```barro
+tail   = sweep(from: (0, 0.2, 0), dir: back, len: 1.5, radius[0.2, 0.1])
+curled = bend(tail, angle: 40, towards: up)
+leg    = capsule(from: (1, 1, 0), to: (1, 0, 0), radius[0.2, 0.2])
+thin   = taper(leg, to: 0.6)
+block  = ellipsoid(at: (2.5, 1, 0), size[0.5, 1, 0.25])
+turned = twist(block, angle: 30)
+all    = blend(curled, thin, turned, k: 0)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| `angle` | `bend`, `twist` | In degrees: how far the tip swings round, or how far the top turns against the base. |
+| `towards` | `bend` | The side the shape curls to. |
+| `to` | `taper` | How wide the tip becomes: `0.6` narrows it, `1.5` widens it. |
+| `from` | `taper` | How wide the start becomes. 1 when left out, which leaves it as it is. |
+| `axis` | all three | A direction to work along instead of the centre line, such as `axis: right`. |
+
+## Brushes
+
+They move the surface of one shape in one place. A brush is a dab (`at:`) or a stroke (`from:`, `to:`).
+
+```barro
+head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
+cheek  = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05)
+brow   = pinch(cheek, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
+mouth  = crease(brow, from: head.local(-0.3, -0.45, 0.95), to: head.local(0.3, -0.45, 0.95), r: 0.06, by: 0.02)
+seat   = flatten(mouth, at: head.bottom, r: 0.3, by: 0.05)
+skin   = noise(seat, scale: 0.1, amp: 0.01)
+```
+
+| Brush | Does |
+| --- | --- |
+| `inflate` | A soft bump: a cheek, a belly, a knuckle. |
+| `pinch` | A sharp ridge: a brow, a spine, the edge of a fin. |
+| `crease` | A sharp groove: a mouth, an eyelid, a joint, a gill. |
+| `flatten` | Presses a flat spot. |
+
+| Parameter | Means |
+| --- | --- |
+| `at` | Where a dab touches. |
+| `from`, `to` | The two ends of a stroke. It is laid on the surface, so a point near it is close enough. |
+| `r` | How far the brush reaches from the dab or the stroke. |
+| `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` takes a negative one, for a dent. |
+
+A brush works on one side. For the other side, apply it again with `local(-u, v, w)`.
+
+`noise` is a relief over the whole shape:
+
+| Parameter | Means |
+| --- | --- |
+| `scale` | The width of the bumps. Left out, 6% of the largest side of the shape. |
+| `amp` | Their height: at most half of `scale`. |
+| `seed` | A number that picks another pattern of the same kind. |
+
+## Anchors
+
+A way to say where, relative to a part, without computing coordinates.
+
+```barro
+torso = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
+head  = sphere(at: torso.end + up * 0.5, r: 0.5)
+nose  = sphere(at: head.local(0, -0.1, 1), r: 0.1)
+knob  = sphere(at: torso.axis(0.5) + front * 0.7, r: 0.1)
+all   = blend(torso, head, nose, knob, k: 0.05)
+```
+
+| Anchor | Means |
+| --- | --- |
+| `.top` `.bottom` `.left` `.right` `.front` `.back` | The farthest point of the part on that side. |
+| `.center` | The middle of the part. |
+| `.local(u, v, w)` | A point of the part's box, each number from -1 to 1 along X, Y and Z: `local(0, 1, 0)` is the top. On an ellipsoid the point is on the surface when `u*u + v*v + w*w` is 1. |
+| `.start` `.end` | The two ends of the centre line. `sweep` and `capsule` only. |
+| `.axis(t)` | A point along the centre line, `t` from 0 (start) to 1 (end). `sweep` and `capsule` only. |
+| `up` `down` `left` `right` `front` `back` | The six directions, to add to a point: `head.top + up * 0.2`. |
+| `p.x` `p.y` `p.z` | One coordinate of a point. |
+
+## Measuring and exporting
+
+Not part of the language, but they give the units a meaning:
+
+| Parameter | Where | Means |
+| --- | --- | --- |
+| `height_mm` | the `inspect` and `export` tools of the MCP server | The real height of the model, in millimetres. Everything else is scaled with it, and the thin wall check needs it. |

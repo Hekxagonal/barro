@@ -30,6 +30,8 @@ A change to the viewer page is also checked in a browser: `cargo run -p barro-cl
 
 A change to the language is also made in `crates/barro-lang/spec.md`: that file is what the agent reads (the section on sculpting goes into the MCP server's instructions, the rest into the description of `eval`, and all of it into `barro spec`), and a test builds its examples.
 
+A parameter that is new, or whose meaning, default or limit changes, is also written into `docs/language.md`, the reference for people; a test builds its scenes too.
+
 Claude Code cuts the instructions of a server and the description of a tool at 4096 characters and tells nobody but its log. A test in `crates/barro-mcp/src/main.rs` fails when a text passes the limit: shorten or move text, do not raise the number. After an evaluation round, check that the client's log has no line with `truncated`.
 
 A change to the tools, to the language or to what the checks say is also reflected in `skills/barro/SKILL.md` when it changes how an agent should work.
