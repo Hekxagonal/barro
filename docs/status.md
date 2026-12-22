@@ -45,7 +45,7 @@ Checked on Windows against a local stand-in for the release: download, checksum,
 
 Still open:
 
-- The release itself: the tag, and the secret `NPM_TOKEN` in the repository, which only the owner can create.
+- A release published without a token: the workflow no longer reads `NPM_TOKEN` and counts on the trusted publisher that the owner sets for `barro-mcp` on npmjs.com (repository `Hekxagonal/barro`, workflow `release.yml`, `npm publish` allowed). It is only proved by the next release.
 - The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
 - Release 1.0.
 

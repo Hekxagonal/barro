@@ -125,13 +125,16 @@ jobs:
           PY
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Trusted publishing needs npm 11.5.1 or newer, which comes with Node 24.
+          node-version: 24
           registry-url: https://registry.npmjs.org
+      # No token: npm trusts this workflow of this repository (the package's
+      # "Trusted Publisher" setting names the file `release.yml`), which is what
+      # `id-token: write` above is for. The provenance statement comes with it.
       - name: npm package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           cp LICENSE npm/LICENSE
           cp -r skills npm/skills
           cd npm
-          npm publish --provenance --access public
+          npm --version
+          npm publish --access public
