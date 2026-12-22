@@ -65,6 +65,10 @@ Asked for by the person on 2026-12-18, outside the phases of the plan: a way for
 - From 2026-12-18 the person grades the rounds on this page: `python eval/grade.py page` drives the server over stdio, puts every request on one sheet, a row for each with its models under shuffled letters, and writes the `grades.md` that `score` reads when the person sends with every grade given. For that, also on 2026-12-18, a model got a `group`: models of one group share a row under its heading, a name only has to be new within its group, the limit went from 12 to 48 models, and the page draws only the models on screen. A model session still grades the pictures of `sheet`.
 - Not done: the tool itself does not shuffle or hide names (the script does it), and `barro` itself has no command that opens the page.
 
+### Proposed, not started
+
+- **Modelling from a picture.** A `reference` tool that takes a sheet of 3D renders of one object (three or four views out of front, left, right and back), cuts it apart, has the agent check that it can be compared and name each view, then gives the proportions as numbers; and a `match` mode of `view` that lays the outlines of the model over them and lists what is missing and in excess. The plan is in [reference-image-plan.md](reference-image-plan.md), written on 2026-12-18; nothing is implemented, and one decision is the owner's before the server part: whether the picture may be read from anywhere on the machine.
+
 ### Smaller things noticed on the way
 
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
