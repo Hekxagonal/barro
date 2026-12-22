@@ -50,6 +50,8 @@ Still open:
 - Release 1.0.
 
 Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
+
+Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
 - Modelling from a picture is planned on the branch `reference-image` (`docs/reference-image-plan.md` there), for after this release.
 
 ### The grading page
