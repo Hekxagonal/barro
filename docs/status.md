@@ -328,6 +328,32 @@ All sixteen sessions exported; no folder of the round has a line with `truncated
 
 Proposed and not done: a sheet that shows two pictures of the same request and asks which is better, which separates good figures better than a grade from 1 to 5.
 
+#### The new list with Sonnet 5.6 and Opus 5.6
+
+Second round on the new list, on 2026-12-22, with the engine of version 0.1.0 (no change in the field or in the instructions since the baseline), all eight requests, `--skill`, `--model claude-sonnet-5-6` and `claude-opus-5-6`. The baseline ran Sonnet 5.5 and Opus 5.5, so only the model differs.
+
+| Round | Model | Scripts without error | Evals per session | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `s56-sonnet` | Sonnet 5.6 | 51 of 53 | 6.6 | 6628 | 0.19 |
+| `s56-opus` | Opus 5.6 | 29 of 32 | 4.0 | 7196 | 0.37 |
+
+All sixteen sessions exported; no folder of the round has a line with `truncated`. The round cost 4.46 USD (1.52 and 2.94), against 2.81 for the baseline: Sonnet 5.6 sends two and a half times the evals of 5.5 and its scenes are about as long as those of Opus (some 44 and 41 lines without blanks and comments, counted by hand, not by the report).
+
+A fresh session of Fable 5.2 graded the four rounds on one blind sheet (`eval-runs/judge-11`), and the person graded the two new ones on the grading page (`eval-runs/grades-11`):
+
+| Round | Fable, shape | Fable, finish | Person, shape | Person, finish |
+| --- | --- | --- | --- | --- |
+| `series2-sonnet` (5.5) | 3.25 | 3.56 | | |
+| `series2-opus` (5.5) | 3.88 | 3.88 | | |
+| `s56-sonnet` | 4.44 | 4.06 | 4.50 | 4.12 |
+| `s56-opus` | 4.50 | 4.38 | 4.62 | 4.88 |
+
+- **The new models are better on the same engine.** On the same sheet Fable puts Sonnet 5.6 above Opus 5.5 in both grades, and no model of 5.6 below 4 in shape. Its grades for the baseline are lower than the ones it gave on 2026-12-18 (4.44 and 4.25 for Opus then): grades of two sittings do not compare, the order inside one sheet does.
+- **Sonnet has caught up with Opus in shape,** 0.06 apart for Fable and 0.12 for the person, where the baseline had 0.9. What is left between them is finish: 0.3 for Fable, 0.75 for the person.
+- **Where the person took points:** the Sonnet mouse (3 and 3, "the toes are only little balls under a sphere") and the finish of the Sonnet wizard (3). The person gave 5 and 5 to both turtles, both detailed wizards and the Opus octopus, dragon and detailed wizard.
+- The person chose four of them for the project page and the examples: the detailed dragon of Sonnet 5.6, now on the cover and first in the README, the wizard and the mud monster of Opus 5.6 and the octopus of Sonnet 5.6. They replace the scenes of the same name from the baseline; the turtle and the mouse of Opus 5.5 stay. The person also said the scale may need adjusting, the new figures being much more detailed: not done.
+- Fable did not have the whole text of the two long requests, since the sheet cuts the heading; its lists of features for them are read from the figures and are worth less than those of the baseline.
+
 #### Where the detail goes wrong
 
 A study of the defects the graders named in the third round, with no paid session: each one traced to the lines of its scene and fixed by hand where the tools allow (`eval-runs/detail-study/report.md` and `before-after.png`, not versioned). Its findings were not checked a second time.

@@ -1,4 +1,4 @@
-# Asked for as "a turtle", 60 mm tall, in an evaluation session of Claude Opus.
+# Asked for as "a turtle", 60 mm tall, in an evaluation session of Claude Opus 5.5.
 # Exactly as the agent left it.
 shell = ellipsoid(at: (0, 0.42, -0.05), size[0.72, 0.6, 0.82])
 rim   = ellipsoid(at: (0, 0.36, -0.05), size[0.82, 0.1, 0.92])

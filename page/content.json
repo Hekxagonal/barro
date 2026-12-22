@@ -8,12 +8,12 @@
     ]
   },
   "examples": {
-    "wizard": {"title": "Wizard", "note": "Asked for as \"a wizard with a hat and a staff\" and modelled by Claude Opus. The hat is a sweep that narrows to its bent tip; the face sits on the head through surface anchors."},
-    "octopus": {"title": "Octopus", "note": "Asked for as \"an octopus\" and modelled by Claude Opus. Four arms are sweeps and mirror_x makes the other four; the smile is a crease along a curve."},
-    "turtle": {"title": "Turtle", "note": "Asked for as \"a turtle\" and modelled by Claude Opus. The pattern of the shell is one crease around the top and straight ones down the sides, some of them on both sides at once."},
-    "dragon": {"title": "Dragon", "note": "Asked for with every feature spelled out: sitting upright, wings half open, two horns, spikes down the neck and tail, the tail curled around its feet. All of them are there."},
-    "mud-monster": {"title": "Mud monster", "note": "Asked for as \"a mud monster\" and modelled by Claude Opus. The drips are sweeps that thin out, and noise roughens the whole surface."},
-    "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus. The request that ties the old list of tests to the new one."},
+    "wizard": {"title": "Wizard", "note": "Asked for as \"a wizard with a hat and a staff\" and modelled by Claude Opus 5.6. The beard is a sweep with creases drawn down it, and the hat has a band and a buckle."},
+    "octopus": {"title": "Octopus", "note": "Asked for as \"an octopus\" and modelled by Claude Sonnet 5.6. The arms are sweeps mirrored to the other side, and the suckers are carved into them."},
+    "turtle": {"title": "Turtle", "note": "Asked for as \"a turtle\" and modelled by Claude Opus 5.5. The pattern of the shell is one crease around the top and straight ones down the sides, some of them on both sides at once."},
+    "dragon": {"title": "Dragon", "note": "Asked for with every feature spelled out, sitting upright with its wings half open, and modelled by Claude Sonnet 5.6. Each wing is a bone, fingers and a membrane, made once and mirrored."},
+    "mud-monster": {"title": "Mud monster", "note": "Asked for as \"a mud monster\" and modelled by Claude Opus 5.6. The drips are sweeps that join the body wide at the top and tight at the tip, and noise roughens the surface."},
+    "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus 5.5. The request that ties the old list of tests to the new one."},
     "fish": {
       "title": "First fish",
       "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."

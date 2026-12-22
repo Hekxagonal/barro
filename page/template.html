@@ -55,7 +55,7 @@ button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:
 <div><h1>Describe the parts. The engine makes the surface.</h1>
 <p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex. Unless you ask for realism, you get a cartoon.</p>
 <div class="row"><a href="https://github.com/Hekxagonal/barro">View on GitHub</a><a href="#examples">Turn the examples</a></div></div>
-<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay wizard with a hat and a staff, modelled with Barro. Drag or use the arrow keys to turn it."></canvas>
+<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay dragon sitting upright with its wings half open, modelled with Barro. Drag or use the arrow keys to turn it."></canvas>
 </div>
 </header>
 
@@ -112,7 +112,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 .ex ul{margin:0;padding-left:20px}
 </style>
 <section class="band ex" id="examples">
-<div class="head"><h2>Examples straight from the engine</h2><p>The first six are what Claude Opus made from a request of a few words, or a sentence for the dragon, as it left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
+<div class="head"><h2>Examples straight from the engine</h2><p>The first six are what Claude Opus and Claude Sonnet made from a request of a few words, or a sentence for the dragon, as they left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
 <div class="row" id="ex-tabs" style="margin-bottom:22px"></div>
 <div class="two">
 <div class="stage"><canvas id="c-ex" tabindex="0" role="img"></canvas>
@@ -314,7 +314,7 @@ buttons('sc-b',S.map(s=>s.name),step);
 const T=D.cartoon.recipes,cartoon=i=>{toonAt=i;press('toon-b',i);$('toon-n').textContent=T[i].note;$('toon-c').innerHTML=paint(T[i].code);$('toon-c').scrollTop=0;$('c-toon')?.setAttribute('aria-label',T[i].title+' in 3D. Drag or use the arrow keys to turn it.');if(M)toon.show(M['recipe'+i])};
 buttons('toon-b',T.map(t=>t.title),cartoon);
 example(exAt);step(stepAt);cartoon(toonAt);
-fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M.wizard);example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
+fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M.dragon);example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
 }
 </script>
 </body>

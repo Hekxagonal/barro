@@ -33,13 +33,13 @@ What exists:
 - a grading page in that viewer: the agent puts several models side by side, a person grades them, and the grades go back to the agent;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
-These three were modelled by Claude Opus through the MCP tools, each from a request as short as "an octopus, 60 mm tall", and are shown as the agent left them:
+These three were modelled by Claude Sonnet 5.6 (the dragon and the octopus) and Claude Opus 5.6 (the wizard) through the MCP tools, the wizard and the octopus from a request as short as "an octopus, 60 mm tall" and the dragon from a sentence, and are shown as the agent left them:
 
-![A wizard with a hat and a staff, an octopus and a turtle, in clay](docs/img/cartoons.png)
+![A sitting dragon with its wings half open, a wizard with a hat and a staff and an octopus, in clay](docs/img/cartoons.png)
 
-The scenes are [wizard](examples/wizard.barro), [octopus](examples/octopus.barro) and [turtle](examples/turtle.barro); [examples/](examples) also has a mouse, a mud monster and a dragon from the same round, and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
+The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
-Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
+Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and release 1.0. The full list is in [docs/status.md](docs/status.md).
 
 ### Sculpting
 
