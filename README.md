@@ -17,7 +17,7 @@ npx -y -p barro-mcp barro run scene.barro --view out.png
 
 The first line registers the MCP server in Claude Code; any client that starts a stdio server uses the same command, `npx -y barro-mcp`. The second runs the command line. Without Node, download `barro` and `barro-mcp` from the release, or build them: `cargo install --git https://github.com/Hekxagonal/barro barro-mcp barro-cli`.
 
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+Version 0.1.0 is prepared and not published yet: until the release is out, the `npx` lines above find no package, and building from the repository is the way in. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status: version 0.1.0
 
@@ -37,7 +37,7 @@ These three were modelled by Claude Opus through the MCP tools, each from a requ
 
 ![A wizard with a hat and a staff, an octopus and a turtle, in clay](docs/img/cartoons.png)
 
-The scenes are [wizard](examples/wizard.barro), [octopus](examples/octopus.barro) and [turtle](examples/turtle.barro). The agent models a cartoon unless it is asked for something realistic.
+The scenes are [wizard](examples/wizard.barro), [octopus](examples/octopus.barro) and [turtle](examples/turtle.barro); [examples/](examples) also has a mouse, a mud monster and a dragon from the same round, and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
 
@@ -173,7 +173,7 @@ cargo fmt --all
 
 ### Releasing
 
-A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow only builds. Publishing to npm needs the repository secret `NPM_TOKEN`.
+A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and then, in a job of its own that can be run again alone, publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow only builds. Publishing to npm needs the repository secret `NPM_TOKEN`.
 
 What the tests cover, by crate:
 

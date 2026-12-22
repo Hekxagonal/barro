@@ -51,6 +51,14 @@ jobs:
         run: |
           target/${{ matrix.target }}/release/barro${{ matrix.exe }} --version
           target/${{ matrix.target }}/release/barro${{ matrix.exe }} run examples/turtle.barro --export turtle.stl --height 60
+      - name: Run it through the npm launcher
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        env:
+          BARRO_BINARY_DIR: target/${{ matrix.target }}/release
+        run: |
+          node npm/bin/barro.js --version
+          node npm/bin/barro-mcp.js --version
       - name: Name the binaries after the target
         shell: bash
         run: |
@@ -64,12 +72,38 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  publish:
+  release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: binaries-*
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum barro-* > checksums.txt && cat checksums.txt)
+          # The section of this version in the changelog is the text of the release.
+          awk -v v="$version" '/^## /{on = ($2 == v)} on' CHANGELOG.md | tail -n +2 > notes.md
+          cp skills/barro/SKILL.md dist/SKILL.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Barro $version" --notes-file notes.md
+
+  # Apart from the release, so that it can be run again alone when npm refuses
+  # it: the binaries it points to are already published by then.
+  npm:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -78,27 +112,17 @@ jobs:
           path: dist
           pattern: binaries-*
           merge-multiple: true
-      - name: Checksums
+      - name: Checksums for the package
         run: |
+          # The package carries them, so that what it downloads later can be checked.
           cd dist
           sha256sum barro-* > checksums.txt
-          cat checksums.txt
-          # The npm package carries them, so that what it downloads later can be checked.
           python3 - <<'PY'
           import json
           # `sha256sum` writes a `*` before the name of a file read as binary.
           sums = {name.lstrip("*"): digest for digest, name in (line.split() for line in open("checksums.txt"))}
           json.dump(sums, open("../npm/lib/checksums.json", "w"), indent=2)
           PY
-      - name: GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          # The section of this version in the changelog is the text of the release.
-          awk -v v="$version" '/^## /{on = ($2 == v)} on' CHANGELOG.md | tail -n +2 > notes.md
-          cp skills/barro/SKILL.md dist/SKILL.md
-          gh release create "$GITHUB_REF_NAME" dist/* --title "Barro $version" --notes-file notes.md
       - uses: actions/setup-node@v4
         with:
           node-version: 22

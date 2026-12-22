@@ -47,7 +47,10 @@ Still open:
 
 - The release itself: the tag, and the secret `NPM_TOKEN` in the repository, which only the owner can create.
 - The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
-- A gallery of examples beyond the project page, and release 1.0.
+- At the release: take the sentence that says 0.1.0 is not published out of the README, and change "Use it on your computer" of the project page (`page/template.html`) to the `npx` lines.
+- Release 1.0.
+
+Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
 - Modelling from a picture is planned on the branch `reference-image` (`docs/reference-image-plan.md` there), for after this release.
 
 ### The grading page

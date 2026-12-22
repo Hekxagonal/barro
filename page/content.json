@@ -11,6 +11,9 @@
     "wizard": {"title": "Wizard", "note": "Asked for as \"a wizard with a hat and a staff\" and modelled by Claude Opus. The hat is a sweep that narrows to its bent tip; the face sits on the head through surface anchors."},
     "octopus": {"title": "Octopus", "note": "Asked for as \"an octopus\" and modelled by Claude Opus. Four arms are sweeps and mirror_x makes the other four; the smile is a crease along a curve."},
     "turtle": {"title": "Turtle", "note": "Asked for as \"a turtle\" and modelled by Claude Opus. The pattern of the shell is one crease around the top and straight ones down the sides, some of them on both sides at once."},
+    "dragon": {"title": "Dragon", "note": "Asked for with every feature spelled out: sitting upright, wings half open, two horns, spikes down the neck and tail, the tail curled around its feet. All of them are there."},
+    "mud-monster": {"title": "Mud monster", "note": "Asked for as \"a mud monster\" and modelled by Claude Opus. The drips are sweeps that thin out, and noise roughens the whole surface."},
+    "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus. The request that ties the old list of tests to the new one."},
     "fish": {
       "title": "First fish",
       "note": "Modelled by an agent in three steps: body and tail, fins, face. The fork of the tail, the pupils and the mouth are shapes cut away with carve."
@@ -62,9 +65,9 @@
     {
       "n": 4,
       "name": "Distribution",
-      "state": "Not started",
-      "status_md": "not started",
-      "text": "A WASM build on npm, to run with npx, a gallery of examples and release 1.0.",
+      "state": "Version 0.1.0 prepared, not published yet",
+      "status_md": "first release prepared as 0.1.0, not 1.0; not published yet",
+      "text": "Prebuilt binaries for Windows, Linux and macOS, an npm package that runs them with npx, and this gallery. The first release is 0.1.0; 1.0 waits for a recorded print.",
       "adds": []
     }
   ],
