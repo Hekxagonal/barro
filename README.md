@@ -6,7 +6,20 @@ The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full 
 
 <a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
-## Status: phase 3 (sculpting)
+## Install
+
+Prebuilt binaries for Windows x64, Linux x64 and macOS (arm64 and x64) come with every [release](https://github.com/Hekxagonal/barro/releases). The npm package `barro-mcp` downloads the one for your machine the first time it runs, so with Node 18 or newer nothing else is needed:
+
+```
+claude mcp add barro -- npx -y barro-mcp --viewer
+npx -y -p barro-mcp barro run scene.barro --view out.png
+```
+
+The first line registers the MCP server in Claude Code; any client that starts a stdio server uses the same command, `npx -y barro-mcp`. The second runs the command line. Without Node, download `barro` and `barro-mcp` from the release, or build them: `cargo install --git https://github.com/Hekxagonal/barro barro-mcp barro-cli`.
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+## Status: version 0.1.0
 
 What exists:
 
@@ -72,7 +85,7 @@ The shader takes a few seconds to compile when the page first loads; the mesh sh
 
 ## With an agent (MCP)
 
-Build the server and register it in your MCP client as a stdio server:
+Register the server in your MCP client as a stdio server, as in [Install](#install), or from a build of your own:
 
 ```
 cargo build --release -p barro-mcp
@@ -94,13 +107,13 @@ Barro is made for agents that have access to the computer where the server runs.
 
 ### Skill
 
-[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`.
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 
 ## From the command line
 
-Needs a recent Rust (tested on 1.99).
+With the binary installed the command is `barro`; from the repository it needs a recent Rust (tested on 1.99):
 
 ```
 cargo run --release -p barro-cli -- run examples/two-spheres.barro --viewer --watch
@@ -157,6 +170,10 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
+
+### Releasing
+
+A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow only builds. Publishing to npm needs the repository secret `NPM_TOKEN`.
 
 What the tests cover, by crate:
 

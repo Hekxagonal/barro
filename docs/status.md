@@ -10,7 +10,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 | 1 · MVP | done |
 | 2 · Feedback and quality | built; one exit criterion not checked (see below) |
 | 3 · Sculpting | built; the speed criterion is met, the shape criterion is not, on the five requests graded |
-| 4 · Distribution | not started |
+| 4 · Distribution | first release prepared as 0.1.0, not 1.0; not published yet |
 
 ## Open items
 
@@ -33,11 +33,22 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - **`meshopt` compression of the frames** sent to the viewer.
 - **Remeshing only the blocks that changed.** The viewer meshes the whole model again on every revision. With the GPU view the mesh matters less than it did.
 
-### Phase 4, all of it
+### Phase 4
 
-- WASM build published to npm, to run with `npx`.
-- Documentation and a gallery of examples.
-- Release 1.0.
+Started on 2026-12-22, with three decisions of the owner that depart from the plan:
+
+- **Native binaries, not WASM.** The server uses threads, sockets and the viewer, which a WASM build would lose or need rewritten. A tag builds `barro` and `barro-mcp` for Windows x64, Linux x64 and macOS (arm64 and x64) and publishes them in a GitHub release; the npm package `barro-mcp` (`npm/`) is a launcher that downloads the binary of the machine, checks it against the checksum it carries and runs it, so `npx -y barro-mcp` still works without installing anything. Linux arm64 has no binary. `planejamento.md` was not changed.
+- **The first release is 0.1.0.** 1.0 waits for the exit criteria still open above (a real print, the shape criterion of phase 3).
+- **`barro-mcp` is the name on npm**; `barro` was taken there. Nothing is published to crates.io: `cargo install --git` works without it.
+
+Checked on Windows against a local stand-in for the release: download, checksum, a tampered binary refused with nothing installed, the command line exporting a model and the server answering `initialize` through the launcher, with nothing but the protocol on standard output.
+
+Still open:
+
+- The release itself: the tag, and the secret `NPM_TOKEN` in the repository, which only the owner can create.
+- The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
+- A gallery of examples beyond the project page, and release 1.0.
+- Modelling from a picture is planned on the branch `reference-image` (`docs/reference-image-plan.md` there), for after this release.
 
 ### The grading page
 

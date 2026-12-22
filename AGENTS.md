@@ -42,6 +42,12 @@ A new operation that moves the surface or stretches space keeps the ray steps sa
 
 A change to the MCP server is also exercised over stdio; `crates/barro-mcp/tests/stdio.rs` talks to the real binary. The server never writes to standard output outside the protocol: messages for people go to standard error.
 
+## Releases
+
+A release is a tag `v<version>`; `.github/workflows/release.yml` does the rest, and the README says how under "Releasing". Never push a tag, publish to npm or create a GitHub release without the owner asking for that version: none of them can be taken back. Before a tag, `version` in `Cargo.toml` and in `npm/package.json` and a section of `CHANGELOG.md` say the same version, and a run of the workflow started by hand has built the four targets.
+
+The launcher in `npm/` writes only to standard error: its standard output is the MCP protocol of the server it starts.
+
 ## Agent evaluation
 
 `eval/run.py` starts paid model sessions: run it only when asked, and say what a round will cost before starting one (about 0.15 to 0.20 USD a session with Sonnet, 0.50 with Opus).
