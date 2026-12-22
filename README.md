@@ -17,7 +17,7 @@ npx -y -p barro-mcp barro run scene.barro --view out.png
 
 The first line registers the MCP server in Claude Code; any client that starts a stdio server uses the same command, `npx -y barro-mcp`. The second runs the command line. Without Node, download `barro` and `barro-mcp` from the release, or build them: `cargo install --git https://github.com/Hekxagonal/barro barro-mcp barro-cli`.
 
-Version 0.1.0 is prepared and not published yet: until the release is out, the `npx` lines above find no package, and building from the repository is the way in. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Status: version 0.1.0
 

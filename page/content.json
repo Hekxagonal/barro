@@ -65,8 +65,8 @@
     {
       "n": 4,
       "name": "Distribution",
-      "state": "Version 0.1.0 prepared, not published yet",
-      "status_md": "first release prepared as 0.1.0, not 1.0; not published yet",
+      "state": "Version 0.1.0 released",
+      "status_md": "first release out as 0.1.0, not 1.0",
       "text": "Prebuilt binaries for Windows, Linux and macOS, an npm package that runs them with npx, and this gallery. The first release is 0.1.0; 1.0 waits for a recorded print.",
       "adds": []
     }

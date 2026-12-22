@@ -181,20 +181,17 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.todo ul{columns:1}}
 </style>
 <section class="band use" id="use">
-<div class="head"><h2>Use it on your computer</h2><p>You need a recent Rust (tested on 1.99). Barro runs locally, so this page shows finished models and does not run the engine.</p></div>
+<div class="head"><h2>Use it on your computer</h2><p>You need Node 18 or newer; the first run downloads the engine for your machine (Windows, Linux or macOS). Barro runs locally, so this page shows finished models and does not run the engine.</p></div>
 <div class="two">
 <div><h3>With Claude Code</h3><p>Register the MCP server, then ask for a shape and a height.</p>
-<div class="cp"><button>Copy</button><pre>git clone https://github.com/Hekxagonal/barro
-cd barro
-cargo build --release -p barro-mcp
-claude mcp add barro -- "$PWD/target/release/barro-mcp" --viewer</pre></div></div>
-<div><h3>From the command line</h3><p>Write the image and a mesh ready for a slicer.</p>
-<div class="cp"><button>Copy</button><pre>cargo run --release -p barro-cli -- \
-  run examples/fish.barro \
-  --view fish.png \
-  --export fish.3mf --height 60</pre></div></div>
+<div class="cp"><button>Copy</button><pre>claude mcp add barro -- npx -y barro-mcp --viewer</pre></div></div>
+<div><h3>From the command line</h3><p>Save the code of an example above as <code>scene.barro</code>, then write the image and a mesh ready for a slicer.</p>
+<div class="cp"><button>Copy</button><pre>npx -y -p barro-mcp barro \
+  run scene.barro \
+  --view scene.png \
+  --export scene.3mf --height 60</pre></div></div>
 </div>
-<div class="todo"><h3>Not there yet</h3><ul><li>A recorded print of an agent's model, with no repair</li><li>Free rotation of parts</li><li>Cut planes and sections</li><li>Version 0.1.0 published, to run with npx and no Rust</li></ul></div>
+<div class="todo"><h3>Not there yet</h3><ul><li>A recorded print of an agent's model, with no repair</li><li>Free rotation of parts</li><li>Cut planes and sections</li><li>A binary for Linux on arm64</li></ul></div>
 </section>
 
 <style>

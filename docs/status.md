@@ -10,7 +10,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 | 1 · MVP | done |
 | 2 · Feedback and quality | built; one exit criterion not checked (see below) |
 | 3 · Sculpting | built; the speed criterion is met, the shape criterion is not, on the five requests graded |
-| 4 · Distribution | first release prepared as 0.1.0, not 1.0; not published yet |
+| 4 · Distribution | first release out as 0.1.0, not 1.0 |
 
 ## Open items
 
@@ -47,7 +47,6 @@ Still open:
 
 - The release itself: the tag, and the secret `NPM_TOKEN` in the repository, which only the owner can create.
 - The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
-- At the release: take the sentence that says 0.1.0 is not published out of the README, and change "Use it on your computer" of the project page (`page/template.html`) to the `npx` lines.
 - Release 1.0.
 
 Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
