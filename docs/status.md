@@ -113,6 +113,18 @@ All eight sessions exported, set the reference once and named the three views as
 - The grades are the highest of any round, but this is a new series with four requests and one session each: it is not compared with the cartoon rounds, and there is no words-only round of the same requests to say how much the picture gave. That pair is the next thing to run if the gain is to be measured.
 - The puppy is the only request at 4 in shape for both models.
 
+The wizard (5), run the same day once the owner approved it, into the same folders; the two sessions ran at the same time and took 15 to 17 minutes each, against 1 to 5 for the others. It cost 1.91 USD (1.16 and 0.75), about twice what was said beforehand. Graded on a page of its own (`eval-runs/grades-reference-2`).
+
+| Model | Evals | Looks | `match` asked | Overlap (front, right, back) | Grades (shape / finish) |
+| --- | --- | --- | --- | --- | --- |
+| Opus 5.6 | 6 of 6 clean | 14 | 2 | 0.93, 0.93, 0.90 | 5 / 5 |
+| Sonnet 5.6 | 13 of 13 clean | 16 | 3 | 0.92, 0.85, 0.89 | 5 / 5 |
+
+- Both set the reference once and named the views as listed. With the wizard the rounds stand at 24 of 25 scripts without error, 5.0 evals and 0.67 USD a session for Opus, and 38 of 40, 8.0 and 0.38 for Sonnet; the ten sessions cost 5.22 USD.
+- Over the five requests the owner's grades are 4.80 / 5.00 for Opus 5.6 and 4.60 / 4.80 for Sonnet 5.6. Opus is never behind on a request; with one session each the difference is small.
+- The owner's comment on the wizards: both came out perfect, the one of Opus the better, and what differs from the picture is only the detail inside the outline. That is what `match` does not measure: the next gain is there, not in the outline.
+- The lower overlap of the wizard, the one sheet that is not symmetrical, did not cost it a grade.
+
 ### Smaller things noticed on the way
 
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
