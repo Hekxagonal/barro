@@ -7,3 +7,5 @@
 *.obj
 /eval-runs
 /page/dist
+# The sheets of eval/requests-reference.txt are part of the test.
+!eval/references/*.png
