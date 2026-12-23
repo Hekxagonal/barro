@@ -1,3 +1,6 @@
+# Asked for as "a baby dragon", 60 mm tall, with the turnaround sheet eval/references/dragon.png
+# (front, right, back), in an evaluation session of Claude Sonnet 5.6.
+# Exactly as the agent left it.
 belly = ellipsoid(at: (0, 1.06, 0.11), size[0.54, 0.62, 0.53])
 chest = ellipsoid(at: (0, 1.55, -0.06), size[0.4, 0.45, 0.32])
 neck = capsule(from: (0, 1.7, -0.08), to: (0, 2.15, -0.03), radius[0.27, 0.27])

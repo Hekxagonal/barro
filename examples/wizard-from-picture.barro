@@ -1,3 +1,6 @@
+# Asked for as "a wizard with a hat, a cape, a satchel and a staff", 60 mm tall, with the turnaround sheet eval/references/wizard.png
+# (front, right, back), in an evaluation session of Claude Opus 5.6.
+# Exactly as the agent left it.
 robe_raw = sweep(spline[(0, 0.2, 0), (0, 0.7, 0.01), (0, 1.2, 0.05), (0, 1.62, 0.04)], radius[0.57, 0.48, 0.38, 0.29])
 robe   = carve(robe_raw, sphere(at: (0, -9.81, 0), r: 10), k: 0.05)
 shoe   = sweep(spline[(0.29, 0.09, -0.13), (0.31, 0.09, 0.08), (0.34, 0.085, 0.2), (0.35, 0.13, 0.29)], radius[0.12, 0.135, 0.105, 0.05])

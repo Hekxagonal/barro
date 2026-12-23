@@ -1,3 +1,6 @@
+# Asked for as "a bear cub", 60 mm tall, with the turnaround sheet eval/references/bear.png
+# (front, right, back), in an evaluation session of Claude Opus 5.6.
+# Exactly as the agent left it.
 skull  = ellipsoid(at: (0, 0.76, -0.003), size[0.246, 0.22, 0.216])
 jowl   = ellipsoid(at: (0, 0.69, -0.005), size[0.249, 0.143, 0.206])
 head   = blend(skull, jowl, k: 0.06)
