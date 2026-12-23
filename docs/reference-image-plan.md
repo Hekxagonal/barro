@@ -1,6 +1,6 @@
 # Plan: modelling from a picture
 
-Status: the four steps of "Order of work" are built on the branch `dev` (2026-12-23); what was built, what differs from this text and what the first trial showed is in [status.md](status.md). Written on 2026-12-18 against commit `da77a6e`; the scope of the first version was decided by the owner the same day (see "The first version"). Code references are by name, not by line. No prototype was made: every number below is a starting point to be tried in "Trying it without paid sessions".
+Status: the four steps of "Order of work" are built and on `main` (2026-12-23). What was built and what differs from this text is in [status.md](status.md#modelling-from-a-picture); what the trial and the first round showed is in [evaluation-log.md](evaluation-log.md#modelling-from-a-picture). Written on 2026-12-18 against commit `da77a6e`; the scope of the first version was decided by the owner the same day (see "The first version"). Code references are by name, not by line. No prototype was made: every number below is a starting point to be tried in "Trying it without paid sessions".
 
 ## What it is for
 

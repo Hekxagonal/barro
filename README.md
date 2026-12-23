@@ -2,7 +2,7 @@
 
 A headless Rust engine that models organic shapes from structure and intent, not from vertices. Whoever models describes parts, radii and smooth junctions; the engine computes the surface. The core is a signed distance field (SDF) with smooth unions, and the mesh only appears at the end.
 
-The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); what is done, what is open and what the evaluation has shown is in [docs/status.md](docs/status.md).
+The focus of v1 is parts for 3D printing, driven by an agent over MCP. The [documentation index](docs/README.md) says where everything is; what is done and what is open is in [docs/status.md](docs/status.md). Barro takes contributions: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
@@ -24,7 +24,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 What exists:
 
 - the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
-- an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
+- an MCP server with the tools `eval`, `view`, `inspect`, `history` and `export`, `reference` to compare the model with pictures of it, and `grade` when it runs with the viewer;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
@@ -198,33 +198,15 @@ What the tests cover, by crate:
 | `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, a grading sheet from the models to the grades sent back, and that the WGSL shader is valid |
 | `barro-mcp` | the tools over stdio against the real binary, `grade` with the viewer and a page that answers |
 
-Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
+How to propose a change is in [CONTRIBUTING.md](CONTRIBUTING.md); the rules for agents working on this repository, and for people too, are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon-2.txt](eval/requests-cartoon-2.txt) is the short cartoon test in use now (`--requests`); [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the one before it. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. [eval/requests-reference.txt](eval/requests-reference.txt) is the test of modelling from a picture: each line has its turnaround sheet in `eval/references/`, which the session finds in its folder, and the report also says what the agent did with it. Every session is a paid model run.
-
-```
-cargo build --release -p barro-mcp -p barro-cli
-python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
-```
-
-`--skill` gives the sessions the skill as extra instructions, `--model opus` changes who models, `--bin <FOLDER>` runs another build of the engine, and `--dry-run` shows the commands without spending anything. Each request gets a folder with the scene, the exported file, the server's log and a picture of the four views, to grade shape side by side between rounds. `eval-runs/` is not versioned: the rounds run so far and what they showed are written down in [docs/status.md](docs/status.md).
-
-The counts say how the agent worked, not how good the shape is. For that a person grades the rounds without knowing which is which:
-
-```
-python eval/grade.py page --out eval-runs/grades-1 --requests eval/requests-cartoon-2.txt eval-runs/<round> eval-runs/<round>
-python eval/grade.py score eval-runs/grades-1
-```
-
-The first command opens the [grading page](#grading-page) on `http://localhost:7781/grade` with every request on it, a row for each: its models in 3D, side by side under letters, in an order that changes with the request. "Send to the agent", once every grade is given, writes `grades.md`; the page keeps what was filled in if it is reloaded. The second one gives the mean of each round. What each grade means is in [eval/rubric.md](eval/rubric.md).
-
-`python eval/grade.py sheet` draws the same comparison as pictures instead, with a `grades.md` to fill in by hand: that is what a model session grades.
+A fixed list of requests is run in fresh, isolated agent sessions that have only the Barro tools. `barro eval-report` counts how they worked, and a person grades the shapes without knowing which round is which. How to run and grade a round is in [eval/README.md](eval/README.md), and every round so far is in [docs/evaluation-log.md](docs/evaluation-log.md). Every session is a paid model run.
 
 #### Rounds compared
 
-The test in use now is five short requests in a cartoon style: a mouse, a rabbit, a fish, a mushroom and an open hand. Two rounds of it, each with two models, one session per request. Every session exported its model. The hand joined in round 2.
+The first cartoon test was five short requests: a mouse, a rabbit, a fish, a mushroom and an open hand. The rounds of the lists in use now are in the [evaluation log](docs/evaluation-log.md). Here are two rounds of that first test, each with two models, one session per request. Every session exported its model. The hand joined in round 2.
 
 | Round | Model | Engine | Scripts without error | Evals per session | USD per session |
 | --- | --- | --- | --- | --- | --- |
@@ -259,7 +241,7 @@ Round 2 has a smoother junction, a junction that can be soft in one place only (
 
 </details>
 
-The earlier rounds, which compared phase 2 and phase 3 of the engine on other requests, are in [docs/status.md](docs/status.md).
+The earlier rounds, which compared phase 2 and phase 3 of the engine on other requests, are in the [evaluation log](docs/evaluation-log.md).
 
 `python eval/compare.py` draws both sheets again from the folders in `eval-runs/`, without running any session (it needs Pillow and the release build of `barro`).
 
@@ -267,7 +249,7 @@ A change to the language is kept only if these numbers do not get worse. Compare
 
 ### Project page
 
-`page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and a push to `main` that changes `page/` publishes it on GitHub Pages. The models, measures and test counts come from the commit named in `source`, in `page/content.json`: newer work shows up only when that line changes. The text is in the same file and in `page/template.html`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
+`page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and a push to `main` that changes `page/` publishes it on GitHub Pages. The models, measures and test counts come from the commit named in `source`, in `page/content.json`: newer work shows up only when that line changes. It has to be a commit of `main`: one of a branch is gone after a squash merge, and the page fails to build. The text is in the same file and in `page/template.html`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
 
 The page also has a critter maker for people who do not program: `page/critter.js` turns a few choices into a Barro script and an STL file, in the browser. After a change to the joins, the primitives or the curve of `sweep`, run `node page/critter_test.mjs target/release/barro`, which compares the critters with the engine.
 
