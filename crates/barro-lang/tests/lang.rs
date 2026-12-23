@@ -439,8 +439,14 @@ rock = sphere(at: (3, 0, 0), r: 1)
 #[test]
 fn the_recipes_of_the_skill_build_without_a_warning() {
     let skill = include_str!("../../../skills/barro/SKILL.md");
-    // Every code block of the skill is a scene: cartoon recipes, then realistic ones.
-    let scripts: Vec<&str> = skill.split("```").skip(1).step_by(2).collect();
+    // Every code block of the skill is a scene: cartoon recipes, then realistic
+    // ones. A block marked `text` is not one: the request for an image model.
+    let scripts: Vec<&str> = skill
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .filter(|block| !block.starts_with("text"))
+        .collect();
     assert_eq!(scripts.len(), 8);
     for script in scripts {
         let m = model(script);

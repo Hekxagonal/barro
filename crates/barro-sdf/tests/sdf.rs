@@ -1165,3 +1165,17 @@ fn the_region_of_a_brush_is_where_its_strokes_are() {
     assert!((region.max - Vec3::new(0.3, 0.1, 1.1)).length() < 1e-5);
     assert!(groove.bounds().size().x > 1.9);
 }
+
+#[test]
+fn the_leading_part_is_the_one_of_the_nearest_shape() {
+    let scene = Program::compile(&Node::blend(
+        Node::sphere(Vec3::new(-0.5, 0.0, 0.0), 0.6, 3),
+        Node::sphere(Vec3::new(0.5, 0.0, 0.0), 0.6, 7),
+        0.4,
+    ));
+    assert_eq!(scene.leading_part(Vec3A::new(-1.1, 0.0, 0.0)), Some(3));
+    assert_eq!(scene.leading_part(Vec3A::new(1.1, 0.0, 0.0)), Some(7));
+    // On the plane between the two either side is right.
+    let middle = scene.leading_part(Vec3A::new(0.0, 0.5, 0.0));
+    assert!(middle == Some(3) || middle == Some(7));
+}

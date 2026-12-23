@@ -9,6 +9,11 @@ the report of `barro eval-report`.
     python eval/run.py --out eval-runs/v0.2 --model sonnet
     python eval/run.py --out eval-runs/v0.2 --only 1-3 --dry-run
 
+A line of the list may carry a reference picture and the true views of its
+figures, `a mouse | references/mouse.png=front,right,back` (the path is taken
+from the folder of the list). The picture is copied into the folder of the
+session and the agent is told its name, not its views.
+
 Every session is a paid model run: `--dry-run` shows the commands instead.
 Build first: `cargo build --release -p barro-mcp -p barro-cli`.
 """
@@ -18,14 +23,15 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TOOLS = ",".join(f"mcp__barro__{t}" for t in ("eval", "view", "inspect", "history", "export"))
+TOOLS = ",".join(f"mcp__barro__{t}" for t in ("eval", "view", "inspect", "history", "export", "reference"))
 PROMPT = (
-    "Model {request} with the Barro tools, to be 3D printed {height} mm tall. "
+    "Model {request} with the Barro tools, to be 3D printed {height} mm tall. {pictures}"
     "Work as the server's instructions say, export it as 3MF when it is ready, "
     "then stop and say in two lines what you made."
 )
@@ -56,6 +62,20 @@ def selection(spec: str | None, count: int) -> list[int]:
     return sorted(i for i in picked if 0 <= i < count)
 
 
+def parse(line: str, folder: pathlib.Path) -> tuple[str, pathlib.Path | None, list[str]]:
+    """A line of the list: the request and, when it has one, its picture and the true views."""
+    request, _, reference = (piece.strip() for piece in line.partition("|"))
+    if not reference:
+        return request, None, []
+    picture, _, views = reference.rpartition("=")
+    if not picture or not views:
+        sys.exit(f"error: `{line}` should end in picture=views, such as references/mouse.png=front,right,back")
+    path = (folder / picture).resolve()
+    if not path.is_file():
+        sys.exit(f"error: the picture of `{request}` is not at {path}")
+    return request, path, [view.strip() for view in views.split(",")]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", required=True, type=pathlib.Path, help="folder for this round, one subfolder per request")
@@ -81,12 +101,13 @@ def main() -> int:
     folders = []
 
     for i in selection(args.only, len(requests)):
-        request = requests[i]
+        request, picture, views = parse(requests[i], args.requests.resolve().parent)
         folder = out / f"{i + 1:02d}-{re.sub(r'[^a-z0-9]+', '-', request.lower()).strip('-')[:40]}"
         folders.append(folder)
         config = {"mcpServers": {"barro": {"command": str(server), "args": ["--out-dir", str(folder)]}}}
         command = [
-            "claude", "-p", PROMPT.format(request=request, height=args.height),
+            "claude", "-p", PROMPT.format(request=request, height=args.height,
+                                          pictures=f"Pictures of it are in {picture.name}. " if picture else ""),
             "--model", args.model,
             "--mcp-config", json.dumps(config),
             *ISOLATION,
@@ -105,6 +126,11 @@ def main() -> int:
             print(f"[{i + 1}] {request}: already run, skipped")
             continue
         folder.mkdir(parents=True, exist_ok=True)
+        if picture:
+            # In the output folder of the server, where a relative path is looked for first; the
+            # true views are for the report, in a file the session has no tool to read.
+            shutil.copy(picture, folder / picture.name)
+            (folder / "reference.json").write_text(json.dumps({"file": picture.name, "views": views}), encoding="utf-8")
         print(f"[{i + 1}] {request} ...", flush=True)
         # Run from an empty folder: the session has no business in this repository.
         with tempfile.TemporaryDirectory(prefix="barro-eval-") as empty:
@@ -117,6 +143,12 @@ def main() -> int:
             # One picture per request, to grade shape and smoothness side by side.
             subprocess.run([str(cli), "run", str(scene), "--view", str(folder / "view.png"), "--size", "384"],
                            capture_output=True)
+            if picture:
+                # The final model over the true views, for a person to look at.
+                done = subprocess.run([str(cli), "run", str(scene), "--reference", f"{folder / picture.name}={','.join(views)}",
+                                       "--view", str(folder / "match.png"), "--mode", "match"],
+                                      capture_output=True, text=True, encoding="utf-8")
+                (folder / "match.txt").write_text(done.stdout + done.stderr, encoding="utf-8")
 
     if args.dry_run or not folders:
         return 0

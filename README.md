@@ -37,7 +37,7 @@ These three were modelled by Claude Sonnet 5.6 (the dragon and the octopus) and 
 
 ![A sitting dragon with its wings half open, a wizard with a hat and a staff and an octopus, in clay](docs/img/cartoons.png)
 
-The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
+The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and four scenes modelled from a sheet of pictures (a [wizard](examples/wizard-from-picture.barro), a bear cub, a puppy and two dragons), and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and release 1.0. The full list is in [docs/status.md](docs/status.md).
 
@@ -99,6 +99,7 @@ The server carries the language reference in its instructions and in the descrip
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+- `reference` takes pictures of what the model should be: a sheet of 3D renders of one object from the front, a side and the back, on a plain background, as a PNG or JPEG file on the machine of the server. Called with the file alone it shows the figures it found and the check the agent has to make; called again with `checked: true` and the view of each figure it sets them and returns their proportions. With three or four views set, `view` with `mode: "match"` lays the outline of the model over each one and lists where they differ, by height and by part.
 - `grade`, only with `--viewer`, asks the person to grade models: it takes up to 48 models (a name, an optional `group` and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 
 ### Requirements
@@ -107,7 +108,7 @@ Barro is made for agents that have access to the computer where the server runs.
 
 ### Skill
 
-[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. Its section "From a picture" says how to model from a turnaround sheet with `reference`, and what to ask an image model for when the person has no such sheet. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 
@@ -130,6 +131,15 @@ cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --ex
 ```
 
 The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
+
+To compare a model with a picture of what it should be, a sheet of 3D renders of one object from the front, a side and the back on a plain background:
+
+```
+cargo run --release -p barro-cli -- reference sheet.png --out figures.png
+cargo run --release -p barro-cli -- run scene.barro --reference sheet.png=front,right,back --view match.png --mode match
+```
+
+The first command shows the figures it found, numbered; with `--views front,right,back` it prints their proportions instead. The second lays the outline of the model over each view (grey where they agree, red where the model lacks clay, blue where it has too much) and lists where they differ most, by height and by part. `right` is the view where the figure faces the left of the picture. `--turnaround sheet.png` draws such a sheet of the model itself. The MCP server does the same with `reference` and `view`.
 
 ## The language
 
@@ -192,7 +202,7 @@ Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon-2.txt](eval/requests-cartoon-2.txt) is the short cartoon test in use now (`--requests`); [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the one before it. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon-2.txt](eval/requests-cartoon-2.txt) is the short cartoon test in use now (`--requests`); [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the one before it. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. [eval/requests-reference.txt](eval/requests-reference.txt) is the test of modelling from a picture: each line has its turnaround sheet in `eval/references/`, which the session finds in its folder, and the report also says what the agent did with it. Every session is a paid model run.
 
 ```
 cargo build --release -p barro-mcp -p barro-cli

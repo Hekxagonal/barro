@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-18; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-23; update it when a phase moves.
 
 ## Phases
 
@@ -52,7 +52,7 @@ Still open:
 Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
 
 Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
-- Modelling from a picture is planned on the branch `reference-image` (`docs/reference-image-plan.md` there), for after this release.
+- Modelling from a picture is being built on the branch `dev` (see "Modelling from a picture" below), for after this release.
 
 ### The grading page
 
@@ -64,6 +64,68 @@ Asked for by the person on 2026-12-18, outside the phases of the plan: a way for
 - Checked in a browser with WebGPU on the wizard, the octopus and the turtle, through the real binary over stdio: both surfaces, clay, parts and silhouette, turning together, grades with a half, a note, and the answer arriving at the client.
 - From 2026-12-18 the person grades the rounds on this page: `python eval/grade.py page` drives the server over stdio, puts every request on one sheet, a row for each with its models under shuffled letters, and writes the `grades.md` that `score` reads when the person sends with every grade given. For that, also on 2026-12-18, a model got a `group`: models of one group share a row under its heading, a name only has to be new within its group, the limit went from 12 to 48 models, and the page draws only the models on screen. A model session still grades the pictures of `sheet`.
 - Not done: the tool itself does not shuffle or hide names (the script does it), and `barro` itself has no command that opens the page.
+
+### Modelling from a picture: built, one round run
+
+The plan is in [reference-image-plan.md](reference-image-plan.md). On the branch `dev`, from 2026-12-23:
+
+- **Built (step 1 of "Order of work"):** `barro-render/src/outline.rs` cuts a sheet into its figures, reads their proportions, finds where the outlines agree most with the model, lists the bands that differ with the part to name, and draws the three images; `View::Back` and `View::Left`; `Program::leading_part`; in the CLI `barro reference <picture>` (the look, and the set with `--views`), `barro run --reference sheet.png=front,right,back --view out.png --mode match` and `barro run --turnaround sheet.png`. The eleven tests of the plan pass, with two more.
+- **Built (step 2):** the tool `reference` of the MCP server (look, set, what is set, clear), `mode: "match"` of `view`, one sentence in `INTRO`, and a test over stdio. The server reads a picture from any path on its machine, as `grade` reads scenes, PNG or JPEG up to 20 MB: the choice the plan left open, taken on 2026-12-23 because it is the rule that already exists; `--reference-dir` was not added. The picture of the look is sent at 1024 pixels at most.
+- **Built (step 3):** the section "From a picture" of `skills/barro/SKILL.md`, written on 2026-12-23 after the owner saw the trial below and said to go on: the check, the set, the first masses from the numbers, `match` and when to stop, with the request for an image model, what to keep in it and what to adapt. Its numbers (0.99 for a model against its own sheet, 0.6 to 0.7 for another figure of the same kind) are the ones of the trial.
+- **Built (step 4):** `eval/requests-reference.txt` with the five sheets of the trial in `eval/references/` (the wizard, 5, is optional); `eval/run.py` reads `request | picture=views`, copies the picture into the folder of the session, tells the agent its name and not its views, allows `reference`, and leaves `match.png` and `match.txt` of the final model; `barro eval-report` counts sets, whether the views were named as listed, the calls of `match` and the overlap of the model left. Not done from the plan: the list has no sheet that should not pass, the words-only pair has no list of its own, and the grading page does not show the reference next to the models.
+- **Different from the plan:** a picture is read at 2048 pixels on its longer side, not 1024, so that a model against its own turnaround reaches 0.99; a large shape is always a figure of its own and only small shapes are grouped by column, because on a real sheet the tail of one figure reached under the wing of the next; the coarse search is followed by a finer one on the full images; the look and the set have a command of their own, `barro reference`, since they need no scene.
+
+The trial on real sheets (step 2 of "Trying it without paid sessions"), with five sheets the owner made from the requests of 2026-12-22, written without a picture attached: a bear, a rabbit, a baby dragon, a puppy on four legs and a wizard with a staff, a cape and a satchel. One sheet each, 1376 x 768, from one image model.
+
+| | bear | rabbit | dragon | puppy | wizard |
+| --- | --- | --- | --- | --- | --- |
+| plain background, no shadow, no text | yes | yes | yes | yes | yes |
+| cut into 3 figures | yes | yes | yes, after the change to grouping | yes | yes |
+| front and back after mirroring | 0.99 | 0.98 | 0.99 | 0.99 | 0.94 |
+| a figure more than 10% off in height | no | no | no | no | no |
+
+- The views of a generated sheet agreed far better than "Open risks" feared, on these five. The wizard is the lowest because of the staff and the satchel, which is the asymmetry the request asked for.
+- Known answer: the mouse of `examples/` against its own turnaround gives 0.99 in the four views and no line. Against the example scenes of another shape (the dragon and the wizard of `examples/` over the sheets of the trial) the overlaps are 0.57 to 0.71 and the five lines of each view name wings, tail, brim and staff where a person would.
+- `--mode match` takes about as long as `--mode silhouette` on the same scene (3 s for the mouse, 12 s for the wizard of 39 parts, on 4 slow cores): it draws each view twice at 512 pixels, once to place the reference and once in the frame that holds both.
+- Not tried yet: sheets from a picture of the user's (these came from words alone), a kept pose, an object, sheets that should not pass, the check by an agent, and modelling one sheet by hand from the text of `match` alone. No threshold was changed by the trial; `POOR` (0.90) was not reached by any sheet.
+
+#### The first round with pictures, 2026-12-23
+
+`--requests eval/requests-reference.txt --only 1-4`, with the skill, 60 mm, one session a request; the wizard (5) was left for later by the owner. Folders `reference-opus56` and `reference-sonnet56`; the two rounds ran at the same time, so the minutes may be a little high. No client log has a line with `truncated`. The round cost 3.31 USD (2.18 and 1.13).
+
+| Round | Model | Scripts without error | Evals per session | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `reference-opus56` | Opus 5.6 | 18 of 19 | 4.8 | 8149 | 0.55 |
+| `reference-sonnet56` | Sonnet 5.6 | 25 of 27 | 6.8 | 8672 | 0.28 |
+
+All eight sessions exported, set the reference once and named the three views as listed. `match` was asked 2 to 6 times a session by Opus and 2 or 3 times by Sonnet. Overlap of the model left with the true views (front, right, back), and the grades of the owner on the grading page (`eval-runs/grades-reference-1`, shape / finish, `eval/rubric.md`, no notes written):
+
+| Request | Opus 5.6 overlap | Opus 5.6 grades | Sonnet 5.6 overlap | Sonnet 5.6 grades |
+| --- | --- | --- | --- | --- |
+| a bear cub | 0.97, 0.97, 0.97 | 5 / 5 | 0.95, 0.96, 0.95 | 5 / 4 |
+| a rabbit | 0.96, 0.96, 0.96 | 5 / 5 | 0.93, 0.92, 0.93 | 4 / 5 |
+| a baby dragon | 0.95, 0.94, 0.95 | 5 / 5 | 0.94, 0.93, 0.94 | 5 / 5 |
+| a puppy standing on four legs | 0.96, 0.97, 0.96 | 4 / 5 | 0.94, 0.93, 0.94 | 4 / 5 |
+| mean | | 4.75 / 5.00 | | 4.50 / 4.75 |
+
+- Agents made the check and named the views right on every sheet; but every sheet of the list should pass, so this says nothing yet about a sheet that should not.
+- Every model ends between 0.92 and 0.97 of overlap, far from the 0.6 to 0.7 of another figure of the same kind: the agents did follow the outline.
+- The grades are the highest of any round, but this is a new series with four requests and one session each: it is not compared with the cartoon rounds, and there is no words-only round of the same requests to say how much the picture gave. That pair is the next thing to run if the gain is to be measured.
+- The puppy is the only request at 4 in shape for both models.
+
+The wizard (5), run the same day once the owner approved it, into the same folders; the two sessions ran at the same time and took 15 to 17 minutes each, against 1 to 5 for the others. It cost 1.91 USD (1.16 and 0.75), about twice what was said beforehand. Graded on a page of its own (`eval-runs/grades-reference-2`).
+
+| Model | Evals | Looks | `match` asked | Overlap (front, right, back) | Grades (shape / finish) |
+| --- | --- | --- | --- | --- | --- |
+| Opus 5.6 | 6 of 6 clean | 14 | 2 | 0.93, 0.93, 0.90 | 5 / 5 |
+| Sonnet 5.6 | 13 of 13 clean | 16 | 3 | 0.92, 0.85, 0.89 | 5 / 5 |
+
+- Both set the reference once and named the views as listed. With the wizard the rounds stand at 24 of 25 scripts without error, 5.0 evals and 0.67 USD a session for Opus, and 38 of 40, 8.0 and 0.38 for Sonnet; the ten sessions cost 5.22 USD.
+- Over the five requests the owner's grades are 4.80 / 5.00 for Opus 5.6 and 4.60 / 4.80 for Sonnet 5.6. Opus is never behind on a request; with one session each the difference is small.
+- The project page shows four scenes of this round, chosen by the owner and kept in `examples/` as `*-from-picture.barro`: the wizard, the bear cub and the puppy of Opus 5.6 and the baby dragon of Sonnet 5.6. The wizard is the model at the top of the page, and a section of its own sets two dragons side by side: the one of the cartoon series, asked for in one long sentence, and the sitting dragon below, asked for in the same sentence with a sheet.
+- The sitting dragon (request 6), added the same day so that the page compares like with like: the sentence of the dragon of the cartoon series, with a sheet the owner generated for it. One session each, 1.76 USD (Opus 1.21, Sonnet 0.55); both set the reference once, named the views as listed and asked `match` 4 times. Overlap (front, right, back): Opus 5.6 0.94, 0.89, 0.94; Sonnet 5.6 0.89, 0.87, 0.89. The owner chose the one of Opus for the page without knowing which was which; no grades were sent. The tail of the sheet curls on the side opposite to the one asked of the image model, the same in the three views. The words-only dragon of the page is of Sonnet 5.6, so that pair also differs in the model.
+- The owner's comment on the wizards: both came out perfect, the one of Opus the better, and what differs from the picture is only the detail inside the outline. That is what `match` does not measure: the next gain is there, not in the outline.
+- The lower overlap of the wizard, the one sheet that is not symmetrical, did not cost it a grade.
 
 ### Smaller things noticed on the way
 
