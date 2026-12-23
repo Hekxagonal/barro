@@ -8,8 +8,8 @@ that line changes, so something half done never shows up by accident.
 
 Read from that commit on every run: the examples (each .barro in
 examples/), the 3D models, the measures and warnings of inspect, the test
-counts, the mesh size, the cartoon recipes of the skill, the images of the
-evaluation rounds and the commits.
+counts, the mesh size, the cartoon recipes of the skill, the turnaround sheet
+of the section on pictures, the images of the evaluation rounds and the commits.
 
 Text written by hand lives in content.json. If the state of a phase changes in
 docs/status.md, the script says so, and that file needs a review.
@@ -24,8 +24,10 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ORDER = ["dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
+ORDER = ["wizard-from-picture", "bear-from-picture", "puppy-from-picture", "dragon-from-picture",
+         "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
          "fish", "mushroom", "two-spheres", "figure"]
+COVER = "wizard-from-picture"   # the model at the top of the page
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
 HEIGHT = 60         # mm
 
@@ -154,6 +156,15 @@ def main():
         mesh = {"label": "Now", "triangles": struct.unpack("<I", stl.read_bytes()[80:84])[0],
                 "mb": round(stl.stat().st_size / 1e6, 1)}
         status = (src / "docs/status.md").read_text("utf-8")
+        # The turnaround sheet of the section on pictures, and its two models.
+        picture = content["picture"]
+        sheet = Image.open(src / picture["sheet"]).convert("RGB")
+        sheet.thumbnail((1376, 1376))
+        sheet.save(out / "img/sheet.jpg", quality=86)
+        picture["size"] = list(sheet.size)
+        for name in [COVER] + [side["model"] for side in picture["sides"]]:
+            if name not in meshes:
+                sys.exit(f"examples/{name}.barro is missing at {source}; the page needs it")
         sheets = [Image.open(src / f"docs/img/eval-{name}.png").convert("RGB") for name in ("engines", "models")]
 
     # Tests at the end of each phase and at the source commit.
@@ -191,7 +202,7 @@ def main():
 
     log = run("git", "log", "--format=%h\t%ad\t%s", "--date=format:%b %d, %Y", source, cwd=repo).strip().split("\n")
     commits = [dict(zip(("h", "d", "s"), line.split("\t", 2))) for line in log]
-    data = {**content, "examples": examples, "commits": commits[:40], "tests": tests(source),
+    data = {**content, "cover": COVER, "examples": examples, "commits": commits[:40], "tests": tests(source),
             "mesh": content["mesh"] + [mesh]}
 
     page = (HERE / "template.html").read_text("utf-8")

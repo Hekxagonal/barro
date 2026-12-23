@@ -122,6 +122,7 @@ The wizard (5), run the same day once the owner approved it, into the same folde
 
 - Both set the reference once and named the views as listed. With the wizard the rounds stand at 24 of 25 scripts without error, 5.0 evals and 0.67 USD a session for Opus, and 38 of 40, 8.0 and 0.38 for Sonnet; the ten sessions cost 5.22 USD.
 - Over the five requests the owner's grades are 4.80 / 5.00 for Opus 5.6 and 4.60 / 4.80 for Sonnet 5.6. Opus is never behind on a request; with one session each the difference is small.
+- The project page shows four scenes of this round, chosen by the owner and kept in `examples/` as `*-from-picture.barro`: the wizard, the bear cub and the puppy of Opus 5.6 and the baby dragon of Sonnet 5.6. The wizard is the model at the top of the page, and a section of its own sets the baby dragon and its sheet beside the dragon of the cartoon series, which was asked for in one long sentence.
 - The owner's comment on the wizards: both came out perfect, the one of Opus the better, and what differs from the picture is only the detail inside the outline. That is what `match` does not measure: the next gain is there, not in the outline.
 - The lower overlap of the wizard, the one sheet that is not symmetrical, did not cost it a grade.
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Barro shape engine</title>
-<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. It shows cartoon figures and 3D examples to turn with their code beside them, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: project showcase, SDF modelling, MCP server.">
+<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. It shows cartoon figures and 3D examples to turn with their code beside them, a dragon asked for in words beside one modelled from a picture, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: project showcase, SDF modelling, MCP server.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;800&family=Figtree:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -50,12 +50,12 @@ button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:
 @media(max-width:640px){.cover{grid-template-columns:minmax(0,1fr)}.cover canvas{order:-1;height:270px}.open nav{gap:0 18px}.open nav a:first-child{width:100%}}
 </style>
 <header class="open">
-<nav aria-label="Sections"><a href="#top">Barro</a><a href="#cartoon">Cartoon</a><a href="#examples">Examples</a><a href="#evolution">Evolution</a><a href="#use">Use it</a><a href="#update">Updates</a></nav>
+<nav aria-label="Sections"><a href="#top">Barro</a><a href="#picture">From a picture</a><a href="#cartoon">Cartoon</a><a href="#examples">Examples</a><a href="#evolution">Evolution</a><a href="#use">Use it</a><a href="#update">Updates</a></nav>
 <div class="cover" id="top">
 <div><h1>Describe the parts. The engine makes the surface.</h1>
-<p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex. Unless you ask for realism, you get a cartoon.</p>
+<p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex. Say it in words, or show a picture of it from three sides. Unless you ask for realism, you get a cartoon.</p>
 <div class="row"><a href="https://github.com/Hekxagonal/barro">View on GitHub</a><a href="#examples">Turn the examples</a></div></div>
-<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay dragon sitting upright with its wings half open, modelled with Barro. Drag or use the arrow keys to turn it."></canvas>
+<canvas id="c-cover" tabindex="0" role="img" aria-label="A clay wizard with a pointed hat, a cape, a satchel and a staff, modelled with Barro from a picture. Drag or use the arrow keys to turn it."></canvas>
 </div>
 </header>
 
@@ -75,6 +75,28 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 <label for="dist"><span>Distance between centers = <output id="dist-v" for="dist">0.87</output></span><input id="dist" type="range" min="0.5" max="1.5" step="0.01" value="0.87"></label>
 <pre id="k-code"></pre></div>
 </div>
+</section>
+
+<style>
+.pic .sheet{margin:0 0 clamp(22px,3vw,36px)}
+.pic .sheet img{display:block;width:100%;height:auto;border-radius:18px;border:1px solid var(--line);background:#fff}
+.pic figcaption{margin-top:10px}
+.pic .side{display:grid;gap:12px;align-content:start}
+.pic canvas{height:clamp(280px,36vw,440px);background:var(--terra)}
+.pic blockquote{margin:0;padding:12px 16px;border-left:6px solid var(--terra);background:var(--panel);border-radius:0 14px 14px 0;font-weight:600}
+.pic .cycle{grid-template-columns:repeat(3,minmax(0,1fr));margin:clamp(28px,4vw,44px) 0 0}
+@media(max-width:720px){.pic .cycle{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band pic" id="picture">
+<div class="head"><h2>Two ways to ask for a dragon</h2><p>Words say what a thing has. They are poor at saying how big its head is, or how far its wings open. So Barro's agent can also be given pictures: one sheet with the same figure seen from the front, the right and the back. Both dragons below were modelled by the same Claude model. One had a long sentence, the other three words and the sheet.</p></div>
+<figure class="sheet"><img id="pic-sheet" src="img/sheet.jpg" alt="Three pictures of the same cartoon baby dragon on a plain background: from the front, from its right side and from the back."><figcaption class="note">The sheet the agent was given. It came from an image model, asked for the same figure in three views on a plain background.</figcaption></figure>
+<div class="two" id="pic-sides"></div>
+<ol class="cycle">
+<li><h3>1. The engine cuts the sheet</h3><p>The <code>reference</code> tool finds each figure on the sheet and returns them numbered. The agent says which view each one is, and checks that they show the same thing.</p></li>
+<li><h3>2. The agent models as usual</h3><p>Parts and junctions, in the same language. The pictures say where each part goes and how large it is.</p></li>
+<li><h3>3. The outlines are compared</h3><p><code>view</code> with <code>mode: "match"</code> lays the model over each picture and names the parts that stick out or fall short. An overlap of 1 is the same outline.</p></li>
+</ol>
+<p class="note" style="margin-top:22px">The two requests are not the same dragon, so this shows two ways of asking, not which one gives the better model. Only the outline is compared: what lies inside it, such as eyes and scales, the agent still reads from the picture by eye.</p>
 </section>
 
 <style>
@@ -112,7 +134,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 .ex ul{margin:0;padding-left:20px}
 </style>
 <section class="band ex" id="examples">
-<div class="head"><h2>Examples straight from the engine</h2><p>The first six are what Claude Opus and Claude Sonnet made from a request of a few words, or a sentence for the dragon, as they left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
+<div class="head"><h2>Examples straight from the engine</h2><p>The first four were modelled from a sheet of pictures and a few words; the wizard at the top of the page is the first of them. The next six came from words alone: a few of them, or a sentence for the dragon. All ten are as Claude Opus and Claude Sonnet left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
 <div class="row" id="ex-tabs" style="margin-bottom:22px"></div>
 <div class="two">
 <div class="stage"><canvas id="c-ex" tabindex="0" role="img"></canvas>
@@ -313,8 +335,12 @@ $('sc-c').innerHTML=paint(i?S[i].adds:D.sculpt.base.join('\n'));if(M)critter.sho
 buttons('sc-b',S.map(s=>s.name),step);
 const T=D.cartoon.recipes,cartoon=i=>{toonAt=i;press('toon-b',i);$('toon-n').textContent=T[i].note;$('toon-c').innerHTML=paint(T[i].code);$('toon-c').scrollTop=0;$('c-toon')?.setAttribute('aria-label',T[i].title+' in 3D. Drag or use the arrow keys to turn it.');if(M)toon.show(M['recipe'+i])};
 buttons('toon-b',T.map(t=>t.title),cartoon);
+/* The same subject asked for in words and shown in a picture. */
+$('pic-sheet').width=D.picture.size[0];$('pic-sheet').height=D.picture.size[1];
+$('pic-sides').innerHTML=D.picture.sides.map((s,i)=>`<div class="side"><canvas id="c-pic${i}" tabindex="0" role="img" aria-label="${esc(s.title)}: a dragon in 3D. Drag or use the arrow keys to turn it."></canvas><h3>${esc(s.title)}</h3><blockquote>${esc(s.request)}</blockquote><p>${esc(s.note)}</p><p class="note">Modelled by ${esc(s.model_by)}. The code is in the <a href="#examples">examples</a>.</p></div>`).join('');
+const sides=D.picture.sides.map((s,i)=>Stage($('c-pic'+i),{yaw:-.6,pitch:.16})),pictures=()=>D.picture.sides.forEach((s,i)=>sides[i].show(M[s.model]));
 example(exAt);step(stepAt);cartoon(toonAt);
-fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M.dragon);example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
+fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M[D.cover]);pictures();example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
 }
 </script>
 </body>

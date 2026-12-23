@@ -1,5 +1,5 @@
 {
-  "source": "5a89297",
+  "source": "05664b3",
   "cartoon": {
     "recipes": [
       {"title": "Bear cub", "model": "cub", "note": "A sitting animal. The eyes are tall domes, and the smile is a crease drawn along a curve on the snout."},
@@ -8,10 +8,14 @@
     ]
   },
   "examples": {
+    "wizard-from-picture": {"title": "Wizard, from a picture", "note": "Asked for as \"a wizard with a hat, a cape, a satchel and a staff\", with a sheet of three views beside the words, and modelled by Claude Opus 5.6. The staff and the satchel sit on one side only, as on the sheet. Its outline covers 0.90 to 0.93 of the pictures."},
+    "bear-from-picture": {"title": "Bear cub, from a picture", "note": "Asked for as \"a bear cub\" with a sheet of three views, and modelled by Claude Opus 5.6 in 26 lines. Its outline covers 0.97 of each picture."},
+    "puppy-from-picture": {"title": "Puppy, from a picture", "note": "Asked for as \"a puppy standing on four legs\" with a sheet of three views, and modelled by Claude Opus 5.6. Its outline covers 0.96 to 0.97 of the pictures."},
+    "dragon-from-picture": {"title": "Baby dragon, from a picture", "note": "Asked for as \"a baby dragon\" with a sheet of three views, and modelled by Claude Sonnet 5.6. Its outline covers 0.93 to 0.94 of the pictures."},
     "wizard": {"title": "Wizard", "note": "Asked for as \"a wizard with a hat and a staff\" and modelled by Claude Opus 5.6. The beard is a sweep with creases drawn down it, and the hat has a band and a buckle."},
     "octopus": {"title": "Octopus", "note": "Asked for as \"an octopus\" and modelled by Claude Sonnet 5.6. The arms are sweeps mirrored to the other side, and the suckers are carved into them."},
     "turtle": {"title": "Turtle", "note": "Asked for as \"a turtle\" and modelled by Claude Opus 5.5. The pattern of the shell is one crease around the top and straight ones down the sides, some of them on both sides at once."},
-    "dragon": {"title": "Dragon", "note": "Asked for with every feature spelled out, sitting upright with its wings half open, and modelled by Claude Sonnet 5.6. Each wing is a bone, fingers and a membrane, made once and mirrored."},
+    "dragon": {"title": "Dragon, from words", "note": "Asked for with every feature spelled out, sitting upright with its wings half open, and modelled by Claude Sonnet 5.6. Each wing is a bone, fingers and a membrane, made once and mirrored."},
     "mud-monster": {"title": "Mud monster", "note": "Asked for as \"a mud monster\" and modelled by Claude Opus 5.6. The drips are sweeps that join the body wide at the top and tight at the tip, and noise roughens the surface."},
     "mouse": {"title": "Mouse", "note": "Asked for as \"a mouse\" and modelled by Claude Opus 5.5. The request that ties the old list of tests to the new one."},
     "fish": {
@@ -24,6 +28,13 @@
     },
     "two-spheres": {"title": "Two spheres", "note": "The engine's first test: fuse two spheres with no artifacts at the junction."},
     "figure": {"title": "Figure", "note": "Only the shapes of phase 0: spheres, ellipsoids and blend."}
+  },
+  "picture": {
+    "sheet": "eval/references/dragon.png",
+    "sides": [
+      {"model": "dragon", "title": "Described in words", "model_by": "Claude Sonnet 5.6", "request": "a dragon sitting upright with its wings half open, two horns curving back, a row of spikes down the neck and tail, the tail curled around its feet, and a closed mouth with two nostrils", "note": "Every feature had to be put in the sentence. The agent chose the proportions, and the only way to change one is another sentence."},
+      {"model": "dragon-from-picture", "title": "Shown in a picture", "model_by": "Claude Sonnet 5.6", "request": "a baby dragon", "note": "Three words and the sheet above. The proportions, the pose and the size of the wings come from the pictures, and the outline of the model covers 0.93 to 0.94 of them."}
+    ]
   },
   "phases": [
     {

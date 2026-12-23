@@ -37,7 +37,7 @@ These three were modelled by Claude Sonnet 5.6 (the dragon and the octopus) and 
 
 ![A sitting dragon with its wings half open, a wizard with a hat and a staff and an octopus, in clay](docs/img/cartoons.png)
 
-The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
+The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and four scenes modelled from a sheet of pictures (a [wizard](examples/wizard-from-picture.barro), a bear cub, a puppy and a baby dragon), and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and release 1.0. The full list is in [docs/status.md](docs/status.md).
 
