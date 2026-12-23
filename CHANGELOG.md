@@ -2,6 +2,11 @@
 
 What changed for someone who uses Barro, newest first. The engine is below 1.0: the language and the tools may still change between versions.
 
+## Unreleased
+
+- **Modelling from a picture.** The tool `reference` takes a sheet of 3D renders of one object from the front, a side and the back (PNG or JPEG), cuts it into its views and gives their proportions; `view` with `mode: "match"` lays the outline of the model over each view and lists where they differ, by height and by part. On the command line: `barro reference`, `barro run --reference ... --mode match` and `--turnaround`, which draws such a sheet of a model.
+- **The skill** has a section on working from a picture and on what to ask an image model for.
+
 ## 0.1.0
 
 The first release.
