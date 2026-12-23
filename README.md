@@ -108,7 +108,7 @@ Barro is made for agents that have access to the computer where the server runs.
 
 ### Skill
 
-[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. Its section "From a picture" says how to model from a turnaround sheet with `reference`, and what to ask an image model for when the person has no such sheet. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 

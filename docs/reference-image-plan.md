@@ -1,6 +1,6 @@
 # Plan: modelling from a picture
 
-Status: steps 1 and 2 of "Order of work" are built on the branch `dev` (2026-12-23); what was built, what differs from this text and what the first trial showed is in [status.md](status.md). Steps 3 and 4 are not started. Written on 2026-12-18 against commit `da77a6e`; the scope of the first version was decided by the owner the same day (see "The first version"). Code references are by name, not by line. No prototype was made: every number below is a starting point to be tried in "Trying it without paid sessions".
+Status: steps 1 to 3 of "Order of work" are built on the branch `dev` (2026-12-23); what was built, what differs from this text and what the first trial showed is in [status.md](status.md). Step 4 is not started. Written on 2026-12-18 against commit `da77a6e`; the scope of the first version was decided by the owner the same day (see "The first version"). Code references are by name, not by line. No prototype was made: every number below is a starting point to be tried in "Trying it without paid sessions".
 
 ## What it is for
 
