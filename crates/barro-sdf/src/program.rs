@@ -459,6 +459,12 @@ impl Program {
         Sample { distance, part }
     }
 
+    /// The part with the largest share at `p`: the one whose colour leads
+    /// what [`Program::mix`] gives there. `None` for an empty program.
+    pub fn leading_part(&self, p: Vec3A) -> Option<PartId> {
+        (!self.is_empty()).then(|| self.sample(p).part)
+    }
+
     /// Blends one value per part (a colour, say) the same way the surface is
     /// blended at `p`: inside a fillet the values of both sides mix smoothly,
     /// away from it the value is the one of the closest part.

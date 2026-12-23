@@ -7,6 +7,9 @@ use barro_sdf::{Aabb, PartId, Program, Vec3A};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 
+pub mod outline;
+pub use outline::render_turnaround;
+
 /// Where the camera stands. The model's front is +Z and up is +Y.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -18,6 +21,11 @@ pub enum View {
     ThreeQuarter,
     /// From +Y: X to the right, the front of the model at the bottom.
     Top,
+    /// From -Z: the mirror image of the front. Not part of the grid.
+    Back,
+    /// From -X: the mirror image of the side, the front of the model points
+    /// to the right of the image. Not part of the grid.
+    Left,
 }
 
 impl View {
@@ -30,6 +38,8 @@ impl View {
             View::Front => (Vec3A::NEG_Z, Vec3A::Y),
             View::Side => (Vec3A::NEG_X, Vec3A::Y),
             View::Top => (Vec3A::NEG_Y, Vec3A::NEG_Z),
+            View::Back => (Vec3A::Z, Vec3A::Y),
+            View::Left => (Vec3A::X, Vec3A::Y),
             View::ThreeQuarter => {
                 let dir = -Vec3A::new(0.62, 0.45, 1.0).normalize();
                 let right = dir.cross(Vec3A::Y).normalize();

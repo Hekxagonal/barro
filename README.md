@@ -131,6 +131,15 @@ cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --ex
 
 The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
 
+To compare a model with a picture of what it should be, a sheet of 3D renders of one object from the front, a side and the back on a plain background:
+
+```
+cargo run --release -p barro-cli -- reference sheet.png --out figures.png
+cargo run --release -p barro-cli -- run scene.barro --reference sheet.png=front,right,back --view match.png --mode match
+```
+
+The first command shows the figures it found, numbered; with `--views front,right,back` it prints their proportions instead. The second lays the outline of the model over each view (grey where they agree, red where the model lacks clay, blue where it has too much) and lists where they differ most, by height and by part. `right` is the view where the figure faces the left of the picture. `--turnaround sheet.png` draws such a sheet of the model itself. The MCP server does not have this yet.
+
 ## The language
 
 ```

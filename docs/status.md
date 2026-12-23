@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-18; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-23; update it when a phase moves.
 
 ## Phases
 
@@ -52,7 +52,7 @@ Still open:
 Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
 
 Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
-- Modelling from a picture is planned on the branch `reference-image` (`docs/reference-image-plan.md` there), for after this release.
+- Modelling from a picture is being built on the branch `dev` (see "Modelling from a picture" below), for after this release.
 
 ### The grading page
 
@@ -65,9 +65,27 @@ Asked for by the person on 2026-12-18, outside the phases of the plan: a way for
 - From 2026-12-18 the person grades the rounds on this page: `python eval/grade.py page` drives the server over stdio, puts every request on one sheet, a row for each with its models under shuffled letters, and writes the `grades.md` that `score` reads when the person sends with every grade given. For that, also on 2026-12-18, a model got a `group`: models of one group share a row under its heading, a name only has to be new within its group, the limit went from 12 to 48 models, and the page draws only the models on screen. A model session still grades the pictures of `sheet`.
 - Not done: the tool itself does not shuffle or hide names (the script does it), and `barro` itself has no command that opens the page.
 
-### Proposed, not started
+### Modelling from a picture: step 1 of 4 built
 
-- **Modelling from a picture.** A `reference` tool that takes a sheet of 3D renders of one object (three or four views out of front, left, right and back), cuts it apart, has the agent check that it can be compared and name each view, then gives the proportions as numbers; and a `match` mode of `view` that lays the outlines of the model over them and lists what is missing and in excess. The plan is in [reference-image-plan.md](reference-image-plan.md), written on 2026-12-18; nothing is implemented, and one decision is the owner's before the server part: whether the picture may be read from anywhere on the machine.
+The plan is in [reference-image-plan.md](reference-image-plan.md). On the branch `dev`, from 2026-12-23:
+
+- **Built (step 1 of "Order of work"):** `barro-render/src/outline.rs` cuts a sheet into its figures, reads their proportions, finds where the outlines agree most with the model, lists the bands that differ with the part to name, and draws the three images; `View::Back` and `View::Left`; `Program::leading_part`; in the CLI `barro reference <picture>` (the look, and the set with `--views`), `barro run --reference sheet.png=front,right,back --view out.png --mode match` and `barro run --turnaround sheet.png`. The eleven tests of the plan pass, with two more.
+- **Not built:** the `reference` tool and `mode: "match"` of the MCP server, the section of the skill, and the evaluation (`eval/run.py`, the report, the request list). The decision on where the server may read a picture from is still the owner's.
+- **Different from the plan:** a picture is read at 2048 pixels on its longer side, not 1024, so that a model against its own turnaround reaches 0.99; a large shape is always a figure of its own and only small shapes are grouped by column, because on a real sheet the tail of one figure reached under the wing of the next; the coarse search is followed by a finer one on the full images; the look and the set have a command of their own, `barro reference`, since they need no scene.
+
+The trial on real sheets (step 2 of "Trying it without paid sessions"), with five sheets the owner made from the requests of 2026-12-22, written without a picture attached: a bear, a rabbit, a baby dragon, a puppy on four legs and a wizard with a staff, a cape and a satchel. One sheet each, 1376 x 768, from one image model.
+
+| | bear | rabbit | dragon | puppy | wizard |
+| --- | --- | --- | --- | --- | --- |
+| plain background, no shadow, no text | yes | yes | yes | yes | yes |
+| cut into 3 figures | yes | yes | yes, after the change to grouping | yes | yes |
+| front and back after mirroring | 0.99 | 0.98 | 0.99 | 0.99 | 0.94 |
+| a figure more than 10% off in height | no | no | no | no | no |
+
+- The views of a generated sheet agreed far better than "Open risks" feared, on these five. The wizard is the lowest because of the staff and the satchel, which is the asymmetry the request asked for.
+- Known answer: the mouse of `examples/` against its own turnaround gives 0.99 in the four views and no line. Against the example scenes of another shape (the dragon and the wizard of `examples/` over the sheets of the trial) the overlaps are 0.57 to 0.71 and the five lines of each view name wings, tail, brim and staff where a person would.
+- `--mode match` takes about as long as `--mode silhouette` on the same scene (3 s for the mouse, 12 s for the wizard of 39 parts, on 4 slow cores): it draws each view twice at 512 pixels, once to place the reference and once in the frame that holds both.
+- Not tried yet: sheets from a picture of the user's (these came from words alone), a kept pose, an object, sheets that should not pass, the check by an agent, and modelling one sheet by hand from the text of `match` alone. No threshold was changed by the trial; `POOR` (0.90) was not reached by any sheet.
 
 ### Smaller things noticed on the way
 
