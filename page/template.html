@@ -88,15 +88,15 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.pic .cycle{grid-template-columns:minmax(0,1fr)}}
 </style>
 <section class="band pic" id="picture">
-<div class="head"><h2>Two ways to ask for a dragon</h2><p>Words say what a thing has. They are poor at saying how big its head is, or how far its wings open. So Barro's agent can also be given pictures: one sheet with the same figure seen from the front, the right and the back. Both dragons below were modelled by the same Claude model. One had a long sentence, the other three words and the sheet.</p></div>
-<figure class="sheet"><img id="pic-sheet" src="img/sheet.jpg" alt="Three pictures of the same cartoon baby dragon on a plain background: from the front, from its right side and from the back."><figcaption class="note">The sheet the agent was given. It came from an image model, asked for the same figure in three views on a plain background.</figcaption></figure>
+<div class="head"><h2>Two ways to ask for a dragon</h2><p>Words say what a thing has. They are poor at saying how big its head is, or how far its wings open. So Barro's agent can also be given pictures: one sheet with the same figure seen from the front, the right and the back. Both dragons below were asked for in the same sentence. One agent had the sentence alone, the other had the sheet beside it.</p></div>
+<figure class="sheet"><img id="pic-sheet" src="img/sheet.jpg" alt="Three pictures of the same cartoon dragon, sitting upright with its wings half open, on a plain background: from the front, from its right side and from the back."><figcaption class="note">The sheet the agent was given. It came from an image model, asked for the same figure in three views on a plain background.</figcaption></figure>
 <div class="two" id="pic-sides"></div>
 <ol class="cycle">
 <li><h3>1. The engine cuts the sheet</h3><p>The <code>reference</code> tool finds each figure on the sheet and returns them numbered. The agent says which view each one is, and checks that they show the same thing.</p></li>
 <li><h3>2. The agent models as usual</h3><p>Parts and junctions, in the same language. The pictures say where each part goes and how large it is.</p></li>
 <li><h3>3. The outlines are compared</h3><p><code>view</code> with <code>mode: "match"</code> lays the model over each picture and names the parts that stick out or fall short. An overlap of 1 is the same outline.</p></li>
 </ol>
-<p class="note" style="margin-top:22px">The two requests are not the same dragon, so this shows two ways of asking, not which one gives the better model. Only the outline is compared: what lies inside it, such as eyes and scales, the agent still reads from the picture by eye.</p>
+<p class="note" style="margin-top:22px">The sentence is the same, but the two dragons were modelled by different Claude models, one session each, so part of the difference may come from the model and not from the picture. Only the outline is compared: what lies inside it, such as eyes and scales, the agent still reads from the picture by eye.</p>
 </section>
 
 <style>
@@ -134,7 +134,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 .ex ul{margin:0;padding-left:20px}
 </style>
 <section class="band ex" id="examples">
-<div class="head"><h2>Examples straight from the engine</h2><p>The first four were modelled from a sheet of pictures and a few words; the wizard at the top of the page is the first of them. The next six came from words alone: a few of them, or a sentence for the dragon. All ten are as Claude Opus and Claude Sonnet left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
+<div class="head"><h2>Examples straight from the engine</h2><p>The first five were modelled from a sheet of pictures and a few words, or a sentence for the dragon; the wizard at the top of the page is the first of them. The next six came from words alone. All eleven are as Claude Opus and Claude Sonnet left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
 <div class="row" id="ex-tabs" style="margin-bottom:22px"></div>
 <div class="two">
 <div class="stage"><canvas id="c-ex" tabindex="0" role="img"></canvas>

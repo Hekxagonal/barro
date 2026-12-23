@@ -25,7 +25,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ORDER = ["wizard-from-picture", "bear-from-picture", "puppy-from-picture", "dragon-from-picture",
-         "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
+         "dragon-sitting-from-picture", "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
          "fish", "mushroom", "two-spheres", "figure"]
 COVER = "wizard-from-picture"   # the model at the top of the page
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
