@@ -127,8 +127,12 @@ fn main() -> ExitCode {
 }
 
 /// Prints an error of a reference the way the engine prints its own.
-fn fail(error: &OutlineError) -> ExitCode {
+fn complain(error: &OutlineError) {
     eprintln!("error: {error}\n  help: {}", error.help());
+}
+
+fn fail(error: &OutlineError) -> ExitCode {
+    complain(error);
     ExitCode::FAILURE
 }
 
@@ -233,7 +237,7 @@ fn write_match(revision: &Revision, run: &Run, path: &Path) -> bool {
             }
         },
         Err(error) => {
-            fail(&error);
+            complain(&error);
             false
         }
     }
