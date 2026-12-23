@@ -117,7 +117,10 @@ fn an_agent_can_model_look_and_export() {
         description.contains("# Barro language") && description.contains("## Anchors"),
         "{description}"
     );
-    assert_eq!(names, ["eval", "export", "history", "inspect", "view"]);
+    assert_eq!(
+        names,
+        ["eval", "export", "history", "inspect", "reference", "view"]
+    );
 
     let (error, text, _) = client.call("view", json!({}));
     assert!(error && text.contains("the scene is empty"), "{text}");
@@ -412,4 +415,150 @@ fn an_agent_can_ask_the_user_to_grade_models() {
 
     let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
     assert!(log.contains(r#""tool":"grade""#), "{log}");
+}
+
+/// A sheet of a figure with a head and a snout: front, right side and back,
+/// grey on white.
+fn write_sheet(path: &std::path::Path) {
+    let mut sheet = image::RgbImage::from_pixel(900, 400, image::Rgb([255, 255, 255]));
+    let mut disc = |cx: i64, cy: i64, radius: i64| {
+        for y in cy - radius..=cy + radius {
+            for x in cx - radius..=cx + radius {
+                if (x - cx).pow(2) + (y - cy).pow(2) <= radius * radius {
+                    sheet.put_pixel(x as u32, y as u32, image::Rgb([120, 120, 120]));
+                }
+            }
+        }
+    };
+    // Body 100 across, head 60 across on top of it, snout to the left of the
+    // side view.
+    for cx in [150, 450, 750] {
+        disc(cx, 270, 100);
+        disc(cx, 130, 60);
+    }
+    disc(395, 140, 25);
+    sheet.save(path).unwrap();
+}
+
+#[test]
+fn an_agent_can_compare_the_model_with_pictures() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-reference-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start(&dir);
+    write_sheet(&dir.join("sheet.png"));
+    client.call(
+        "eval",
+        json!({"script": "body = sphere(at: (0, 1, 0), r: 1)\nhead = sphere(at: (0, 2.4, 0), r: 0.6)\nfigure = blend(body, head, k: 0.05)"}),
+    );
+
+    // Nothing is set, and nothing can be compared.
+    let (error, text, _) = client.call("reference", json!({}));
+    assert!(!error && text.contains("no reference is set"), "{text}");
+    let (error, text, _) = client.call("view", json!({"mode": "match"}));
+    assert!(
+        error && text.contains("error: no reference is set"),
+        "{text}"
+    );
+    assert!(text.contains("fix: look at a picture first"), "{text}");
+
+    // Errors of the picture and of the call.
+    let (error, text, _) = client.call("reference", json!({"file": "nothing.png"}));
+    assert!(
+        error && text.contains("error: no picture at nothing.png"),
+        "{text}"
+    );
+    assert!(text.contains("ask them to save it and say where"), "{text}");
+    std::fs::write(dir.join("notes.png"), "not a picture").unwrap();
+    let (error, text, _) = client.call("reference", json!({"file": "notes.png"}));
+    assert!(
+        error && text.contains("is not a PNG or JPEG picture"),
+        "{text}"
+    );
+    let (error, text, _) = client.call(
+        "reference",
+        json!({"file": "sheet.png", "views": ["front", "right", "back"]}),
+    );
+    assert!(
+        error && text.contains("needs `checked: true` and `views`"),
+        "{text}"
+    );
+    let (error, text, _) = client.call(
+        "reference",
+        json!({"file": "sheet.png", "checked": true, "views": ["front", "right"]}),
+    );
+    assert!(
+        error && text.contains("sheet.png has 3 figures and `views` names 2"),
+        "{text}"
+    );
+
+    // The look shows the picture and the check, and sets nothing.
+    let (error, text, images) = client.call("reference", json!({"file": "sheet.png"}));
+    assert!(!error && images == 1, "{text}");
+    assert!(
+        text.contains("sheet.png, 900 x 400: 3 figures on a plain background")
+            && text.contains("Nothing is set yet")
+            && text.contains("they are 3D renders"),
+        "{text}"
+    );
+    let (_, text, _) = client.call("reference", json!({}));
+    assert!(text.contains("no reference is set"), "{text}");
+
+    // Two views are not a set.
+    let (error, text, images) = client.call(
+        "reference",
+        json!({"file": "sheet.png", "checked": true, "views": ["front", "right", "skip"]}),
+    );
+    assert!(!error && images == 1, "{text}");
+    assert!(
+        text.contains("2 of at least 3 views set: front, right. Add a left or a back view."),
+        "{text}"
+    );
+    let (error, text, _) = client.call("view", json!({"mode": "match"}));
+    assert!(
+        error && text.contains("the reference has 2 views (front, right) and needs 3"),
+        "{text}"
+    );
+
+    // The whole set, with its proportions.
+    let (error, text, images) = client.call(
+        "reference",
+        json!({"file": "sheet.png", "checked": true, "views": ["front", "right", "back"]}),
+    );
+    assert!(!error && images == 1, "{text}");
+    assert!(
+        text.contains("The set is whole (front, right, back)"),
+        "{text}"
+    );
+    assert!(text.contains("front: 0.67 as wide as it is tall"), "{text}");
+    assert!(
+        text.contains("right: 0.67 as deep") && text.contains("depth at each tenth"),
+        "{text}"
+    );
+    assert!(dir.join("reference-right.png").is_file());
+
+    // The model lacks the snout: the side view says so, the front does not.
+    let (error, text, images) = client.call("view", json!({"mode": "match"}));
+    assert!(!error && images == 1, "{text}");
+    assert!(text.contains("overlap: front 0.9"), "{text}");
+    assert!(
+        text.contains("right\n  y ") && text.contains("missing, near `head`, towards the front"),
+        "{text}"
+    );
+    let (error, text, _) = client.call("view", json!({"mode": "match", "focus": "head"}));
+    assert!(error && text.contains("compares the whole model"), "{text}");
+    let (error, text, _) = client.call("view", json!({"mode": "sketch"}));
+    assert!(
+        error && text.contains("\"curvature\" or \"match\""),
+        "{text}"
+    );
+
+    let (error, text, _) = client.call("reference", json!({"clear": true}));
+    assert!(!error && text.contains("cleared"), "{text}");
+    let (error, _, _) = client.call("view", json!({"mode": "match"}));
+    assert!(error);
+
+    // The session log has the calls, like every other tool.
+    let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
+    assert!(log.contains("\"tool\":\"reference\""), "{log}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

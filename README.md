@@ -99,6 +99,7 @@ The server carries the language reference in its instructions and in the descrip
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+- `reference` takes pictures of what the model should be: a sheet of 3D renders of one object from the front, a side and the back, on a plain background, as a PNG or JPEG file on the machine of the server. Called with the file alone it shows the figures it found and the check the agent has to make; called again with `checked: true` and the view of each figure it sets them and returns their proportions. With three or four views set, `view` with `mode: "match"` lays the outline of the model over each one and lists where they differ, by height and by part.
 - `grade`, only with `--viewer`, asks the person to grade models: it takes up to 48 models (a name, an optional `group` and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 
 ### Requirements
@@ -138,7 +139,7 @@ cargo run --release -p barro-cli -- reference sheet.png --out figures.png
 cargo run --release -p barro-cli -- run scene.barro --reference sheet.png=front,right,back --view match.png --mode match
 ```
 
-The first command shows the figures it found, numbered; with `--views front,right,back` it prints their proportions instead. The second lays the outline of the model over each view (grey where they agree, red where the model lacks clay, blue where it has too much) and lists where they differ most, by height and by part. `right` is the view where the figure faces the left of the picture. `--turnaround sheet.png` draws such a sheet of the model itself. The MCP server does not have this yet.
+The first command shows the figures it found, numbered; with `--views front,right,back` it prints their proportions instead. The second lays the outline of the model over each view (grey where they agree, red where the model lacks clay, blue where it has too much) and lists where they differ most, by height and by part. `right` is the view where the figure faces the left of the picture. `--turnaround sheet.png` draws such a sheet of the model itself. The MCP server does the same with `reference` and `view`.
 
 ## The language
 

@@ -1,8 +1,9 @@
 //! MCP server of Barro, over stdio.
 //!
-//! Five tools: `eval` changes the scene, `view` shows it, `inspect` measures
-//! it, `history` goes back and compares, `export` writes the mesh. With the
-//! viewer there is a sixth, `grade`, which puts models side by side on a page
+//! Six tools: `eval` changes the scene, `view` shows it, `inspect` measures
+//! it, `history` goes back and compares, `export` writes the mesh and
+//! `reference` takes pictures of what the model should be. With the
+//! viewer there is a seventh, `grade`, which puts models side by side on a page
 //! and brings back the grades a person gives them. Standard output belongs to
 //! the protocol: nothing else is ever printed there.
 
@@ -16,8 +17,9 @@ use barro_core::{Changes, Engine, Revision};
 use barro_inspect::{inspect, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
+use barro_render::outline::{self, Mask, OutlineError};
 use barro_render::{
-    part_color_name, png, render_compare, render_grid, render_grid_close, Mode, RenderOptions,
+    part_color_name, png, render_compare, render_grid, render_grid_close, Mode, RenderOptions, View,
 };
 use barro_viewer::grading::{Answer, Candidate, Criterion, Sheet, MAX_CRITERIA, MAX_MODELS, SCALE};
 use barro_viewer::{Viewer, ViewerOptions, DEFAULT_PORT};
@@ -54,7 +56,7 @@ Model a cartoon unless the user asks for a realistic figure: big head, short sof
 
 How to work:
 1. `eval` the main masses. Place parts with the anchors of other parts, not with computed coordinates.
-2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`).
+2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`). With pictures of the subject set by `reference`, `mode: \"match\"` shows where the outline is off.
 3. `eval` only the parts that change. Go from big to small: masses, junctions, then what makes the subject recognisable (a face, paws, fingers, fins), then sculpting on the joined model.
 4. Review before you stop: look closely at each small feature (`view` with `focus: \"mouth\"`, the name of its part), name the three things that most keep the model from looking like the subject, fix what `eval` can fix and `view` again. A defect you could list for the user is one to fix now.
 5. `inspect` with the height in millimetres and fix what it lists. It only judges printing.
@@ -117,9 +119,25 @@ struct ViewParams {
     /// Side of each of the four views, in pixels (128 to 1024). Default 384.
     #[serde(default)]
     size: Option<u32>,
-    /// What the image shows: "clay" (default, lit surface), "silhouette" (black on white, for proportions), "parts" (each named part in its own colour) or "curvature" (bumps in red, creases in blue).
+    /// What the image shows: "clay" (default, lit surface), "silhouette" (black on white, for proportions), "parts" (each named part in its own colour), "curvature" (bumps in red, creases in blue) or "match" (the outline of the model over the pictures set with `reference`).
     #[serde(default)]
     mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct ReferenceParams {
+    /// The picture: a PNG or JPEG file on the machine where this server runs. A relative path is looked for in the output folder first.
+    #[serde(default)]
+    file: Option<String>,
+    /// Your word that the figures pass the check the look asks for. Needed, with `views`, to set.
+    #[serde(default)]
+    checked: Option<bool>,
+    /// One word for each figure found, from left to right: "front", "left", "right", "back", or "skip" for a figure seen from another angle.
+    #[serde(default)]
+    views: Option<Vec<String>>,
+    /// Forget every view that is set.
+    #[serde(default)]
+    clear: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -218,7 +236,41 @@ struct State {
     review_asked: bool,
     /// The sheet put up for grading: its number and the names of its grades.
     grading: Option<(u32, Vec<String>)>,
+    /// The views of the reference: four at most, one for each side. They
+    /// belong to the session, not to the scene: no revision holds them.
+    references: Vec<Reference>,
 }
+
+/// One view of what the model should be.
+#[derive(Clone)]
+struct Reference {
+    view: View,
+    /// The figure, cut to its box.
+    mask: Mask,
+    /// Name of the file it came from.
+    file: String,
+}
+
+/// A picture at a size worth sending: at most 1024 pixels on its longer side.
+fn for_agent(picture: image::RgbImage) -> image::RgbImage {
+    const LONG: u32 = 1024;
+    let long = picture.width().max(picture.height());
+    if long <= LONG {
+        return picture;
+    }
+    image::imageops::resize(
+        &picture,
+        (picture.width() * LONG / long).max(1),
+        (picture.height() * LONG / long).max(1),
+        image::imageops::FilterType::Triangle,
+    )
+}
+
+fn refused(error: &OutlineError) -> CallToolResult {
+    failure(format!("error: {error}\n  fix: {}", error.help()))
+}
+
+const MATCH_LEGEND: &str = "image: one tile for each view of the reference, the model drawn from that side. Grey: reference and model agree. Red: the reference has figure here and the model does not (clay is missing). Blue: the model has figure here and the reference does not (clay in excess). Heights (y) and sizes are in the units of the script. The outline says nothing about what is inside it: judge eyes, mouths and creases with the other modes.";
 
 #[derive(Clone)]
 struct Barro {
@@ -499,7 +551,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `focus` looks closely at one part in place, to check a small feature such as a mouth or an eye; `part` shows a single part alone; `mode` picks silhouette, colour by part or curvature instead of the lit surface.",
+        description = "Shows the model as one image with four views at the same scale: front, right side, three-quarter and top. Use it after every meaningful change. `focus` looks closely at one part in place, to check a small feature such as a mouth or an eye; `part` shows a single part alone; `mode` picks silhouette, colour by part or curvature instead of the lit surface, or \"match\", which lays the outline of the model over the pictures set with `reference` and lists where they differ.",
         annotations(read_only_hint = true)
     )]
     async fn view(&self, Parameters(params): Parameters<ViewParams>) -> CallToolResult {
@@ -508,12 +560,15 @@ impl Barro {
             return failure(EMPTY_SCENE);
         };
         let mode = match params.mode.as_deref().map(str::trim) {
+            Some(name) if name.eq_ignore_ascii_case("match") => {
+                return self.view_match(revision, params).await
+            }
             None | Some("") => Mode::Clay,
             Some(name) => match Mode::from_name(name) {
                 Some(mode) => mode,
                 None => {
                     return failure(format!(
-                        "error: unknown mode `{name}`\n  fix: use \"clay\", \"silhouette\", \"parts\" or \"curvature\""
+                        "error: unknown mode `{name}`\n  fix: use \"clay\", \"silhouette\", \"parts\", \"curvature\" or \"match\""
                     ))
                 }
             },
@@ -549,6 +604,16 @@ impl Barro {
             }
         })
         .await
+    }
+
+    #[tool(
+        description = "Takes pictures of what the model should be, so that `view` with `mode: \"match\"` can compare outlines. It is for 3D renders of one object seen straight from the front, the left, the right or the back, on a plain or transparent background: one sheet with several views in a row, or one file for each view. Not for drawings, photographs or any other angle.\n\nThe picture must be a PNG or JPEG file on the machine where this server runs: give its path in `file`. A picture the user only pasted into the chat cannot be read: ask them to save it and say where.\n\nTwo calls, so that you look before you set:\n1. `reference(file: \"sheet.png\")` only shows: the picture, with a number over each figure found, and the check to make.\n2. `reference(file: \"sheet.png\", checked: true, views: [\"front\", \"right\", \"back\"])` sets them: one word for each figure, from left to right, and \"skip\" for a figure from another angle. It answers with each outline as it was read and with the proportions of each view as numbers: take the sizes of the first masses from those numbers, widths from the front and depths from the side.\n\nLeft and right are named by where the figure faces in the picture: in \"right\" it faces the left edge (the side view of `view`), in \"left\" the right edge. A set needs three or four different views and can come from several files; a view set again replaces the one before. Only set figures that are renders of the same object in the same pose: when they are not, tell the user why and model from what you see.\n\n`reference()` says what is set; `reference(clear: true)` forgets it. The set belongs to the session: `history` does not change it."
+    )]
+    async fn reference(&self, Parameters(params): Parameters<ReferenceParams>) -> CallToolResult {
+        let input = json!(params);
+        let this = self.clone();
+        self.run("reference", input, move || this.reference_call(params))
+            .await
     }
 
     #[tool(
@@ -942,6 +1007,153 @@ impl Barro {
         })
     }
 
+    /// The picture in `file`: in the output folder when the path is relative
+    /// and it is there, else where the path says.
+    fn picture_path(&self, file: &str) -> PathBuf {
+        let inside = self.out_dir.join(file);
+        if Path::new(file).is_relative() && inside.is_file() {
+            inside
+        } else {
+            PathBuf::from(file)
+        }
+    }
+
+    fn reference_call(&self, params: ReferenceParams) -> CallToolResult {
+        if params.clear == Some(true) {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.references.clear();
+            return text("the reference is cleared: no view is set");
+        }
+        let file = params.file.as_deref().map(str::trim).unwrap_or("");
+        if file.is_empty() {
+            if params.checked.is_some() || params.views.is_some() {
+                return refused(&OutlineError::Unchecked);
+            }
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.references.is_empty() {
+                return text(
+                    "no reference is set. Look at a picture first: reference(file: \"sheet.png\")",
+                );
+            }
+            let listed: Vec<String> = outline::SIDES
+                .iter()
+                .filter_map(|side| state.references.iter().find(|r| r.view == *side))
+                .map(|r| format!("{} (from {})", r.view.side_name(), r.file))
+                .collect();
+            let n = listed.len();
+            return text(format!(
+                "set: {}. {}",
+                listed.join(", "),
+                if n >= 3 {
+                    "The set is whole: compare with `view`, `mode: \"match\"`.".to_string()
+                } else {
+                    format!("{n} of at least 3 views: add another with `reference`.")
+                }
+            ));
+        }
+        let path = self.picture_path(file);
+        let name = path
+            .file_name()
+            .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
+        let sheet = match outline::open(&path).and_then(|image| outline::figures(&image, &name)) {
+            Ok(sheet) => sheet,
+            Err(error) => return refused(&error),
+        };
+        let words = match (params.checked, &params.views) {
+            (None | Some(false), None) => {
+                return CallToolResult::success(vec![
+                    ContentBlock::text(outline::look_text(&sheet, file)),
+                    image(&png(&for_agent(outline::draw_figures(&sheet)))),
+                ]);
+            }
+            (Some(true), Some(words)) => words,
+            _ => return refused(&OutlineError::Unchecked),
+        };
+        let views = match outline::name_views(words, sheet.figures.len(), &name) {
+            Ok(views) => views,
+            Err(error) => return refused(&error),
+        };
+        let mut added = Vec::new();
+        let mut notes = String::new();
+        let set: Vec<Reference> = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            for (figure, view) in sheet.figures.iter().zip(&views) {
+                let Some(view) = *view else { continue };
+                state.references.retain(|r| r.view != view);
+                state.references.push(Reference {
+                    view,
+                    mask: figure.mask.clone(),
+                    file: name.clone(),
+                });
+                added.push((view, figure.mask.height()));
+            }
+            state.references.clone()
+        };
+        if added.is_empty() {
+            return text("every figure was skipped: nothing was set");
+        }
+        // The outlines as read, for a person to look at later.
+        for (figure, view) in sheet.figures.iter().zip(&views) {
+            let Some(view) = view else { continue };
+            let saved = self
+                .out_dir
+                .join(format!("reference-{}.png", view.side_name()));
+            if let Err(e) = figure.mask.to_image().save(&saved) {
+                notes += &format!(
+                    "\nwarning: could not save the outline to {}: {e}",
+                    saved.display()
+                );
+            }
+        }
+        let masks: Vec<(View, &Mask)> = set.iter().map(|r| (r.view, &r.mask)).collect();
+        CallToolResult::success(vec![
+            ContentBlock::text(format!(
+                "{}\nimage: each figure as it was cut out, next to the outline read from it.{notes}",
+                outline::set_text(&masks, &added, &name)
+            )),
+            image(&png(&outline::draw_set(&sheet, &views))),
+        ])
+    }
+
+    /// `view` with `mode: "match"`: the model over the reference.
+    async fn view_match(&self, revision: Arc<Revision>, params: ViewParams) -> CallToolResult {
+        let input = json!(params);
+        let set = {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.references.clone()
+        };
+        self.run("view", input, move || {
+            let named = |name: &Option<String>| name.as_deref().is_some_and(|n| !n.trim().is_empty());
+            if named(&params.part) || named(&params.focus) {
+                return failure(
+                    "error: `mode: \"match\"` compares the whole model\n  fix: leave `part` and `focus` out",
+                );
+            }
+            let masks: Vec<(View, &Mask)> = set.iter().map(|r| (r.view, &r.mask)).collect();
+            if let Err(error) = outline::whole(&masks) {
+                return refused(&error);
+            }
+            let Some(program) = revision.program.as_ref() else {
+                return refused(&OutlineError::EmptyModel);
+            };
+            let Some(placement) = outline::fit(&masks, program) else {
+                return refused(&OutlineError::EmptyModel);
+            };
+            let overlays = outline::overlays(&masks, program, &placement);
+            let differences = outline::differences(&overlays, program, placement.height);
+            let name = |part: u16| revision.parts.get(part as usize).cloned();
+            CallToolResult::success(vec![
+                ContentBlock::text(format!(
+                    "revision {} against the reference.\n{}\n{MATCH_LEGEND}",
+                    revision.id,
+                    outline::match_text(&overlays, &differences, &placement, &name)
+                )),
+                image(&png(&outline::draw_match(&overlays))),
+            ])
+        })
+        .await
+    }
+
     /// The tools, with the language reference in the description of `eval`.
     fn tools() -> ToolRouter<Self> {
         let mut router = Self::tool_router();
@@ -1240,6 +1452,7 @@ async fn main() -> std::process::ExitCode {
             seen: HashSet::new(),
             review_asked: false,
             grading: None,
+            references: Vec::new(),
         })),
         out_dir: Arc::new(out_dir),
         temporary,
