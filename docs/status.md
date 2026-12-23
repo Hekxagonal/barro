@@ -65,7 +65,7 @@ Asked for by the person on 2026-12-18, outside the phases of the plan: a way for
 - From 2026-12-18 the person grades the rounds on this page: `python eval/grade.py page` drives the server over stdio, puts every request on one sheet, a row for each with its models under shuffled letters, and writes the `grades.md` that `score` reads when the person sends with every grade given. For that, also on 2026-12-18, a model got a `group`: models of one group share a row under its heading, a name only has to be new within its group, the limit went from 12 to 48 models, and the page draws only the models on screen. A model session still grades the pictures of `sheet`.
 - Not done: the tool itself does not shuffle or hide names (the script does it), and `barro` itself has no command that opens the page.
 
-### Modelling from a picture: built, first round pending
+### Modelling from a picture: built, one round run
 
 The plan is in [reference-image-plan.md](reference-image-plan.md). On the branch `dev`, from 2026-12-23:
 
@@ -88,6 +88,30 @@ The trial on real sheets (step 2 of "Trying it without paid sessions"), with fiv
 - Known answer: the mouse of `examples/` against its own turnaround gives 0.99 in the four views and no line. Against the example scenes of another shape (the dragon and the wizard of `examples/` over the sheets of the trial) the overlaps are 0.57 to 0.71 and the five lines of each view name wings, tail, brim and staff where a person would.
 - `--mode match` takes about as long as `--mode silhouette` on the same scene (3 s for the mouse, 12 s for the wizard of 39 parts, on 4 slow cores): it draws each view twice at 512 pixels, once to place the reference and once in the frame that holds both.
 - Not tried yet: sheets from a picture of the user's (these came from words alone), a kept pose, an object, sheets that should not pass, the check by an agent, and modelling one sheet by hand from the text of `match` alone. No threshold was changed by the trial; `POOR` (0.90) was not reached by any sheet.
+
+#### The first round with pictures, 2026-12-23
+
+`--requests eval/requests-reference.txt --only 1-4`, with the skill, 60 mm, one session a request; the wizard (5) was left for later by the owner. Folders `reference-opus56` and `reference-sonnet56`; the two rounds ran at the same time, so the minutes may be a little high. No client log has a line with `truncated`. The round cost 3.31 USD (2.18 and 1.13).
+
+| Round | Model | Scripts without error | Evals per session | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `reference-opus56` | Opus 5.6 | 18 of 19 | 4.8 | 8149 | 0.55 |
+| `reference-sonnet56` | Sonnet 5.6 | 25 of 27 | 6.8 | 8672 | 0.28 |
+
+All eight sessions exported, set the reference once and named the three views as listed. `match` was asked 2 to 6 times a session by Opus and 2 or 3 times by Sonnet. Overlap of the model left with the true views (front, right, back), and the grades of the owner on the grading page (`eval-runs/grades-reference-1`, shape / finish, `eval/rubric.md`, no notes written):
+
+| Request | Opus 5.6 overlap | Opus 5.6 grades | Sonnet 5.6 overlap | Sonnet 5.6 grades |
+| --- | --- | --- | --- | --- |
+| a bear cub | 0.97, 0.97, 0.97 | 5 / 5 | 0.95, 0.96, 0.95 | 5 / 4 |
+| a rabbit | 0.96, 0.96, 0.96 | 5 / 5 | 0.93, 0.92, 0.93 | 4 / 5 |
+| a baby dragon | 0.95, 0.94, 0.95 | 5 / 5 | 0.94, 0.93, 0.94 | 5 / 5 |
+| a puppy standing on four legs | 0.96, 0.97, 0.96 | 4 / 5 | 0.94, 0.93, 0.94 | 4 / 5 |
+| mean | | 4.75 / 5.00 | | 4.50 / 4.75 |
+
+- Agents made the check and named the views right on every sheet; but every sheet of the list should pass, so this says nothing yet about a sheet that should not.
+- Every model ends between 0.92 and 0.97 of overlap, far from the 0.6 to 0.7 of another figure of the same kind: the agents did follow the outline.
+- The grades are the highest of any round, but this is a new series with four requests and one session each: it is not compared with the cartoon rounds, and there is no words-only round of the same requests to say how much the picture gave. That pair is the next thing to run if the gain is to be measured.
+- The puppy is the only request at 4 in shape for both models.
 
 ### Smaller things noticed on the way
 
