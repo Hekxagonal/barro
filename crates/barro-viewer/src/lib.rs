@@ -7,8 +7,12 @@
 //! with a GPU draws exactly, without waiting for the mesh. Only the newest revision is
 //! meshed as it arrives: evals that come while a mesh is being built replace
 //! each other. An older revision is meshed when a page asks to see it.
+//!
+//! The pages cannot change the scene. The one thing a page sends back is the
+//! grades a person gives to the models of a sheet: see [`grading`].
 
 mod frame;
+pub mod grading;
 mod palette;
 
 use std::collections::{HashMap, VecDeque};
@@ -21,7 +25,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::Router;
 use barro_core::{Event, Revision};
 use barro_mesh::MeshOptions;
@@ -52,9 +56,16 @@ impl Default for ViewerOptions {
 }
 
 /// A running viewer.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Viewer {
     pub addr: SocketAddr,
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Viewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Viewer").field("addr", &self.addr).finish()
+    }
 }
 
 impl Viewer {
@@ -95,6 +106,7 @@ struct Shared {
     resolution: u32,
     revisions: Mutex<VecDeque<Arc<Revision>>>,
     built: Mutex<HashMap<u32, Built>>,
+    grading: grading::Grading,
 }
 
 impl Shared {
@@ -138,6 +150,7 @@ pub async fn start(
         resolution: options.resolution,
         revisions: Mutex::new(VecDeque::new()),
         built: Mutex::new(HashMap::new()),
+        grading: grading::Grading::new(),
     });
 
     let (latest, latest_rx) = watch::channel::<Option<Arc<Revision>>>(None);
@@ -149,12 +162,16 @@ pub async fn start(
         .route("/mesh/{revision}", get(old_mesh))
         .route("/sdf/{revision}", get(old_sdf))
         .route("/inspect/{revision}", get(old_inspect))
+        .route("/grade/sheet", get(grading::sheet))
+        .route("/grade/sdf/{sheet}/{model}", get(grading::sdf))
+        .route("/grade/mesh/{sheet}/{model}", get(grading::mesh))
+        .route("/grade/answer", post(grading::answer))
         .fallback(asset)
-        .with_state(shared);
+        .with_state(shared.clone());
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    Ok(Viewer { addr })
+    Ok(Viewer { addr, shared })
 }
 
 /// Turns engine events into messages for the pages.
@@ -207,9 +224,8 @@ async fn pump(
     }
 }
 
-/// Meshes and measures one revision. Heavy: call it off the async threads.
-fn build(revision: &Revision, resolution: u32) -> Built {
-    let started = Instant::now();
+/// The preview mesh of a revision and its frame, stamped with `id`. Heavy.
+fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mesh, Vec<u8>) {
     let (mesh, colors, curvature) = match &revision.program {
         Some(program) => {
             let mesh = barro_mesh::extract(program, MeshOptions::new(resolution));
@@ -219,7 +235,14 @@ fn build(revision: &Revision, resolution: u32) -> Built {
         }
         None => Default::default(),
     };
-    let frame = frame::encode(revision.id, &mesh, &colors, &curvature);
+    let frame = frame::encode(id, &mesh, &colors, &curvature);
+    (mesh, frame)
+}
+
+/// Meshes and measures one revision. Heavy: call it off the async threads.
+fn build(revision: &Revision, resolution: u32) -> Built {
+    let started = Instant::now();
+    let (mesh, frame) = mesh_frame(revision, revision.id, resolution);
     let mut used: Vec<u16> = mesh.parts.clone();
     used.sort_unstable();
     used.dedup();
@@ -364,20 +387,26 @@ async fn old_inspect(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> 
     }
 }
 
+/// False for a request that a page of another site makes.
+fn same_origin(shared: &Shared, headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let allowed = [
+        format!("http://localhost:{}", shared.port),
+        format!("http://127.0.0.1:{}", shared.port),
+    ];
+    allowed.iter().any(|a| origin.as_bytes() == a.as_bytes())
+}
+
 async fn upgrade(
     State(shared): State<Arc<Shared>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
     // A page of another site must not read the scene through this socket.
-    if let Some(origin) = headers.get(header::ORIGIN) {
-        let allowed = [
-            format!("http://localhost:{}", shared.port),
-            format!("http://127.0.0.1:{}", shared.port),
-        ];
-        if !allowed.iter().any(|a| origin.as_bytes() == a.as_bytes()) {
-            return StatusCode::FORBIDDEN.into_response();
-        }
+    if !same_origin(&shared, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
     }
     ws.on_upgrade(move |socket| client(socket, shared))
 }
@@ -466,6 +495,7 @@ async fn client(mut socket: WebSocket, shared: Arc<Shared>) {
 async fn asset(uri: Uri) -> Response {
     let path = match uri.path().trim_start_matches('/') {
         "" => "index.html",
+        "grade" => "grade.html",
         path => path,
     };
     let Some(file) = Assets::get(path) else {

@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use barro_sdf::{
-    Aabb, Brush, Node, PartId, Program, Spot, Vec3, Vec3A, Warp, MAX_DEPTH, MAX_WARPS,
+    bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
+    MAX_DEPTH, MAX_WARPS,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -47,9 +48,10 @@ const OPERATIONS: &[&str] = &[
 ];
 const ANCHORS: &[&str] = &[
     "top", "bottom", "left", "right", "front", "back", "center", "start", "end", "axis", "local",
+    "surface",
 ];
 const ANCHOR_HELP: &str =
-    "top, bottom, left, right, front, back, center, start, end, axis(t), local(u, v, w)";
+    "top, bottom, left, right, front, back, center, start, end, axis(t), local(u, v, w), surface(u, v, w)";
 
 /// Unit vectors with a name. X is right, Y is up, Z is the front.
 const DIRECTIONS: [(&str, Vec3); 6] = [
@@ -60,6 +62,10 @@ const DIRECTIONS: [(&str, Vec3); 6] = [
     ("back", Vec3::NEG_Z),
     ("front", Vec3::Z),
 ];
+/// Turns the curve of a junction into the parts.
+const INWARD: &str = "inward";
+/// Applies a brush on the two sides of the model.
+const BOTH: &str = "both_sides";
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -210,6 +216,17 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             );
             builder.state[i] = State::Failed;
         }
+        for (word, of) in [(INWARD, "`blend`"), (BOTH, "the brushes")] {
+            if name.node == word {
+                builder.error(
+                    i,
+                    &name.span,
+                    Diagnostic::error(format!("`{word}` is a word of {of} and cannot name a part"))
+                        .help(format!("pick another name, such as `{word}_part`")),
+                );
+                builder.state[i] = State::Failed;
+            }
+        }
         builder.definition(i);
     }
     if !builder.errors.is_empty() {
@@ -301,6 +318,31 @@ impl<'a> Args<'a> {
             .find(|(n, _, taken)| !taken && n.node == name)?;
         entry.2 = true;
         Some(entry.1)
+    }
+
+    /// Whether the word `inward` is among the arguments; takes it out.
+    fn take_inward(&mut self) -> bool {
+        self.take_word(INWARD)
+    }
+
+    /// Whether a word is among the arguments; takes it out.
+    fn take_word(&mut self, word: &str) -> bool {
+        let before = self.positional.len();
+        self.positional
+            .retain(|value| !matches!(&value.node, Expr::Ref(name) if name == word));
+        self.positional.len() < before
+    }
+
+    /// The argument, only when it is a list.
+    fn take_list(&mut self, name: &str) -> Option<&'a Spanned<Expr>> {
+        let is_list = self.named.iter().any(|(n, value, taken)| {
+            !taken && n.node == name && matches!(value.node, Expr::List(_))
+        });
+        if is_list {
+            self.take(name)
+        } else {
+            None
+        }
     }
 }
 
@@ -477,6 +519,24 @@ impl<'a> Builder<'a> {
                 .filter(|(i, _)| *i != def)
                 .map(|(_, d)| d.name.node.as_str())
                 .collect();
+            if name == INWARD {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`inward` only goes in a `blend`")
+                        .help("example: blend(head, body, k: 0.2, inward)"),
+                );
+                return None;
+            }
+            if name == BOTH {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`both_sides` only goes in a brush")
+                        .help("example: inflate(head, at: head.surface(0.5, -0.2, 1), r: 0.2, by: 0.05, both_sides)"),
+                );
+                return None;
+            }
             let help = match closest(name, &names) {
                 Some(s) => format!("did you mean `{s}`?"),
                 None => format!("define the part before using it: `{name} = sphere(r: 0.5)`"),
@@ -565,7 +625,17 @@ impl<'a> Builder<'a> {
             _ => 0,
         };
         let given = args.map_or(0, |a| a.len());
-        if given != wanted {
+        if anchor == "surface" && !(3..=4).contains(&given) {
+            self.error(
+                def,
+                &name.span,
+                Diagnostic::error(format!("`surface` takes 3 or 4 numbers, got {given}")).help(
+                    "part.surface(0.4, 0.2, 1) is the place of the surface closest to part.local(0.4, 0.2, 1); a fourth number moves it that far out of the surface, or into it when negative",
+                ),
+            );
+            return None;
+        }
+        if anchor != "surface" && given != wanted {
             let help = match anchor {
                 "axis" => "part.axis(0.5) is the middle of the centre line".to_string(),
                 "local" => {
@@ -597,6 +667,23 @@ impl<'a> Builder<'a> {
         }
         let point = match anchor {
             "center" => frame.bounds.center(),
+            "surface" => {
+                let from = frame.bounds.center()
+                    + frame.bounds.size() * 0.5 * Vec3::new(numbers[0], numbers[1], numbers[2]);
+                let out = numbers.get(3).copied().unwrap_or(0.0);
+                match on_surface(&shape.node, from, out) {
+                    Some(point) => point,
+                    None => {
+                        self.error(
+                            def,
+                            &name.span,
+                            Diagnostic::error("no place of the surface was found from there")
+                                .help("pick a point closer to the part: each of the three numbers goes from -1 to 1"),
+                        );
+                        return None;
+                    }
+                }
+            }
             "local" => {
                 frame.bounds.center()
                     + frame.bounds.size() * 0.5 * Vec3::new(numbers[0], numbers[1], numbers[2])
@@ -697,6 +784,12 @@ impl<'a> Builder<'a> {
             }
             "sweep" => self.sweep(&mut args, part, def),
             "blend" => {
+                let inward = args.take_inward();
+                if let Some(points) = args.take_list("k") {
+                    return self.blend_points(&mut args, expr, points, inward, def);
+                }
+                let k_span = args.named.iter().find(|n| n.0.node == "k");
+                let k_span = k_span.map_or(&expr.span, |n| &n.1.span);
                 let k = self.fillet(&mut args, def);
                 let spot = self.spot(&mut args, def);
                 self.finish(&args, &["k", "at", "r"], def);
@@ -718,21 +811,39 @@ impl<'a> Builder<'a> {
                 let mut shapes = shapes?.into_iter();
                 let first = shapes.next()?;
                 let mut reached = false;
+                let mut thin = f32::MAX;
+                let mut apart = None;
                 let joined = shapes.fold(first, |a, b| {
-                    let k = k.unwrap_or_else(|| default_k(&a, &b));
+                    thin = thin.min(thinnest(&a, &b));
+                    let size = k.unwrap_or_else(|| default_k(&a, &b));
+                    let k = if inward { -size } else { size };
                     let node = match spot {
-                        None => Node::blend(a.node, b.node, k),
+                        None => {
+                            if inward {
+                                let fields = [Program::compile(&a.node), Program::compile(&b.node)];
+                                note_apart(&mut apart, &fields, k, &Soft::Everywhere);
+                            }
+                            Node::blend(a.node, b.node, k)
+                        }
                         Some((at, r)) => {
                             let fields = [Program::compile(&a.node), Program::compile(&b.node)];
                             reached |= fields.iter().all(|f| f.eval(at.into()).abs() < r);
                             let mirrored = fields.iter().all(|f| same_on_both_sides(f, at, r));
                             let spot = Spot { at, r, mirrored };
-                            Node::blend_at(a.node, b.node, k.min(r), spot)
+                            let k = k.clamp(-r, r);
+                            if inward {
+                                note_apart(&mut apart, &fields, k, &Soft::At(spot));
+                            }
+                            Node::blend_at(a.node, b.node, k, spot)
                         }
                     };
                     let frame = a.frame.union(&b.frame, node.bounds());
                     Shape { node, frame }
                 });
+                match apart {
+                    Some(deep) => self.warn_of_apart(deep, k_span, def),
+                    None => self.warn_of_wide_fillet(k.unwrap_or(0.0), inward, thin, k_span, def),
+                }
                 if spot.is_some() && !reached {
                     self.warn(
                         def,
@@ -1214,21 +1325,26 @@ impl<'a> Builder<'a> {
             _ => (Brush::Crease, "crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)"),
         };
         let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
+        let spline = args.take("spline");
         let (r, by) = (args.take("r"), args.take("by"));
-        self.finish(args, &["at", "from", "to", "r", "by"], def);
+        let both = args.take_word(BOTH);
+        self.finish(args, &["at", "from", "to", "spline", "r", "by"], def);
         let shape = self.only_shape(args, expr, example, def);
 
-        let ends = match (at, from, to) {
-            (Some(at), None, None) => self.point(at, def).map(|p| (p, p)),
-            (None, Some(from), Some(to)) if brush != Brush::Flatten => {
+        let ends = match (at, from, to, spline) {
+            (Some(at), None, None, None) => self.point(at, def).map(|p| vec![p]),
+            (None, Some(from), Some(to), None) if brush != Brush::Flatten => {
                 let (from, to) = (self.point(from, def), self.point(to, def));
-                from.zip(to)
+                from.zip(to).map(|(from, to)| vec![from, to])
+            }
+            (None, None, None, Some(spline)) if brush != Brush::Flatten => {
+                self.stroke_points(spline, kind, def)
             }
             _ => {
                 let message = if brush == Brush::Flatten {
                     "`flatten` needs `at` (the middle of the flat area)".to_string()
                 } else {
-                    format!("`{kind}` needs either `at` (a dab) or `from` and `to` (a stroke)")
+                    format!("`{kind}` needs one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]` (a curved one)")
                 };
                 self.error(
                     def,
@@ -1256,7 +1372,7 @@ impl<'a> Builder<'a> {
             Some(value) => self.number(value, def).map(|n| Some((n, value))),
             None => Some(None),
         };
-        let (shape, (from, to), mut radius, amount) = (shape?, ends?, radius?, amount?);
+        let (shape, through, mut radius, amount) = (shape?, ends?, radius?, amount?);
         let reach = shape.frame.bounds.size().max_element();
         let amount = match amount {
             None => 0.25 * radius,
@@ -1345,14 +1461,65 @@ impl<'a> Builder<'a> {
                 start
             }
         };
-        let pieces = (((to - from).length() / (0.75 * radius)).ceil() as usize).clamp(1, 24);
-        let points: Vec<Vec3A> = if from == to {
-            vec![snap(from)]
+        // The line the hand follows: straight between two points, a smooth
+        // curve through more.
+        let line: Vec<Vec3> = if through.len() > 2 {
+            let curve = spline::sample(&through, &[1.0]);
+            curve.into_iter().map(|(p, _)| p).collect()
         } else {
+            through.clone()
+        };
+        let mut along = vec![0.0f32];
+        for pair in line.windows(2) {
+            along.push(along[along.len() - 1] + pair[0].distance(pair[1]));
+        }
+        let length = along[along.len() - 1];
+        let points: Vec<Vec3A> = if length <= 0.0 {
+            vec![snap(line[0])]
+        } else {
+            // Short pieces: a bend between two of them shows as a mark.
+            let most = if through.len() > 2 { 64 } else { 40 };
+            let pieces = ((length / (0.4 * radius)).ceil() as usize).clamp(1, most);
+            let mut at = 0;
             (0..=pieces)
-                .map(|i| snap(from.lerp(to, i as f32 / pieces as f32)))
+                .map(|i| {
+                    let target = length * i as f32 / pieces as f32;
+                    while at + 2 < along.len() && along[at + 1] < target {
+                        at += 1;
+                    }
+                    let span = (along[at + 1] - along[at]).max(1e-12);
+                    let t = ((target - along[at]) / span).clamp(0.0, 1.0);
+                    snap(line[at].lerp(line[at + 1], t))
+                })
                 .collect()
         };
+        // A stroke ends like a line drawn with a lifted hand, not cut off.
+        let fade = radius.min(0.2 * length);
+        let mirrored = |p: &Vec3A| Vec3A::new(-p.x, p.y, p.z);
+        if both {
+            let side = through[0].x.signum();
+            let one_side = through
+                .iter()
+                .all(|p| p.x * side > 1e-4 * reach.max(radius));
+            let same = points
+                .iter()
+                .all(|p| program.eval(mirrored(p)).abs() <= reach);
+            if !one_side || !same {
+                let (message, help) = if one_side {
+                    (
+                        "`both_sides` needs a shape that is the same on the two sides, and this one is not there",
+                        "apply the brush a second time, with points of the other side",
+                    )
+                } else {
+                    (
+                        "`both_sides` repeats a brush on the other side, and this one is on the middle or crosses it",
+                        "leave `both_sides` out: one stroke across the middle is already on the two sides",
+                    )
+                };
+                self.error(def, &expr.span, Diagnostic::error(message).help(help));
+                return None;
+            }
+        }
         if points.iter().any(|p| program.eval(*p).abs() > reach) {
             self.error(
                 def,
@@ -1364,17 +1531,66 @@ impl<'a> Builder<'a> {
             return None;
         }
         let normal = program.normal(points[0], eps);
-        let node = Node::brush(
-            shape.node,
-            brush,
-            points.into_iter().map(Vec3::from).collect(),
-            radius,
-            amount,
-            normal.into(),
-        );
+        let stroke = |on: Node, points: &[Vec3A], normal: Vec3A| {
+            let points = points.iter().copied().map(Vec3::from).collect();
+            Node::brush(on, brush, points, radius, amount, normal.into()).fading(fade)
+        };
+        let mut node = stroke(shape.node, &points, normal);
+        if both {
+            let other: Vec<Vec3A> = points.iter().map(mirrored).collect();
+            node = stroke(node, &other, mirrored(&normal));
+        }
         let mut frame = shape.frame;
         frame.bounds = node.bounds();
         Some(Shape { node, frame })
+    }
+
+    /// The points of `spline[...]` in a brush: the curve its stroke follows.
+    fn stroke_points(
+        &mut self,
+        spline: &'a Spanned<Expr>,
+        kind: &str,
+        def: usize,
+    ) -> Option<Vec<Vec3>> {
+        let example = format!(
+            "{kind}(head, spline[head.surface(-0.3, -0.4, 1), head.surface(0, -0.5, 1), head.surface(0.3, -0.4, 1)], r: 0.05)"
+        );
+        let Expr::List(items) = &spline.node else {
+            self.error(
+                def,
+                &spline.span,
+                Diagnostic::error("`spline` is a list of points")
+                    .help(format!("example: {example}")),
+            );
+            return None;
+        };
+        let points: Vec<Option<Vec3>> = items.iter().map(|item| self.point(item, def)).collect();
+        let points = points.into_iter().collect::<Option<Vec<Vec3>>>()?;
+        if !(2..=12).contains(&points.len()) {
+            self.error(
+                def,
+                &spline.span,
+                Diagnostic::error(format!(
+                    "the `spline` of a brush needs 2 to 12 points, got {}",
+                    points.len()
+                ))
+                .help(format!("example: {example}")),
+            );
+            return None;
+        }
+        if let Some(i) = points
+            .windows(2)
+            .position(|w| (w[1] - w[0]).length() < 1e-5)
+        {
+            self.error(
+                def,
+                &items[i + 1].span,
+                Diagnostic::error("two points in a row of the spline are the same")
+                    .help("remove one of them"),
+            );
+            return None;
+        }
+        Some(points)
     }
 
     /// `noise`: a fine relief all over the shape.
@@ -1575,11 +1791,252 @@ impl<'a> Builder<'a> {
     fn fillet(&mut self, args: &mut Args<'a>, def: usize) -> Option<Option<f32>> {
         match args.take("k") {
             Some(value) => {
+                if let Expr::List(_) = value.node {
+                    let function = &args.function.node;
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error("only `blend` takes a `k` for each point")
+                            .help(format!("give `{function}` one number: `k: 0.03`")),
+                    );
+                    return None;
+                }
                 let k = self.number(value, def)?;
                 self.not_negative(k, value, def).map(Some)
             }
             None => Some(None),
         }
+    }
+
+    /// `blend(a, b, k[(point, k), ...])`: a fillet that changes around the
+    /// junction.
+    fn blend_points(
+        &mut self,
+        args: &mut Args<'a>,
+        expr: &'a Spanned<Expr>,
+        list: &'a Spanned<Expr>,
+        inward: bool,
+        def: usize,
+    ) -> Option<Shape> {
+        const EXAMPLE: &str = "blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])";
+        let spot = args.take("at").or(args.take("r"));
+        if let Some(extra) = spot {
+            self.error(
+                def,
+                &extra.span,
+                Diagnostic::error(
+                    "`k[...]` already says where the junction is soft, so `at` and `r` do not go with it",
+                )
+                .help("drop `at` and `r`, or give a single `k`"),
+            );
+        }
+        self.finish(args, &["k", "at", "r"], def);
+        let points = self.fillet_points(list, EXAMPLE, def).map(|mut points| {
+            if inward {
+                points.iter_mut().for_each(|p| p.1 = -p.1.abs());
+            }
+            points
+        });
+        let shapes = self.shapes(args, expr, EXAMPLE, def);
+        let (points, shapes) = (points?, shapes?);
+        if spot.is_some() {
+            return None;
+        }
+
+        let pairs = || (0..points.len()).flat_map(|i| (0..i).map(move |j| (j, i)));
+        let apart = |(i, j): (usize, usize)| points[i].0.distance(points[j].0);
+        let widest = pairs().map(apart).fold(0.0, f32::max);
+        let items = match &list.node {
+            Expr::List(items) => items,
+            _ => return None,
+        };
+        if let Some((_, second)) = pairs().find(|pair| apart(*pair) <= 1e-4 * widest) {
+            self.error(
+                def,
+                &items[second].span,
+                Diagnostic::error("two points of `k[...]` are in the same place")
+                    .help("give one `k` for each place"),
+            );
+            return None;
+        }
+
+        let mut near = vec![false; points.len()];
+        let mut steep = false;
+        let mut cut = None;
+        let mut thin = f32::MAX;
+        let mut shapes = shapes.into_iter();
+        let first = shapes.next()?;
+        let joined = shapes.fold(first, |a, b| {
+            thin = thin.min(thinnest(&a, &b));
+            let fields = [Program::compile(&a.node), Program::compile(&b.node)];
+            for (near, (p, _)) in near.iter_mut().zip(&points) {
+                *near |= fields.iter().all(|f| f.eval((*p).into()).abs() <= widest);
+            }
+            let points = on_both_sides(&fields, &points, widest);
+            // Past this the surface of the field has no safe step for a ray.
+            steep |= fillet_fade(&points) > 1.0;
+            if points.iter().any(|p| p.1 < 0.0) {
+                note_apart(&mut cut, &fields, 0.0, &Soft::Points(points.clone()));
+            }
+            let node = Node::blend_points(a.node, b.node, points);
+            let frame = a.frame.union(&b.frame, node.bounds());
+            Shape { node, frame }
+        });
+        if steep {
+            let slope = |(i, j): (usize, usize)| (points[i].1 - points[j].1).abs() / apart((i, j));
+            let (i, j) = pairs().max_by(|a, b| slope(*a).total_cmp(&slope(*b)))?;
+            let short = |v: f32| (v * 1000.0).round() / 1000.0;
+            let side = |k: f32| {
+                let way = if k < 0.0 { " inward" } else { "" };
+                format!("{}{way}", short(k.abs()))
+            };
+            self.error(
+                def,
+                &items[j].span,
+                Diagnostic::error(format!(
+                    "the fillet goes from {} to {} in too short a distance ({})",
+                    side(points[i].1),
+                    side(points[j].1),
+                    short(apart((i, j)))
+                ))
+                .help("move those two points apart, or bring their `k` closer"),
+            );
+            return None;
+        }
+        let size = |i: usize| points[i].1.abs();
+        let widest = (0..points.len()).max_by(|i, j| size(*i).total_cmp(&size(*j)))?;
+        if let Some(deep) = cut {
+            let deepest = (0..points.len()).min_by(|i, j| points[*i].1.total_cmp(&points[*j].1))?;
+            self.warn_of_apart(deep, &items[deepest].span, def);
+        } else {
+            let inward = points[widest].1 < 0.0;
+            self.warn_of_wide_fillet(size(widest), inward, thin, &items[widest].span, def);
+        }
+        for (item, near) in items.iter().zip(near) {
+            if !near {
+                self.warn(
+                    def,
+                    &item.span,
+                    Diagnostic::warning(
+                        "a point of `k[...]` is far from where the parts meet, so its fillet hardly shows",
+                    )
+                    .help("put the points on the edge of the junction, such as `drop.top`"),
+                );
+            }
+        }
+        Some(joined)
+    }
+
+    /// A curve turned inward has cut two parts apart, or they never met: they
+    /// overlap by `deep` before the cut.
+    fn warn_of_apart(&mut self, deep: f32, span: &Span, def: usize) {
+        let warning = if deep <= 0.0 {
+            Diagnostic::warning("the parts do not overlap, so they stay apart")
+                .help("move them into each other before turning their junction inward")
+        } else {
+            // A groove takes off a sixth of its width.
+            let digits = 10f32.powi(1 - deep.log10().round() as i32);
+            let most = (5.5 * deep * digits + 0.01).floor() / digits;
+            Diagnostic::warning("the `inward` curve cuts the parts apart: they no longer touch")
+                .help(format!(
+                    "look at the result: is that what you want? If so, leave it. To keep them joined, use a `k` of {most} or less there, or push the parts deeper into each other"
+                ))
+        };
+        self.warn(def, span, warning);
+    }
+
+    /// A fillet much wider than the parts swells them into one mass, without
+    /// any limit, or eats them when it is turned inward. `thin` is the radius
+    /// of the thinnest part.
+    fn warn_of_wide_fillet(&mut self, k: f32, inward: bool, thin: f32, span: &Span, def: usize) {
+        if k <= WIDE_FILLET * thin * 1.001 {
+            return;
+        }
+        let short = |v: f32| {
+            format!("{v:.3}")
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_owned()
+        };
+        self.warn(
+            def,
+            span,
+            Diagnostic::warning(format!(
+                "a fillet of {} is too wide for these parts (the thinnest is {} thick): {}",
+                short(k),
+                short(2.0 * thin),
+                if inward {
+                    "it eats them away"
+                } else {
+                    "they swell into one mass"
+                }
+            ))
+            .help(format!(
+                "for a long curve, `k` from {} to {} is enough",
+                short(thin),
+                short(2.0 * thin)
+            )),
+        );
+    }
+
+    /// The items of `k[(point, k), ...]`.
+    fn fillet_points(
+        &mut self,
+        list: &'a Spanned<Expr>,
+        example: &str,
+        def: usize,
+    ) -> Option<Vec<(Vec3, f32)>> {
+        let Expr::List(items) = &list.node else {
+            return None;
+        };
+        let help = match items.len() {
+            0 | 1 => Some((
+                "needs",
+                "for one fillet all around use `k: 0.1`; for one soft place, `k: 0.1, at: arm.start, r: 0.3`",
+            )),
+            2..=8 => None,
+            _ => Some((
+                "takes",
+                "keep the points where the fillet changes; it is even between them",
+            )),
+        };
+        if let Some((verb, help)) = help {
+            self.error(
+                def,
+                &list.span,
+                Diagnostic::error(format!(
+                    "`k[...]` {verb} 2 to 8 points, got {}",
+                    items.len()
+                ))
+                .help(help),
+            );
+            return None;
+        }
+        let points: Vec<Option<(Vec3, f32)>> = items
+            .iter()
+            .map(|item| match &item.node {
+                Expr::Tuple(pair)
+                    if pair.len() == 2 || (pair.len() == 3 && is_inward(&pair[2])) =>
+                {
+                    let point = self.point(&pair[0], def);
+                    let k = self
+                        .number(&pair[1], def)
+                        .and_then(|k| self.not_negative(k, &pair[1], def))
+                        .map(|k| if pair.len() == 3 { -k } else { k });
+                    point.zip(k)
+                }
+                _ => {
+                    self.error(
+                        def,
+                        &item.span,
+                        Diagnostic::error("each item of `k[...]` is a point and its fillet")
+                            .help(format!("example: {example}")),
+                    );
+                    None
+                }
+            })
+            .collect();
+        points.into_iter().collect()
     }
 
     /// `at` and `r` of a `blend` that is smooth in one place only.
@@ -1617,7 +2074,7 @@ impl<'a> Builder<'a> {
             def,
             &value.span,
             Diagnostic::error(format!("`k` cannot be negative ({k})"))
-                .help("`k` is the fillet radius; use `k: 0` for a hard junction"),
+                .help("`k` is the size of the curve: `k: 0` is a hard junction, and `k: 0.1, inward` turns the curve into the parts"),
         );
         None
     }
@@ -1778,6 +2235,40 @@ impl<'a> Builder<'a> {
     }
 }
 
+/// The place of the surface of a shape that is closest to `from`, moved `out`
+/// along the normal there. Walks down the field, so it lands on what is
+/// nearest, whatever the shape was built from.
+fn on_surface(node: &Node, from: Vec3, out: f32) -> Option<Vec3> {
+    let program = Program::compile(node);
+    let size = node.bounds().size().max_element().max(1e-6);
+    let eps = size * 1e-3;
+    let mut q = Vec3A::from(from);
+    let mut d = program.eval(q);
+    for _ in 0..96 {
+        if d.abs() < eps * 0.05 {
+            break;
+        }
+        q -= program.normal(q, eps) * (d * program.step_scale());
+        d = program.eval(q);
+    }
+    // A brush or a relief can leave the walk a little off: that much is fine.
+    (d.abs() < eps * 2.0 + program.moved()).then(|| Vec3::from(q + program.normal(q, eps) * out))
+}
+
+fn is_inward(value: &Spanned<Expr>) -> bool {
+    matches!(&value.node, Expr::Ref(name) if name == INWARD)
+}
+
+/// Notes how much two parts overlap when a junction turned inward leaves them
+/// apart. The joint that overlaps the least is the one to tell about.
+fn note_apart(apart: &mut Option<f32>, fields: &[Program; 2], k: f32, soft: &Soft) {
+    let [a, b] = fields;
+    if bond(a, b, k, soft) <= 0.0 {
+        let deep = bond(a, b, 0.0, &Soft::Everywhere);
+        *apart = Some(apart.map_or(deep, |other| other.min(deep)));
+    }
+}
+
 /// Whether a shape is the same around `at` and around its mirror image, so
 /// that a soft spot on one side of a mirrored pair is meant for both.
 fn same_on_both_sides(field: &Program, at: Vec3, r: f32) -> bool {
@@ -1801,11 +2292,46 @@ fn same_on_both_sides(field: &Program, at: Vec3, r: f32) -> bool {
     })
 }
 
+/// The points of a fillet, with their mirror images when they are all on one
+/// side of a junction that is the same on both: what is said of one cheek is
+/// meant for the other. Someone who wants the two sides of a symmetric shape to
+/// differ gives a point on each side, and the list stays as it is.
+fn on_both_sides(fields: &[Program; 2], points: &[(Vec3, f32)], widest: f32) -> Vec<(Vec3, f32)> {
+    let off: Vec<(Vec3, f32)> = points
+        .iter()
+        .copied()
+        .filter(|(p, _)| p.x.abs() > 1e-3 * widest)
+        .collect();
+    let one_side = off.iter().all(|p| p.0.x > 0.0) || off.iter().all(|p| p.0.x < 0.0);
+    let paired = off.iter().all(|(p, _)| {
+        let r = points
+            .iter()
+            .map(|(other, _)| other.distance(*p))
+            .filter(|d| *d > 0.0)
+            .fold(f32::MAX, f32::min);
+        fields.iter().all(|f| same_on_both_sides(f, *p, r))
+    });
+    let mut all = points.to_vec();
+    if one_side && paired {
+        all.extend(off.iter().map(|(p, k)| (Vec3::new(-p.x, p.y, p.z), *k)));
+    }
+    all
+}
+
 /// Fillet used when a blend does not say its `k`: a quarter of the thinnest
 /// side, so a chain of blends does not swell the model.
 fn default_k(a: &Shape, b: &Shape) -> f32 {
+    0.25 * thinnest(a, b)
+}
+
+/// A fillet wider than this many times the radius of the thinnest part gets a
+/// warning.
+const WIDE_FILLET: f32 = 4.0;
+
+/// Half the smallest side of the two shapes: the radius of the thinnest.
+fn thinnest(a: &Shape, b: &Shape) -> f32 {
     let thin = |s: &Shape| (s.frame.bounds.size() * 0.5).min_element();
-    0.25 * thin(a).min(thin(b))
+    thin(a).min(thin(b))
 }
 
 fn quote_list(names: &[String]) -> String {

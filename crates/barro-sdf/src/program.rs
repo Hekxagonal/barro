@@ -2,7 +2,8 @@
 
 use glam::{Vec3, Vec3A};
 
-use crate::{ops, Aabb, Brush, Local, Node, PartId, Spot, Warp};
+use crate::fillet::{Curve, Fillet, REACH};
+use crate::{ops, Aabb, Brush, Local, Node, PartId, Soft, Spot, Warp};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -14,8 +15,9 @@ pub const MAX_WARPS: usize = 8;
 /// A program as plain numbers, for an evaluator that is not this one (the
 /// viewer's shader). Every instruction is sixteen numbers: the opcode, the
 /// part, two values and three groups of four. `cones` has twelve per cone
-/// and then twelve per segment of a brush stroke (start, one over the length
-/// squared, the way to the other end).
+/// then twelve per segment of a brush stroke (start, one over the length
+/// squared, the way to the other end) and then twelve per point of a blend
+/// with a fillet for each (point, weight).
 /// The layout of each instruction is in `Program::bytecode`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bytecode {
@@ -140,6 +142,14 @@ enum Op {
         radius: f32,
         mirrored: bool,
     },
+    /// The same, with a fillet that depends on the place: `count` pins of the
+    /// program, starting at `first`. `k` is the widest it gets.
+    BlendPoints {
+        k: f32,
+        first: u32,
+        count: u32,
+        curve: Curve,
+    },
     /// Pops `b` then `a`, pushes `a` without `b`.
     Carve {
         k: f32,
@@ -169,8 +179,12 @@ enum Op {
         brush: Brush,
         first: u32,
         count: u32,
-        /// First point of the stroke.
+        /// First and last point of the stroke.
         from: Vec3A,
+        to: Vec3A,
+        /// One over the distance from an end at which the stroke is whole;
+        /// zero for a stroke that does not fade.
+        inv_fade: f32,
         radius: f32,
         amount: f32,
         normal: Vec3A,
@@ -197,6 +211,8 @@ pub struct Program {
     ops: Vec<Op>,
     cones: Vec<Cone>,
     segments: Vec<Segment>,
+    /// Points of the fillets that change around a junction, and their weights.
+    pins: Vec<(Vec3A, f32)>,
     bounds: Aabb,
     step_scale: f32,
     /// Widest blend of the program.
@@ -215,6 +231,7 @@ impl Program {
             ops: Vec::new(),
             cones: Vec::new(),
             segments: Vec::new(),
+            pins: Vec::new(),
             bounds: root.bounds(),
             step_scale: 1.0,
             max_k: 0.0,
@@ -228,8 +245,8 @@ impl Program {
         program
     }
 
-    /// How far the brushes and the relief of the program can move the
-    /// surface, where the most of them pile up. The field away from them is a distance, give or
+    /// How far the brushes, the relief and the grooves of the program can move
+    /// the surface, where the most of them pile up. The field away from them is a distance, give or
     /// take [`Program::step_scale`]; near them it can be off by this much.
     pub fn moved(&self) -> f32 {
         self.moved
@@ -251,6 +268,7 @@ impl Program {
     /// | 14, 15 | brush (adds to the distance), flatten | radius, amount | first segment, count | first point | normal |
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
+    /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         for op in &self.ops {
@@ -302,6 +320,20 @@ impl Program {
                     (r[0], r[2], r[3], r[7]) = (17.0, k, f32::from(u8::from(mirrored)), radius);
                     v3(&mut r, 4, at);
                 }
+                Op::BlendPoints {
+                    k,
+                    first,
+                    count,
+                    curve,
+                } => {
+                    // The pins go after the cones and the segments.
+                    let first = self.cones.len() as u32 + self.segments.len() as u32 + first;
+                    (r[0], r[2]) = (18.0, k);
+                    (r[4], r[5]) = (first as f32, count as f32);
+                    (r[6], r[7]) = (curve.base, curve.round);
+                    (r[8], r[9]) = (curve.floor, curve.floor_soft);
+                    (r[10], r[11]) = (curve.top, curve.top_soft);
+                }
                 Op::Carve { k } => (r[0], r[2]) = (6.0, k),
                 Op::FlatBase { y } => (r[0], r[2]) = (7.0, y),
                 Op::Hollow { wall } => (r[0], r[2]) = (8.0, wall),
@@ -323,6 +355,8 @@ impl Program {
                     first,
                     count,
                     from,
+                    to,
+                    inv_fade,
                     radius,
                     amount,
                     normal,
@@ -338,7 +372,14 @@ impl Program {
                     // The segments go after the cones, in the same list.
                     (r[4], r[5]) = ((self.cones.len() as u32 + first) as f32, count as f32);
                     v3(&mut r, 8, from);
-                    v3(&mut r, 12, normal);
+                    // A stroke has no use for the normal: its other end goes
+                    // there.
+                    if brush == Brush::Flatten {
+                        v3(&mut r, 12, normal);
+                    } else {
+                        v3(&mut r, 12, to);
+                        r[11] = inv_fade;
+                    }
                 }
                 Op::Noise {
                     inv_scale,
@@ -354,6 +395,12 @@ impl Program {
                 a[0], a[1], a[2], s.inv_len2, b[0], b[1], b[2], 0.0, 0.0, 0.0, 0.0, 0.0,
             ]
         });
+        let pins = self.pins.iter().flat_map(|(p, weight)| {
+            let mut record = [0.0; 12];
+            record[..3].copy_from_slice(&p.to_array());
+            record[3] = *weight;
+            record
+        });
         Bytecode {
             slack: (1.25 * self.max_k + self.moved) / self.min_scale,
             min_scale: self.min_scale,
@@ -363,6 +410,7 @@ impl Program {
                 .iter()
                 .flat_map(Cone::numbers)
                 .chain(segments)
+                .chain(pins)
                 .collect(),
         }
     }
@@ -409,6 +457,12 @@ impl Program {
     pub fn sample(&self, p: Vec3A) -> Sample {
         let (distance, part) = self.run(p, f32::INFINITY, 0, |part| part, |near, _, _| near);
         Sample { distance, part }
+    }
+
+    /// The part with the largest share at `p`: the one whose colour leads
+    /// what [`Program::mix`] gives there. `None` for an empty program.
+    pub fn leading_part(&self, p: Vec3A) -> Option<PartId> {
+        (!self.is_empty()).then(|| self.sample(p).part)
     }
 
     /// Blends one value per part (a colour, say) the same way the surface is
@@ -510,7 +564,7 @@ impl Program {
                     stack[top] = (distance, leaf(part));
                     top += 1;
                 }
-                Op::Blend { .. } | Op::BlendAt { .. } => {
+                Op::Blend { .. } | Op::BlendAt { .. } | Op::BlendPoints { .. } => {
                     let (b, a) = (stack[top - 1], stack[top - 2]);
                     top -= 1;
                     let (near, far) = if a.0 <= b.0 { (a, b) } else { (b, a) };
@@ -521,11 +575,19 @@ impl Program {
                             at,
                             radius,
                             mirrored,
-                        } if far.0 - near.0 < k => k * ops::spot(p, at, radius, mirrored),
+                        } if far.0 - near.0 < k.abs() => k * ops::spot(p, at, radius, mirrored),
+                        Op::BlendPoints {
+                            k,
+                            first,
+                            count,
+                            curve,
+                        } if far.0 - near.0 < k => {
+                            curve.at(p, &self.pins[first as usize..(first + count) as usize])
+                        }
                         _ => 0.0,
                     };
                     stack[top - 1] = (
-                        ops::smin(a.0, b.0, k),
+                        ops::join(a.0, b.0, k),
                         mix(near.1, far.1, share(k, far.0 - near.0)),
                     );
                 }
@@ -569,6 +631,8 @@ impl Program {
                     first,
                     count,
                     from,
+                    to,
+                    inv_fade,
                     radius,
                     amount,
                     normal,
@@ -599,7 +663,29 @@ impl Program {
                             // Round at the stroke for a bump, pointed for a
                             // ridge or a groove.
                             let u = 1.0 - if brush == Brush::Inflate { t * t } else { t };
-                            *d += amount * u * u;
+                            let whole = if inv_fade > 0.0 {
+                                let (begin, end) = (
+                                    &self.segments[first as usize],
+                                    &self.segments[(first + count - 1) as usize],
+                                );
+                                let reach = 1.2 * radius.max(1.0 / inv_fade);
+                                let a = stroke_end(
+                                    pa,
+                                    begin.along * begin.inv_len2.sqrt(),
+                                    inv_fade,
+                                    reach,
+                                );
+                                let b = stroke_end(
+                                    p - to,
+                                    -end.along * end.inv_len2.sqrt(),
+                                    inv_fade,
+                                    reach,
+                                );
+                                a.min(b)
+                            } else {
+                                1.0
+                            };
+                            *d += amount * u * u * whole;
                         }
                     }
                 }
@@ -661,7 +747,7 @@ impl Program {
                     part: *part,
                 });
             }
-            Node::Blend { a, b, k, spot } => {
+            Node::Blend { a, b, k, soft } => {
                 // Emitting the deeper side first keeps the stack shallow (a
                 // chain of any length needs two slots).
                 if a.depth() >= b.depth() {
@@ -671,15 +757,26 @@ impl Program {
                     self.emit(b);
                     self.emit(a);
                 }
-                self.max_k = self.max_k.max(*k);
-                self.ops.push(match *spot {
-                    None => Op::Blend { k: *k },
-                    Some(Spot { at, r, mirrored }) => Op::BlendAt {
+                self.max_k = self.max_k.max(k.abs());
+                self.ops.push(match soft {
+                    Soft::Everywhere => Op::Blend { k: *k },
+                    Soft::At(Spot { at, r, mirrored }) => Op::BlendAt {
                         k: *k,
-                        at: at.into(),
-                        radius: r,
-                        mirrored,
+                        at: (*at).into(),
+                        radius: *r,
+                        mirrored: *mirrored,
                     },
+                    Soft::Points(points) => {
+                        let fillet = Fillet::fit(points);
+                        let first = self.pins.len() as u32;
+                        self.pins.extend(fillet.pins);
+                        Op::BlendPoints {
+                            k: *k,
+                            first,
+                            count: points.len() as u32,
+                            curve: fillet.curve,
+                        }
+                    }
                 });
             }
             Node::Carve { a, b, k } => {
@@ -728,6 +825,7 @@ impl Program {
                 radius,
                 amount,
                 normal,
+                fade,
             } => {
                 self.emit(a);
                 let first = self.segments.len() as u32;
@@ -745,12 +843,15 @@ impl Program {
                 }
                 self.segments
                     .extend(points.windows(2).map(|w| segment(w[0], w[1])));
+                let fades = points.len() > 1 && *fade > 0.0;
                 let amount = push(*brush, *amount, *radius);
                 self.ops.push(Op::Brush {
                     brush: *brush,
                     first,
                     count: self.segments.len() as u32 - first,
                     from: points[0].into(),
+                    to: points[points.len() - 1].into(),
+                    inv_fade: if fades { 1.0 / fade } else { 0.0 },
                     radius: *radius,
                     amount,
                     normal: (*normal).into(),
@@ -782,10 +883,15 @@ fn stretch(node: &Node) -> f32 {
         Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } => 1.0,
         // An estimate that can be this much over the distance.
         Node::Ellipsoid { .. } => 1.0 / 0.7,
-        Node::Blend { a, b, k, spot } => {
-            // The fillet of a spot also changes with the place: by at most 3
-            // of its `k` per radius, a sixth of which reaches the field.
-            let fade = spot.map_or(0.0, |s| 0.5 * k / s.r);
+        Node::Blend { a, b, k, soft } => {
+            // A fillet that changes with the place also moves the field. That
+            // of a spot changes by at most 3 of its `k` per radius, a sixth of
+            // which reaches the field.
+            let fade = match soft {
+                Soft::Everywhere => 0.0,
+                Soft::At(s) => 0.5 * k.abs() / s.r,
+                Soft::Points(points) => Fillet::fit(points).fade(),
+            };
             stretch(a).max(stretch(b)) + fade
         }
         Node::Carve { a, b, .. } => stretch(a).max(stretch(b)),
@@ -827,6 +933,19 @@ fn stretch(node: &Node) -> f32 {
     }
 }
 
+/// How much of a stroke there is near one of its ends, from 0 to 1. `q` is
+/// measured from that end and `into` points along the stroke, away from it:
+/// the stroke grows from nothing at the end to whole `1 / inv_fade` further
+/// in. Far from the end it is whole whatever the side, so that a stroke that
+/// curls back behind its own start is not cut there.
+fn stroke_end(q: Vec3A, into: Vec3A, inv_fade: f32, reach: f32) -> f32 {
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    smooth(q.dot(into) * inv_fade).max(smooth(q.length() / reach - 1.0))
+}
+
 /// What a brush adds to the distance at its stroke: positive pushes the
 /// surface in. The falloff is measured from where the surface ends up, so the
 /// push is that much stronger than `amount` for the surface to move by
@@ -842,10 +961,20 @@ fn push(brush: Brush, amount: f32, radius: f32) -> f32 {
 }
 
 /// How far from the field of its primitives the field of `node` can be:
-/// what its brushes and its relief add, one on top of the other.
+/// what its brushes, its relief and its grooves add, one on top of the other.
 fn moved(node: &Node) -> f32 {
     match node {
-        Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => moved(a).max(moved(b)),
+        // A groove takes off a sixth of its width, like a brush.
+        Node::Blend { a, b, k, soft } => {
+            let groove = match soft {
+                Soft::Points(points) => {
+                    REACH * points.iter().fold(0.0f32, |groove, p| groove.max(-p.1))
+                }
+                _ => (-k).max(0.0),
+            };
+            moved(a).max(moved(b)) + groove / 6.0
+        }
+        Node::Carve { a, b, .. } => moved(a).max(moved(b)),
         Node::FlatBase { a, .. }
         | Node::Hollow { a, .. }
         | Node::MirrorX { a }

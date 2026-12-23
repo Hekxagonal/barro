@@ -187,3 +187,35 @@ fn compare_puts_both_versions_at_one_scale() {
     );
     assert_eq!(&barro_render::png(&image)[1..4], b"PNG");
 }
+
+#[test]
+fn a_close_grid_is_centred_on_the_place_and_keeps_the_rest_of_the_model() {
+    use barro_sdf::Aabb;
+    let knob = Node::sphere(Vec3::new(0.9, 0.6, 0.6), 0.1, 1);
+    let place = knob.bounds();
+    let model = Node::blend(Node::sphere(Vec3::ZERO, 1.0, 0), knob, 0.0);
+    let program = Program::compile(&model);
+    let options = RenderOptions {
+        mode: barro_render::Mode::Parts,
+        ..OPTIONS
+    };
+    let (image, closer) = barro_render::render_grid_close(&program, options, &place);
+    assert_eq!(image.dimensions(), (96 * 2 + 2, 96 * 2 + 2));
+    assert!(closer > 3.0 && closer < 6.0, "{closer}");
+    let knob_colour = barro_render::part_color(1);
+    let near = |p: &image::Rgb<u8>, c: [u8; 3]| (0..3).all(|i| p.0[i].abs_diff(c[i]) < 90);
+    // The knob is in the middle of the front, side and top views, and the
+    // ball it sits on is still there around it.
+    for (ox, oy) in [(0, 0), (98, 0), (98, 98)] {
+        assert!(near(image.get_pixel(ox + 48, oy + 48), knob_colour));
+        let ball = (0..96u32 * 96)
+            .map(|i| image.get_pixel(ox + i % 96, oy + i / 96))
+            .filter(|p| !is_background(p) && !near(p, knob_colour))
+            .count();
+        assert!(ball > 96 * 96 / 4, "{ball}");
+    }
+    // A place as large as the model, or larger, is the plain grid.
+    let all = Aabb::new(Vec3::splat(-5.0), Vec3::splat(5.0));
+    let (_, closer) = barro_render::render_grid_close(&program, options, &all);
+    assert_eq!(closer, 1.0);
+}

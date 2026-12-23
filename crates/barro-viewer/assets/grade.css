@@ -1,0 +1,153 @@
+/* The grading page: models side by side, a few grades under each, one row for each group. */
+
+html, body.grading { height: auto; min-height: 100%; }
+body.grading { display: block; }
+
+.grading .bar { position: sticky; top: 0; z-index: 2; }
+.grading .bar h1 a { color: inherit; text-decoration: none; }
+.sheet-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.options {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  font-size: 13px;
+  flex: none;
+}
+.options label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
+.options input { accent-color: var(--clay); margin: 0; }
+.options select,
+.options button {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font: inherit;
+  padding: 3px 8px;
+}
+.options button { cursor: pointer; }
+.options button:hover { border-color: var(--muted); }
+
+.grading main { display: block; padding: 16px; }
+
+.nothing { margin: 18vh auto; max-width: 46ch; text-align: center; color: var(--muted); }
+
+.about { margin: 0 0 16px; max-width: 110ch; }
+.about .how { margin: 0 0 10px; color: var(--muted); }
+.about .how b { color: var(--text); }
+.about dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+.about dt { font-weight: 650; }
+.about dd { margin: 0; color: var(--muted); }
+
+.group + .group { margin-top: 22px; }
+.group > h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.group[data-done="true"] > h2::after { content: " ✓"; color: var(--ok); }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.card h3 {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.card[data-done="true"] h3::after { content: " ✓"; color: var(--ok); }
+
+.card .view {
+  position: relative;
+  aspect-ratio: 1;
+  max-height: 62vh;
+  background: radial-gradient(ellipse at 50% 40%, #2a2725 0%, #171615 75%);
+  cursor: grab;
+}
+.card .view:active { cursor: grabbing; }
+.card .view.light { background: #f6f5f2; }
+.card .view canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.card .view canvas.exact { pointer-events: none; }
+.card .view .hint { font-size: 13px; }
+
+.marks { display: grid; gap: 8px; padding: 12px; }
+.mark { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mark .name { flex: 1; min-width: 7ch; overflow-wrap: anywhere; }
+.mark .steps { display: flex; gap: 4px; flex: none; }
+.mark button {
+  width: 32px;
+  height: 30px;
+  padding: 0;
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.mark button:hover:not(:disabled) { border-color: var(--muted); }
+.mark button:disabled { opacity: 0.35; cursor: default; }
+.mark button[aria-pressed="true"] { background: var(--clay); border-color: var(--clay); color: #1b1512; font-weight: 650; }
+.mark button.half { margin-left: 6px; }
+
+.card textarea,
+.send textarea {
+  width: 100%;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font: inherit;
+}
+.card .note { padding: 0 12px 12px; }
+
+.send { margin: 18px 0 30px; max-width: 110ch; display: grid; gap: 8px; }
+.send label { color: var(--muted); }
+.send .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.send button {
+  padding: 8px 18px;
+  background: var(--clay);
+  color: #1b1512;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.send button:hover:not(:disabled) { filter: brightness(1.08); }
+.send button:disabled { opacity: 0.5; cursor: default; }
+#progress { color: var(--muted); font-variant-numeric: tabular-nums; }
+#sent { color: var(--ok); }
+#sent.failed { color: var(--err); }
+
+@media (max-width: 760px) {
+  .grading .bar { height: auto; flex-wrap: wrap; padding: 8px 12px; gap: 8px 14px; }
+  .options { margin-left: 0; flex-wrap: wrap; }
+}

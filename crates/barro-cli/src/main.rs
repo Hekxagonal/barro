@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use barro_core::{Engine, Revision};
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_render::{render_grid, Mode, RenderOptions};
+use barro_render::outline::{self, Mask, OutlineError};
+use barro_render::{render_grid, render_grid_close, render_turnaround, Mode, RenderOptions, View};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
 use clap::{Parser, Subcommand};
 use notify::{RecursiveMode, Watcher};
@@ -30,6 +31,17 @@ enum Command {
     Run(Run),
     /// Prints the language reference
     Spec,
+    /// Looks at a reference picture: the figures found in it and, with --views, their proportions
+    Reference {
+        /// A PNG or JPEG picture with views of one object on a plain or transparent background
+        file: PathBuf,
+        /// The view of each figure, from left to right: front, right, back, left or skip
+        #[arg(long, value_name = "VIEWS", value_delimiter = ',')]
+        views: Vec<String>,
+        /// Writes a PNG: the picture with its figures numbered or, with --views, each one next to its outline
+        #[arg(long, value_name = "PNG")]
+        out: Option<PathBuf>,
+    },
     /// Summarises the session logs the MCP server writes (session.jsonl)
     EvalReport {
         /// Output folders of MCP sessions, or a folder that holds them
@@ -48,9 +60,15 @@ struct Run {
     /// Side of each view of the PNG, in pixels
     #[arg(long, default_value_t = 512, value_name = "PX")]
     size: u32,
-    /// What the PNG shows: clay, silhouette, parts or curvature
+    /// What the PNG shows: clay, silhouette, parts or curvature; match lays the model over --reference
     #[arg(long, default_value = "clay", value_name = "MODE")]
     mode: String,
+    /// A reference picture and the view of each of its figures, as sheet.png=front,right,back; it can be given again for another file
+    #[arg(long, value_name = "FILE=VIEWS")]
+    reference: Vec<String>,
+    /// Writes a PNG with the model from the front, the right, the back and the left in one row: a reference sheet of it
+    #[arg(long, value_name = "PNG")]
+    turnaround: Option<PathBuf>,
     /// Prints the measures and the print checks as JSON; with --height, in millimetres
     #[arg(long)]
     inspect: bool,
@@ -69,6 +87,9 @@ struct Run {
     /// Shows and exports only this part instead of the whole model
     #[arg(long, value_name = "NAME")]
     part: Option<String>,
+    /// Draws the views close around this part, in place on the model
+    #[arg(long, value_name = "NAME")]
+    focus: Option<String>,
     /// Opens the live viewer on a local page
     #[arg(long)]
     viewer: bool,
@@ -91,6 +112,10 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::EvalReport { dirs } => eval_report(&dirs),
+        Command::Reference { file, views, out } => match reference_command(&file, &views, out) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => fail(&error),
+        },
         Command::Run(run) => match run_command(run) {
             Ok(code) => code,
             Err(message) => {
@@ -98,6 +123,147 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+    }
+}
+
+/// Prints an error of a reference the way the engine prints its own.
+fn complain(error: &OutlineError) {
+    eprintln!("error: {error}\n  help: {}", error.help());
+}
+
+fn fail(error: &OutlineError) -> ExitCode {
+    complain(error);
+    ExitCode::FAILURE
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into(),
+    )
+}
+
+/// The look and the set of one picture, with no scene.
+fn reference_command(
+    file: &Path,
+    views: &[String],
+    out: Option<PathBuf>,
+) -> Result<(), OutlineError> {
+    let name = file_name(file);
+    let sheet = outline::figures(&outline::open(file)?, &name)?;
+    let image = if views.is_empty() {
+        println!("{}", outline::look_text(&sheet, &name));
+        outline::draw_figures(&sheet)
+    } else {
+        let views = outline::name_views(views, sheet.figures.len(), &name)?;
+        let named: Vec<(View, &Mask)> = sheet
+            .figures
+            .iter()
+            .zip(&views)
+            .filter_map(|(figure, view)| Some(((*view)?, &figure.mask)))
+            .collect();
+        let added: Vec<(View, usize)> = named.iter().map(|(v, m)| (*v, m.height())).collect();
+        println!("{}", outline::set_text(&named, &added, &name));
+        outline::draw_set(&sheet, &views)
+    };
+    if let Some(out) = out {
+        match image.save(&out) {
+            Ok(()) => println!("picture in {}", out.display()),
+            Err(e) => eprintln!("error: could not write {}: {e}", out.display()),
+        }
+    }
+    Ok(())
+}
+
+/// Reads every `--reference FILE=VIEWS` into one set; a view given again
+/// replaces the one before.
+fn read_references(specs: &[String]) -> Result<Vec<(View, Mask)>, OutlineError> {
+    let mut set: Vec<(View, Mask)> = Vec::new();
+    for spec in specs {
+        let (file, words) = spec.rsplit_once('=').ok_or(OutlineError::Unchecked)?;
+        let words: Vec<&str> = words.split(',').collect();
+        let path = Path::new(file);
+        let name = file_name(path);
+        let sheet = outline::figures(&outline::open(path)?, &name)?;
+        let views = outline::name_views(&words, sheet.figures.len(), &name)?;
+        for (figure, view) in sheet.figures.into_iter().zip(views) {
+            let Some(view) = view else { continue };
+            set.retain(|(v, _)| *v != view);
+            set.push((view, figure.mask));
+        }
+    }
+    Ok(set)
+}
+
+/// Draws the model over the reference and prints where they differ.
+fn write_match(revision: &Revision, run: &Run, path: &Path) -> bool {
+    if run.part.is_some() || run.focus.is_some() {
+        eprintln!(
+            "error: --mode match compares the whole model\n  help: leave --part and --focus out"
+        );
+        return false;
+    }
+    let started = Instant::now();
+    let done = (|| {
+        let set = read_references(&run.reference)?;
+        let set: Vec<(View, &Mask)> = set.iter().map(|(v, m)| (*v, m)).collect();
+        outline::whole(&set)?;
+        let program = revision
+            .program_of(None)
+            .map_err(|_| OutlineError::EmptyModel)?;
+        let placement = outline::fit(&set, &program).ok_or(OutlineError::EmptyModel)?;
+        let overlays = outline::overlays(&set, &program, &placement);
+        let differences = outline::differences(&overlays, &program, placement.height);
+        let name = |part: u16| revision.parts.get(part as usize).cloned();
+        println!(
+            "{}",
+            outline::match_text(&overlays, &differences, &placement, &name)
+        );
+        Ok::<_, OutlineError>(outline::draw_match(&overlays))
+    })();
+    match done {
+        Ok(image) => match image.save(path) {
+            Ok(()) => {
+                println!(
+                    "match in {} ({:.0} ms)",
+                    path.display(),
+                    started.elapsed().as_secs_f64() * 1000.0
+                );
+                true
+            }
+            Err(e) => {
+                eprintln!("error: could not write {}: {e}", path.display());
+                false
+            }
+        },
+        Err(error) => {
+            complain(&error);
+            false
+        }
+    }
+}
+
+fn write_turnaround(revision: &Revision, run: &Run, path: &Path) -> bool {
+    let program = match revision.program_of(run.part.as_deref()) {
+        Ok(program) => program,
+        Err(diagnostic) => {
+            eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+            return false;
+        }
+    };
+    let options = RenderOptions {
+        size: run.size.clamp(16, 4096),
+        ..RenderOptions::default()
+    };
+    match render_turnaround(&program, options).save(path) {
+        Ok(()) => {
+            println!("turnaround in {}: front, right, back, left", path.display());
+            true
+        }
+        Err(e) => {
+            eprintln!("error: could not write {}: {e}", path.display());
+            false
+        }
     }
 }
 
@@ -219,7 +385,14 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
             println!("{}", summary(&revision));
             let mut done = true;
             if let Some(path) = &run.view {
-                done &= write_view(&revision, run, path);
+                done &= if run.mode.eq_ignore_ascii_case("match") {
+                    write_match(&revision, run, path)
+                } else {
+                    write_view(&revision, run, path)
+                };
+            }
+            if let Some(path) = &run.turnaround {
+                done &= write_turnaround(&revision, run, path);
             }
             if run.inspect {
                 done &= print_inspect(&revision, run);
@@ -265,7 +438,7 @@ fn summary(revision: &Revision) -> String {
 fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
     let Some(mode) = Mode::from_name(&run.mode) else {
         eprintln!(
-            "error: unknown mode `{}`: use clay, silhouette, parts or curvature",
+            "error: unknown mode `{}`: use clay, silhouette, parts, curvature or match",
             run.mode
         );
         return false;
@@ -283,7 +456,16 @@ fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
         mode,
         ..RenderOptions::default()
     };
-    let image = render_grid(&program, options);
+    let image = match &run.focus {
+        None => render_grid(&program, options),
+        Some(focus) => match revision.region_of(focus) {
+            Ok(place) => render_grid_close(&program, options, &place).0,
+            Err(diagnostic) => {
+                eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+                return false;
+            }
+        },
+    };
     match image.save(path) {
         Ok(()) => {
             println!(
@@ -351,6 +533,11 @@ struct Session {
     /// left its result next to the log.
     output_tokens: Option<u64>,
     cost_usd: Option<f64>,
+    /// Times a reference was set, and the views named by the last of them.
+    sets: u32,
+    named: Vec<String>,
+    /// Times `view` was asked to compare with the reference.
+    matches: u32,
 }
 
 fn read_session(log: &Path) -> Option<Session> {
@@ -369,7 +556,23 @@ fn read_session(log: &Path) -> Option<Session> {
                 session.views += (entry["images"].as_u64().unwrap_or(0) > 0) as u32;
             }
             // An eval that asked for the image is a look too.
-            Some("view") => session.views += 1,
+            Some("view") => {
+                session.views += 1;
+                let mode = entry["input"]["mode"].as_str().unwrap_or("");
+                session.matches += (ok && mode.trim().eq_ignore_ascii_case("match")) as u32;
+            }
+            Some("reference") => {
+                let input = &entry["input"];
+                if let (true, true, Some(views)) =
+                    (ok, input["checked"] == true, input["views"].as_array())
+                {
+                    session.sets += 1;
+                    session.named = views
+                        .iter()
+                        .map(|view| view.as_str().unwrap_or("").trim().to_ascii_lowercase())
+                        .collect();
+                }
+            }
             Some("history") => {}
             Some("inspect") => session.inspects += 1,
             Some("export") => session.exports_ok += ok as u32,
@@ -391,6 +594,35 @@ fn read_session(log: &Path) -> Option<Session> {
         session.cost_usd = result["total_cost_usd"].as_f64();
     }
     (session.calls > 0).then_some(session)
+}
+
+/// The picture `eval/run.py` gave a session and the true view of each figure.
+fn given_reference(dir: &Path) -> Option<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(dir.join("reference.json")).ok()?;
+    let given: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let views = given["views"]
+        .as_array()?
+        .iter()
+        .filter_map(|view| Some(view.as_str()?.trim().to_ascii_lowercase()))
+        .collect();
+    Some((given["file"].as_str()?.to_string(), views))
+}
+
+/// How well the scene a session left agrees with its picture, read with the
+/// true views: the overlap of each view, as `--mode match` gives it.
+fn final_overlaps(dir: &Path, file: &str, views: &[String]) -> Option<String> {
+    let script = std::fs::read_to_string(dir.join("scene.barro")).ok()?;
+    let revision = Engine::new().load(&script).ok()?;
+    let program = revision.program.as_ref()?;
+    let spec = format!("{}={}", dir.join(file).display(), views.join(","));
+    let set = read_references(&[spec]).ok()?;
+    let set: Vec<(View, &Mask)> = set.iter().map(|(v, m)| (*v, m)).collect();
+    let placement = outline::fit(&set, program)?;
+    let overlaps: Vec<String> = outline::overlays(&set, program, &placement)
+        .iter()
+        .map(|overlay| format!("{} {:.2}", overlay.view.side_name(), overlay.overlap))
+        .collect();
+    Some(overlaps.join(", "))
 }
 
 fn eval_report(dirs: &[PathBuf]) -> ExitCode {
@@ -467,6 +699,36 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
         share(exported, sessions.len() as u32),
         evals as f64 / sessions.len() as f64
     );
+    // Sessions that were given a picture: what they did with it. A count,
+    // not a grade: the outline says nothing of what is inside it.
+    let given: Vec<_> = sessions
+        .iter()
+        .filter_map(|(dir, session)| Some((dir, session, given_reference(dir)?)))
+        .collect();
+    if !given.is_empty() {
+        println!(
+            "\nsession                          sets  views named  matches  overlap of the model left, with the true views"
+        );
+        for (dir, session, (file, views)) in &given {
+            let name = dir.file_name().map_or_else(
+                || dir.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let named = if session.sets == 0 {
+                "not set"
+            } else if session.named == *views {
+                "as listed"
+            } else {
+                "otherwise"
+            };
+            println!(
+                "{name:<32} {:>4}  {named:>11}  {:>7}  {}",
+                session.sets,
+                session.matches,
+                final_overlaps(dir, file, views).unwrap_or_else(|| "-".to_string())
+            );
+        }
+    }
     if let Some(average) = tokens.checked_div(counted) {
         println!(
             "per session, over {counted} sessions: {average} tokens written, {:.2} USD",

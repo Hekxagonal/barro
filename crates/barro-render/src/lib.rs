@@ -3,9 +3,12 @@
 //! All views are orthographic; the views of one grid share the same scale, so
 //! proportions can be compared between them.
 
-use barro_sdf::{PartId, Program, Vec3A};
+use barro_sdf::{Aabb, PartId, Program, Vec3A};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
+
+pub mod outline;
+pub use outline::render_turnaround;
 
 /// Where the camera stands. The model's front is +Z and up is +Y.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +21,11 @@ pub enum View {
     ThreeQuarter,
     /// From +Y: X to the right, the front of the model at the bottom.
     Top,
+    /// From -Z: the mirror image of the front. Not part of the grid.
+    Back,
+    /// From -X: the mirror image of the side, the front of the model points
+    /// to the right of the image. Not part of the grid.
+    Left,
 }
 
 impl View {
@@ -30,6 +38,8 @@ impl View {
             View::Front => (Vec3A::NEG_Z, Vec3A::Y),
             View::Side => (Vec3A::NEG_X, Vec3A::Y),
             View::Top => (Vec3A::NEG_Y, Vec3A::NEG_Z),
+            View::Back => (Vec3A::Z, Vec3A::Y),
+            View::Left => (Vec3A::X, Vec3A::Y),
             View::ThreeQuarter => {
                 let dir = -Vec3A::new(0.62, 0.45, 1.0).normalize();
                 let right = dir.cross(Vec3A::Y).normalize();
@@ -138,6 +148,14 @@ fn fit(program: &Program, view: View) -> f32 {
     along(right).max(along(up)).max(1e-6) * 1.08
 }
 
+/// A place of the model to look at closely: the centre of the views and half
+/// their side.
+#[derive(Clone, Copy, Debug)]
+struct Frame {
+    center: Vec3A,
+    half: f32,
+}
+
 /// Renders one view of the model, framed to fill the image.
 pub fn render_view(program: &Program, view: View, options: RenderOptions) -> RgbImage {
     let half = if program.is_empty() {
@@ -145,10 +163,16 @@ pub fn render_view(program: &Program, view: View, options: RenderOptions) -> Rgb
     } else {
         fit(program, view)
     };
-    render(program, view, options, half)
+    render(program, view, options, half, None)
 }
 
-fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> RgbImage {
+fn render(
+    program: &Program,
+    view: View,
+    options: RenderOptions,
+    half: f32,
+    close: Option<Frame>,
+) -> RgbImage {
     let size = options.size.max(1);
     let ss = options.supersample.clamp(1, 4);
     let mut image = RgbImage::new(size, size);
@@ -158,15 +182,18 @@ fn render(program: &Program, view: View, options: RenderOptions, half: f32) -> R
     }
 
     let bounds = program.bounds();
-    let center = Vec3A::from(bounds.center());
+    let middle = Vec3A::from(bounds.center());
     let radius = bounds.radius().max(1e-6);
+    let (center, half) = close.map_or((middle, half), |frame| (frame.center, frame.half));
+    // Far enough to be outside the model, wherever the views are centred.
+    let back = radius * 2.0 + center.distance(middle);
     let (dir, up) = view.basis();
     let right = dir.cross(up);
     let pixel = 2.0 * half / size as f32;
     let camera = Camera {
-        origin: center - dir * (radius * 2.0),
+        origin: center - dir * back,
         dir,
-        far: radius * 4.0,
+        far: back + radius * 2.0 + center.distance(middle),
         hit_eps: pixel / ss as f32 * 0.25,
         normal_eps: pixel * 0.5,
         radius,
@@ -241,11 +268,39 @@ pub fn render_grid(program: &Program, options: RenderOptions) -> RgbImage {
             .fold(0.0, f32::max)
     };
     for (i, view) in View::GRID.into_iter().enumerate() {
-        let tile = render(program, view, options, half);
+        let tile = render(program, view, options, half, None);
         let (ox, oy) = ((i as u32 % 2) * (size + GAP), (i as u32 / 2) * (size + GAP));
         image::imageops::replace(&mut grid, &tile, ox as i64, oy as i64);
     }
     grid
+}
+
+/// The standard grid, drawn close around one place of the model: the four
+/// views are centred on `place` and show it with some of what is around it.
+/// Also says how many times closer than [`render_grid`] that is.
+pub fn render_grid_close(
+    program: &Program,
+    options: RenderOptions,
+    place: &Aabb,
+) -> (RgbImage, f32) {
+    const GAP: u32 = 2;
+    let size = options.size.max(1);
+    let mut grid = RgbImage::from_pixel(size * 2 + GAP, size * 2 + GAP, Rgb([255, 255, 255]));
+    let whole = View::GRID
+        .into_iter()
+        .map(|view| fit(program, view))
+        .fold(1e-6, f32::max);
+    let frame = Frame {
+        center: place.center().into(),
+        // Never closer than a fortieth of the model, never wider than all of it.
+        half: (place.radius() * 2.0).clamp(whole / 40.0, whole),
+    };
+    for (i, view) in View::GRID.into_iter().enumerate() {
+        let tile = render(program, view, options, whole, Some(frame));
+        let (ox, oy) = ((i as u32 % 2) * (size + GAP), (i as u32 / 2) * (size + GAP));
+        image::imageops::replace(&mut grid, &tile, ox as i64, oy as i64);
+    }
+    (grid, whole / frame.half)
 }
 
 /// Two versions of a model in one image, at the same scale: `before` in the
@@ -264,7 +319,7 @@ pub fn render_compare(before: &Program, after: &Program, options: RenderOptions)
     let half = if half > 0.0 { half } else { 1.0 };
     for (row, program) in [before, after].into_iter().enumerate() {
         for (column, view) in VIEWS.into_iter().enumerate() {
-            let tile = render(program, view, options, half);
+            let tile = render(program, view, options, half, None);
             let (ox, oy) = (column as u32 * (size + GAP), row as u32 * (size + GAP));
             image::imageops::replace(&mut grid, &tile, ox as i64, oy as i64);
         }

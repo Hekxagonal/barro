@@ -14,23 +14,29 @@ sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
 sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 ```
 
-`sweep` is a tube along a smooth curve through the points; `radius[...]` is its profile, spread evenly from start to end (any number of values, or one number). Use it for limbs, tails, bodies, stems. `at` defaults to the origin.
+`sweep` is a tube on a smooth curve through the points; `radius[...]` is its profile, spread evenly from start to end (any number of values, or one); a small last one makes a point. For limbs, tails, bodies, stems. `at` defaults to the origin.
 
 ## Operations
 
 ```
 blend(a, b, c, k: 0.15)     # smooth union; k is the fillet radius, k: 0 is a hard junction
-blend(body, arm, k: 0.07, at: arm.start, r: 0.2)     # smooth only within r of a point, hard elsewhere
+blend(body, arm, k: 0.07, at: arm.start, r: 0.2)     # smooth only near a point
+blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])     # its own k at each point
+blend(head, body, k: 0.2, inward)     # the curve goes into the parts: a groove
 carve(a, b, k: 0.03)        # a without b (eye sockets, mouths, holes)
 mirror_x(a)                 # a plus its copy on the other side of X
-flat_base(a, y: 0.05)       # cut flat at height y so the piece sits on the print bed
-hollow(a, wall: 0.08)       # keep only a shell that thick, to save material; apply it last
-a |> blend(b, k: 0.1)       # same as blend(a, b, k: 0.1)
+flat_base(a, y: 0.05)       # cut flat at height y, for the print bed
+hollow(a, wall: 0.08)       # keep only a shell that thick
+a |> blend(b, k: 0.1)       # blend(a, b, k: 0.1)
 ```
 
-Use `at` and `r` for a limb that lies along the body: soft at the shoulder, its own outline from there on. With a `mirror_x` pair, both sides get it. `r` is two to three times `k`.
+Use `at` and `r` for a limb that lies along the body: soft at the shoulder only. `r` is two to three times `k`.
 
-Without `k`, `blend` and `carve` pick a small fillet from the size of the parts. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
+Use `k[...]` when one side flows and the other folds: a snout, a cheek, a hanging belly. Give 2 to 8 points. For a long curve, `k` is one to two times the radius of the smaller part. With a `mirror_x` pair, both sides get these points.
+
+`inward` sets rounded parts off from each other, as in a caterpillar. Also for one point: `(drop.bottom, 0.2, inward)`. Too large a `k` cuts them apart.
+
+Without `k`, `blend` and `carve` pick a small fillet. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
 
 ## Sculpting
 
@@ -42,23 +48,22 @@ twist(body, angle: 30)                      # turn the top against the base, in 
 taper(leg, to: 0.6)                         # narrow towards the tip (to: 1.5 widens)
 inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)     # soft bump: cheek, belly, knuckle (by: -0.05 dents)
 pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)    # sharp ridge: brow, spine, fin edge
-crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)     # sharp groove: mouth, eyelid, joint, gill
+crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)    # sharp groove: mouth, eyelid, joint, gill
 flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)     # press a flat spot
 noise(rock, scale: 0.1, amp: 0.01)          # fine relief all over: skin, bark, stone
 ```
 
 `bend`, `twist` and `taper` work along the centre line of a `sweep` or `capsule`, from its start to its end, and from bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow the limb.
 
-A brush is a dab (`at:`) or a stroke (`from:`, `to:`). The stroke is laid on the surface, so a point of the part's box (`local`) is close enough. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r` (a deeper one widens the brush and says so). A brush works on one side: for the other side apply it again, with `local(-u, v, w)`. `by` is positive for every brush: `crease` sinks and `pinch` raises on their own.
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r` (a deeper one widens the brush and says so); a line of a face wants a third. A brush works on one side: add `both_sides` to repeat it on the other. `by` is positive for every brush: `crease` sinks and `pinch` raises on their own.
 
 Brushes chain, each over the result of the one before. Prefer them to more small shapes for what belongs to the surface, like the features of a face:
 
 ```
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
-cheek  = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05)
-cheeks = inflate(cheek, at: head.local(-0.55, -0.25, 0.75), r: 0.22, by: 0.05)
+cheeks = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheeks, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
-face   = crease(brow, from: head.local(-0.3, -0.45, 0.95), to: head.local(0.3, -0.45, 0.95), r: 0.06, by: 0.02)
+face   = crease(brow, spline[head.local(-0.3, -0.4, 0.95), head.local(0, -0.5, 0.95), head.local(0.3, -0.4, 0.95)], r: 0.06, by: 0.02)
 ```
 
 ## Anchors
@@ -69,6 +74,7 @@ Place parts relative to other parts instead of computing coordinates:
 part.top  .bottom  .left  .right  .front  .back    # farthest point of the part on that side
 part.center
 part.local(u, v, w)     # inside the part's box, each from -1 to 1: local(0, 1, 0) is the top
+part.surface(u, v, w)   # on the surface, closest to local(u, v, w): eyes, a nose, spots
 part.start  .end  .axis(t)     # sweep and capsule only: along the centre line, t from 0 to 1
 ```
 
@@ -91,8 +97,6 @@ torso  = sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.4
 neck   = sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 head   = ellipsoid(at: neck.end + up * 0.35, size[0.4, 0.5, 0.45])
 body   = blend(torso, neck, k: 0.15) |> blend(head, k: 0.1)
-eye_l  = sphere(at: head.local(0.4, 0.2, 0.9), r: 0.08)
+eye_l  = sphere(at: head.surface(0.4, 0.2, 1), r: 0.08)
 figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 ```
-
-Work from big to small: main masses first, check the views, then junctions, then sculpting and detail.

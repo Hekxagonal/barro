@@ -6,26 +6,40 @@ The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full 
 
 <a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
-## Status: phase 3 (sculpting)
+## Install
+
+Prebuilt binaries for Windows x64, Linux x64 and macOS (arm64 and x64) come with every [release](https://github.com/Hekxagonal/barro/releases). The npm package `barro-mcp` downloads the one for your machine the first time it runs, so with Node 18 or newer nothing else is needed:
+
+```
+claude mcp add barro -- npx -y barro-mcp --viewer
+npx -y -p barro-mcp barro run scene.barro --view out.png
+```
+
+The first line registers the MCP server in Claude Code; any client that starts a stdio server uses the same command, `npx -y barro-mcp`. The second runs the command line. Without Node, download `barro` and `barro-mcp` from the release, or build them: `cargo install --git https://github.com/Hekxagonal/barro barro-mcp barro-cli`.
+
+What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+## Status: version 0.1.0
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, or in one place only), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
 - meshing with Surface Nets over a pruned grid, with Dual Contouring vertices in the exported mesh so that creases stay sharp;
 - a live viewer in the browser that draws the model itself on the GPU (raymarching in WGSL, with the mesh as the fallback and for the wireframe), with the same view modes, the checks of the model, a timeline of revisions with side by side comparison, a log of every eval and a watch mode;
+- a grading page in that viewer: the agent puts several models side by side, a person grades them, and the grades go back to the agent;
 - a skill with the modelling workflow and proportion tables, and an agent evaluation.
 
-These five were modelled by Claude Opus through the MCP tools, each from a request as short as "a mouse, 60 mm tall", and are shown as the agent left them:
+These three were modelled by Claude Sonnet 5.6 (the dragon and the octopus) and Claude Opus 5.6 (the wizard) through the MCP tools, the wizard and the octopus from a request as short as "an octopus, 60 mm tall" and the dragon from a sentence, and are shown as the agent left them:
 
-![A mouse, a rabbit, a fish, a mushroom and an open hand, in clay](docs/img/cartoons.png)
+![A sitting dragon with its wings half open, a wizard with a hat and a staff and an octopus, in clay](docs/img/cartoons.png)
 
-The scenes are [mouse](examples/mouse.barro), [rabbit](examples/rabbit.barro), [cartoon-fish](examples/cartoon-fish.barro), [cartoon-mushroom](examples/cartoon-mushroom.barro) and [open-hand](examples/open-hand.barro). The agent models a cartoon unless it is asked for something realistic.
+The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and four scenes modelled from a sheet of pictures (a [wizard](examples/wizard-from-picture.barro), a bear cub, a puppy and two dragons), and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
-Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and the distribution of phase 4 (a WASM build on npm, a gallery, release 1.0). The full list is in [docs/status.md](docs/status.md).
+Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and release 1.0. The full list is in [docs/status.md](docs/status.md).
 
 ### Sculpting
 
@@ -40,17 +54,21 @@ mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -
 skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
 ```
 
-`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface (`from:`, `to:`), with a reach `r` and a depth `by`. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
 
 ### Junctions
 
-`k` is how soft a junction is. With `at` and `r` it is soft near one point and dry elsewhere, so a limb that lies along the body keeps its outline:
+`k` is how soft a junction is. With `at` and `r` it is soft near one point and dry elsewhere, so a limb that lies along the body keeps its outline. With a list, one side can flow while the other folds, like a drop running down a wall:
 
 ```
 blend(body, head, k: 0.1)                                     # soft wherever the two are close
 blend(body, mirror_x(arm), k: 0.07, at: arm.start, r: 0.2)    # soft at the shoulders, on both sides
+blend(wall, drop, k[(drop.top, 0.8), (drop.bottom, 0.05)])    # its own fillet at each point, even in between
+blend(head, body, k: 0.2, inward)                             # the curve goes into the parts: a groove between them
 blend(head, eye, k: 0)                                        # a hard junction
 ```
+
+A fillet too wide for its parts swells them into one mass; the answer says so when `k` passes four times the radius of the thinnest one. An `inward` curve too large cuts them apart, and the answer says that too.
 
 ### Live viewer
 
@@ -61,9 +79,13 @@ The page draws the model in one of two ways, picked by "Surface" in the toolbar:
 
 The shader takes a few seconds to compile when the page first loads; the mesh shows until then.
 
+### Grading page
+
+`/grade` on the viewer shows the models an agent put up with the `grade` tool, all on one page, each with the grades the agent asked for. Models the agent gave the same `group` share a row under that heading, so that versions of the same thing stay together: buttons from 1 to 5 with a half step, a note for each model and one for the whole sheet. Turning one model turns all of them (each around its own centre and at its own size), with the same view modes and the same choice between Exact and Mesh. Only the models on screen are drawn, so a long sheet stays light. "Send to the agent" gives every grade at once to the agent that is waiting; they can be changed and sent again. What was filled in survives a reload of the page. It is the only thing a page sends back: the scene stays read-only.
+
 ## With an agent (MCP)
 
-Build the server and register it in your MCP client as a stdio server:
+Register the server in your MCP client as a stdio server, as in [Install](#install), or from a build of your own:
 
 ```
 cargo build --release -p barro-mcp
@@ -73,10 +95,12 @@ claude mcp add barro -- /path/to/barro/target/release/barro-mcp --viewer
 The server carries the language reference in its instructions and in the description of `eval`, so the agent needs nothing else. Ask for a shape and a height.
 
 - `eval` runs a script on the scene. Errors say the line, the part and how to fix, and change nothing.
-- `view` returns one image with the four views; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
+- `view` returns one image with the four views; `focus` draws them close around one part, in place on the model, to check a small feature; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
 - `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+- `reference` takes pictures of what the model should be: a sheet of 3D renders of one object from the front, a side and the back, on a plain background, as a PNG or JPEG file on the machine of the server. Called with the file alone it shows the figures it found and the check the agent has to make; called again with `checked: true` and the view of each figure it sets them and returns their proportions. With three or four views set, `view` with `mode: "match"` lays the outline of the model over each one and lists where they differ, by height and by part.
+- `grade`, only with `--viewer`, asks the person to grade models: it takes up to 48 models (a name, an optional `group` and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 
 ### Requirements
 
@@ -84,13 +108,13 @@ Barro is made for agents that have access to the computer where the server runs.
 
 ### Skill
 
-[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. For Claude Code, copy the folder to `~/.claude/skills/barro`.
+[skills/barro/SKILL.md](skills/barro/SKILL.md) holds the workflow (main masses, silhouette, junctions, detail, print checks) and recipes and proportion tables for cartoon figures, and for a realistic human when asked. Its section "From a picture" says how to model from a turnaround sheet with `reference`, and what to ask an image model for when the person has no such sheet. For Claude Code, copy the folder to `~/.claude/skills/barro`. The npm package and every release carry the same file.
 
 Exported files and the current scene (`scene.barro`) go to a new folder in the temp directory, or to `--out-dir <DIR>`. `--viewer` also opens the live page on `http://localhost:7777` (`--port` changes it); the page is only served to the same machine.
 
 ## From the command line
 
-Needs a recent Rust (tested on 1.99).
+With the binary installed the command is `barro`; from the repository it needs a recent Rust (tested on 1.99):
 
 ```
 cargo run --release -p barro-cli -- run examples/two-spheres.barro --viewer --watch
@@ -106,7 +130,16 @@ To write the image and a mesh ready for a slicer:
 cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
+
+To compare a model with a picture of what it should be, a sheet of 3D renders of one object from the front, a side and the back on a plain background:
+
+```
+cargo run --release -p barro-cli -- reference sheet.png --out figures.png
+cargo run --release -p barro-cli -- run scene.barro --reference sheet.png=front,right,back --view match.png --mode match
+```
+
+The first command shows the figures it found, numbered; with `--views front,right,back` it prints their proportions instead. The second lays the outline of the model over each view (grey where they agree, red where the model lacks clay, blue where it has too much) and lists where they differ most, by height and by part. `right` is the view where the figure faces the left of the picture. `--turnaround sheet.png` draws such a sheet of the model itself. The MCP server does the same with `reference` and `view`.
 
 ## The language
 
@@ -121,10 +154,10 @@ figure = carve(body, mirror_x(eye_l), k: 0.03) |> flat_base()
 
 - Each `name = ...` creates a part. Defining the same name again replaces the definition and recomputes what depends on it.
 - The model is the part no other part uses.
-- Parts are placed relative to each other, not by computed coordinates.
+- Parts are placed relative to each other, not by computed coordinates: `head.top`, `tail.end`, `head.local(u, v, w)` inside its box, `head.surface(u, v, w)` on its surface.
 - X is to the right, Y is up and Z is to the front. Units are relative; the real size is given at export.
 
-The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.md), also printed by `barro spec`.
+The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.md), also printed by `barro spec`. What each parameter means (`k`, `at`, `r`, `by` and the others), with its defaults and limits, is in [docs/language.md](docs/language.md).
 
 ## Crates
 
@@ -136,7 +169,7 @@ The full reference is short: [crates/barro-lang/spec.md](crates/barro-lang/spec.
 | `barro-mesh` | Surface Nets, Dual Contouring vertices, decimation and the export to STL, 3MF, GLB and OBJ |
 | `barro-render` | raymarching on the CPU |
 | `barro-inspect` | measures and print checks, read from the field and a mesh of it |
-| `barro-viewer` | local, read-only page that listens to the core's events and draws the field on the GPU |
+| `barro-viewer` | local page that listens to the core's events and draws the field on the GPU, read-only but for the grades of the grading page |
 | `barro-cli` | the `barro` command |
 | `barro-mcp` | the MCP server, over stdio |
 
@@ -148,6 +181,10 @@ cargo clippy --workspace --all-targets
 cargo fmt --all
 ```
 
+### Releasing
+
+A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and then, in a job of its own that can be run again alone, publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow only builds. Publishing to npm uses no token: the package `barro-mcp` on npmjs.com has this repository and the file `release.yml` as its trusted publisher, with `npm publish` allowed, so renaming the workflow or moving the repository means setting that again.
+
 What the tests cover, by crate:
 
 | Crate | Tests check |
@@ -158,14 +195,14 @@ What the tests cover, by crate:
 | `barro-mesh` | closed meshes on real scenes, sharp vertices, decimation (closed, volume kept, on the surface), the export formats and the triangle budget |
 | `barro-render` | views, modes, silhouettes |
 | `barro-inspect` | pieces, walls, overhangs, balance |
-| `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, and that the WGSL shader is valid |
-| `barro-mcp` | the five tools over stdio against the real binary |
+| `barro-viewer` | the event stream and the frames over a real WebSocket, old revisions over HTTP, a grading sheet from the models to the grades sent back, and that the WGSL shader is valid |
+| `barro-mcp` | the tools over stdio against the real binary, `grade` with the viewer and a page that answers |
 
 Notes for agents working on this repository are in [AGENTS.md](AGENTS.md).
 
 ### Agent evaluation
 
-[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the short cartoon test in use now (`--requests`). `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. Every session is a paid model run.
+[eval/requests.txt](eval/requests.txt) is a fixed list of things to model. [eval/requests-cartoon-2.txt](eval/requests-cartoon-2.txt) is the short cartoon test in use now (`--requests`); [eval/requests-cartoon.txt](eval/requests-cartoon.txt) is the one before it. `eval/run.py` runs each one in a fresh headless Claude Code session that has only the Barro tools and none of the settings, instruction files or memories of the machine, and `barro eval-report` reads the logs the server leaves (`session.jsonl`): how many scripts ran without error, how many evals a model took, how often it looked at the model, whether it was exported, and the tokens written and the cost. [eval/requests-reference.txt](eval/requests-reference.txt) is the test of modelling from a picture: each line has its turnaround sheet in `eval/references/`, which the session finds in its folder, and the report also says what the agent did with it. Every session is a paid model run.
 
 ```
 cargo build --release -p barro-mcp -p barro-cli
@@ -177,11 +214,13 @@ python eval/run.py --out eval-runs/first --model sonnet --skill --only 1-5
 The counts say how the agent worked, not how good the shape is. For that a person grades the rounds without knowing which is which:
 
 ```
-python eval/grade.py sheet --out eval-runs/grades-1 eval-runs/<round> eval-runs/<round>
+python eval/grade.py page --out eval-runs/grades-1 --requests eval/requests-cartoon-2.txt eval-runs/<round> eval-runs/<round>
 python eval/grade.py score eval-runs/grades-1
 ```
 
-The first command draws the models side by side under letters, in an order that changes from row to row, and writes `grades.md`: what each grade means, from [eval/rubric.md](eval/rubric.md), and one table per request to fill in with shape and finish from 1 to 5. The second one gives the mean of each round.
+The first command opens the [grading page](#grading-page) on `http://localhost:7781/grade` with every request on it, a row for each: its models in 3D, side by side under letters, in an order that changes with the request. "Send to the agent", once every grade is given, writes `grades.md`; the page keeps what was filled in if it is reloaded. The second one gives the mean of each round. What each grade means is in [eval/rubric.md](eval/rubric.md).
+
+`python eval/grade.py sheet` draws the same comparison as pictures instead, with a `grades.md` to fill in by hand: that is what a model session grades.
 
 #### Rounds compared
 

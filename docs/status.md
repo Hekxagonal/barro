@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-15; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-23; update it when a phase moves.
 
 ## Phases
 
@@ -10,7 +10,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 | 1 · MVP | done |
 | 2 · Feedback and quality | built; one exit criterion not checked (see below) |
 | 3 · Sculpting | built; the speed criterion is met, the shape criterion is not, on the five requests graded |
-| 4 · Distribution | not started |
+| 4 · Distribution | first release out as 0.1.0, not 1.0 |
 
 ## Open items
 
@@ -33,11 +33,99 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 - **`meshopt` compression of the frames** sent to the viewer.
 - **Remeshing only the blocks that changed.** The viewer meshes the whole model again on every revision. With the GPU view the mesh matters less than it did.
 
-### Phase 4, all of it
+### Phase 4
 
-- WASM build published to npm, to run with `npx`.
-- Documentation and a gallery of examples.
+Started on 2026-12-22, with three decisions of the owner that depart from the plan:
+
+- **Native binaries, not WASM.** The server uses threads, sockets and the viewer, which a WASM build would lose or need rewritten. A tag builds `barro` and `barro-mcp` for Windows x64, Linux x64 and macOS (arm64 and x64) and publishes them in a GitHub release; the npm package `barro-mcp` (`npm/`) is a launcher that downloads the binary of the machine, checks it against the checksum it carries and runs it, so `npx -y barro-mcp` still works without installing anything. Linux arm64 has no binary. `planejamento.md` was not changed.
+- **The first release is 0.1.0.** 1.0 waits for the exit criteria still open above (a real print, the shape criterion of phase 3).
+- **`barro-mcp` is the name on npm**; `barro` was taken there. Nothing is published to crates.io: `cargo install --git` works without it.
+
+Checked on Windows against a local stand-in for the release: download, checksum, a tampered binary refused with nothing installed, the command line exporting a model and the server answering `initialize` through the launcher, with nothing but the protocol on standard output.
+
+Still open:
+
+- A release published without a token: the workflow no longer reads `NPM_TOKEN` and counts on the trusted publisher that the owner sets for `barro-mcp` on npmjs.com (repository `Hekxagonal/barro`, workflow `release.yml`, `npm publish` allowed). It is only proved by the next release.
+- The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
 - Release 1.0.
+
+Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
+
+Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
+- Modelling from a picture is being built on the branch `dev` (see "Modelling from a picture" below), for after this release.
+
+### The grading page
+
+Asked for by the person on 2026-12-18, outside the phases of the plan: a way for an agent to show several models and get grades back.
+
+- The MCP tool `grade` takes up to 48 models (a name, an optional group and a `.barro` file or a script) and up to 8 grades (a name and an optional description), builds each model in an engine of its own and puts them on the page `/grade` of the viewer. Called without models, it waits for the person and returns the grades, the notes and the comment, as lines and as JSON. The tool is only offered when the server runs with `--viewer`, so the evaluation sessions, which run without it, see the same five tools as before.
+- The page draws the models side by side, Exact or Mesh, in the four view modes, and turns them together. Grades go from 1 to 5 in steps of 0.5; one left out comes back as not graded.
+- With this the viewer is no longer strictly read-only, as the plan says: a page can send grades. They go to whoever put the models up (`Viewer::answer`), never to the core, and the request is refused from another origin. `planejamento.md` was not changed.
+- Checked in a browser with WebGPU on the wizard, the octopus and the turtle, through the real binary over stdio: both surfaces, clay, parts and silhouette, turning together, grades with a half, a note, and the answer arriving at the client.
+- From 2026-12-18 the person grades the rounds on this page: `python eval/grade.py page` drives the server over stdio, puts every request on one sheet, a row for each with its models under shuffled letters, and writes the `grades.md` that `score` reads when the person sends with every grade given. For that, also on 2026-12-18, a model got a `group`: models of one group share a row under its heading, a name only has to be new within its group, the limit went from 12 to 48 models, and the page draws only the models on screen. A model session still grades the pictures of `sheet`.
+- Not done: the tool itself does not shuffle or hide names (the script does it), and `barro` itself has no command that opens the page.
+
+### Modelling from a picture: built, one round run
+
+The plan is in [reference-image-plan.md](reference-image-plan.md). On the branch `dev`, from 2026-12-23:
+
+- **Built (step 1 of "Order of work"):** `barro-render/src/outline.rs` cuts a sheet into its figures, reads their proportions, finds where the outlines agree most with the model, lists the bands that differ with the part to name, and draws the three images; `View::Back` and `View::Left`; `Program::leading_part`; in the CLI `barro reference <picture>` (the look, and the set with `--views`), `barro run --reference sheet.png=front,right,back --view out.png --mode match` and `barro run --turnaround sheet.png`. The eleven tests of the plan pass, with two more.
+- **Built (step 2):** the tool `reference` of the MCP server (look, set, what is set, clear), `mode: "match"` of `view`, one sentence in `INTRO`, and a test over stdio. The server reads a picture from any path on its machine, as `grade` reads scenes, PNG or JPEG up to 20 MB: the choice the plan left open, taken on 2026-12-23 because it is the rule that already exists; `--reference-dir` was not added. The picture of the look is sent at 1024 pixels at most.
+- **Built (step 3):** the section "From a picture" of `skills/barro/SKILL.md`, written on 2026-12-23 after the owner saw the trial below and said to go on: the check, the set, the first masses from the numbers, `match` and when to stop, with the request for an image model, what to keep in it and what to adapt. Its numbers (0.99 for a model against its own sheet, 0.6 to 0.7 for another figure of the same kind) are the ones of the trial.
+- **Built (step 4):** `eval/requests-reference.txt` with the five sheets of the trial in `eval/references/` (the wizard, 5, is optional); `eval/run.py` reads `request | picture=views`, copies the picture into the folder of the session, tells the agent its name and not its views, allows `reference`, and leaves `match.png` and `match.txt` of the final model; `barro eval-report` counts sets, whether the views were named as listed, the calls of `match` and the overlap of the model left. Not done from the plan: the list has no sheet that should not pass, the words-only pair has no list of its own, and the grading page does not show the reference next to the models.
+- **Different from the plan:** a picture is read at 2048 pixels on its longer side, not 1024, so that a model against its own turnaround reaches 0.99; a large shape is always a figure of its own and only small shapes are grouped by column, because on a real sheet the tail of one figure reached under the wing of the next; the coarse search is followed by a finer one on the full images; the look and the set have a command of their own, `barro reference`, since they need no scene.
+
+The trial on real sheets (step 2 of "Trying it without paid sessions"), with five sheets the owner made from the requests of 2026-12-22, written without a picture attached: a bear, a rabbit, a baby dragon, a puppy on four legs and a wizard with a staff, a cape and a satchel. One sheet each, 1376 x 768, from one image model.
+
+| | bear | rabbit | dragon | puppy | wizard |
+| --- | --- | --- | --- | --- | --- |
+| plain background, no shadow, no text | yes | yes | yes | yes | yes |
+| cut into 3 figures | yes | yes | yes, after the change to grouping | yes | yes |
+| front and back after mirroring | 0.99 | 0.98 | 0.99 | 0.99 | 0.94 |
+| a figure more than 10% off in height | no | no | no | no | no |
+
+- The views of a generated sheet agreed far better than "Open risks" feared, on these five. The wizard is the lowest because of the staff and the satchel, which is the asymmetry the request asked for.
+- Known answer: the mouse of `examples/` against its own turnaround gives 0.99 in the four views and no line. Against the example scenes of another shape (the dragon and the wizard of `examples/` over the sheets of the trial) the overlaps are 0.57 to 0.71 and the five lines of each view name wings, tail, brim and staff where a person would.
+- `--mode match` takes about as long as `--mode silhouette` on the same scene (3 s for the mouse, 12 s for the wizard of 39 parts, on 4 slow cores): it draws each view twice at 512 pixels, once to place the reference and once in the frame that holds both.
+- Not tried yet: sheets from a picture of the user's (these came from words alone), a kept pose, an object, sheets that should not pass, the check by an agent, and modelling one sheet by hand from the text of `match` alone. No threshold was changed by the trial; `POOR` (0.90) was not reached by any sheet.
+
+#### The first round with pictures, 2026-12-23
+
+`--requests eval/requests-reference.txt --only 1-4`, with the skill, 60 mm, one session a request; the wizard (5) was left for later by the owner. Folders `reference-opus56` and `reference-sonnet56`; the two rounds ran at the same time, so the minutes may be a little high. No client log has a line with `truncated`. The round cost 3.31 USD (2.18 and 1.13).
+
+| Round | Model | Scripts without error | Evals per session | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `reference-opus56` | Opus 5.6 | 18 of 19 | 4.8 | 8149 | 0.55 |
+| `reference-sonnet56` | Sonnet 5.6 | 25 of 27 | 6.8 | 8672 | 0.28 |
+
+All eight sessions exported, set the reference once and named the three views as listed. `match` was asked 2 to 6 times a session by Opus and 2 or 3 times by Sonnet. Overlap of the model left with the true views (front, right, back), and the grades of the owner on the grading page (`eval-runs/grades-reference-1`, shape / finish, `eval/rubric.md`, no notes written):
+
+| Request | Opus 5.6 overlap | Opus 5.6 grades | Sonnet 5.6 overlap | Sonnet 5.6 grades |
+| --- | --- | --- | --- | --- |
+| a bear cub | 0.97, 0.97, 0.97 | 5 / 5 | 0.95, 0.96, 0.95 | 5 / 4 |
+| a rabbit | 0.96, 0.96, 0.96 | 5 / 5 | 0.93, 0.92, 0.93 | 4 / 5 |
+| a baby dragon | 0.95, 0.94, 0.95 | 5 / 5 | 0.94, 0.93, 0.94 | 5 / 5 |
+| a puppy standing on four legs | 0.96, 0.97, 0.96 | 4 / 5 | 0.94, 0.93, 0.94 | 4 / 5 |
+| mean | | 4.75 / 5.00 | | 4.50 / 4.75 |
+
+- Agents made the check and named the views right on every sheet; but every sheet of the list should pass, so this says nothing yet about a sheet that should not.
+- Every model ends between 0.92 and 0.97 of overlap, far from the 0.6 to 0.7 of another figure of the same kind: the agents did follow the outline.
+- The grades are the highest of any round, but this is a new series with four requests and one session each: it is not compared with the cartoon rounds, and there is no words-only round of the same requests to say how much the picture gave. That pair is the next thing to run if the gain is to be measured.
+- The puppy is the only request at 4 in shape for both models.
+
+The wizard (5), run the same day once the owner approved it, into the same folders; the two sessions ran at the same time and took 15 to 17 minutes each, against 1 to 5 for the others. It cost 1.91 USD (1.16 and 0.75), about twice what was said beforehand. Graded on a page of its own (`eval-runs/grades-reference-2`).
+
+| Model | Evals | Looks | `match` asked | Overlap (front, right, back) | Grades (shape / finish) |
+| --- | --- | --- | --- | --- | --- |
+| Opus 5.6 | 6 of 6 clean | 14 | 2 | 0.93, 0.93, 0.90 | 5 / 5 |
+| Sonnet 5.6 | 13 of 13 clean | 16 | 3 | 0.92, 0.85, 0.89 | 5 / 5 |
+
+- Both set the reference once and named the views as listed. With the wizard the rounds stand at 24 of 25 scripts without error, 5.0 evals and 0.67 USD a session for Opus, and 38 of 40, 8.0 and 0.38 for Sonnet; the ten sessions cost 5.22 USD.
+- Over the five requests the owner's grades are 4.80 / 5.00 for Opus 5.6 and 4.60 / 4.80 for Sonnet 5.6. Opus is never behind on a request; with one session each the difference is small.
+- The project page shows four scenes of this round, chosen by the owner and kept in `examples/` as `*-from-picture.barro`: the wizard, the bear cub and the puppy of Opus 5.6 and the baby dragon of Sonnet 5.6. The wizard is the model at the top of the page, and a section of its own sets two dragons side by side: the one of the cartoon series, asked for in one long sentence, and the sitting dragon below, asked for in the same sentence with a sheet.
+- The sitting dragon (request 6), added the same day so that the page compares like with like: the sentence of the dragon of the cartoon series, with a sheet the owner generated for it. One session each, 1.76 USD (Opus 1.21, Sonnet 0.55); both set the reference once, named the views as listed and asked `match` 4 times. Overlap (front, right, back): Opus 5.6 0.94, 0.89, 0.94; Sonnet 5.6 0.89, 0.87, 0.89. The owner chose the one of Opus for the page without knowing which was which; no grades were sent. The tail of the sheet curls on the side opposite to the one asked of the image model, the same in the three views. The words-only dragon of the page is of Sonnet 5.6, so that pair also differs in the model.
+- The owner's comment on the wizards: both came out perfect, the one of Opus the better, and what differs from the picture is only the detail inside the outline. That is what `match` does not measure: the next gain is there, not in the outline.
+- The lower overlap of the wizard, the one sheet that is not symmetrical, did not cost it a grade.
 
 ### Smaller things noticed on the way
 
@@ -221,6 +309,181 @@ Graded blind by a fresh Fable session (`eval-runs/judge-5`). The person chose no
 - **The mean did not move:** -0.12 in both with Sonnet, +0.12 in both with Opus, inside the noise. The two sheets are not strictly comparable: four pictures a row against two, and the old shading against the new one.
 - What cost most now is the agent's: the gill still runs into the side fin (both fish), arms of a rabbit that hang free, hand creases that look stamped.
 
+#### A fillet for each point
+
+`blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])`: its own `k` at 2 to 8 points, even in between, so one side of a junction flows and the other folds. The design and its limits are in [k-mode-plan.md](k-mode-plan.md). Instruction 18 in the program and in the shader; Exact and Mesh show the same shape in the browser on a drop and on a mirrored pair.
+
+`blend(head, body, k: 0.2, inward)`: the curve goes into the parts and leaves a groove between them, for the whole junction or for one point of `k[...]`. `k` is never negative in the language; inside the engine the sign carries the direction (`ops::join`), and a groove counts in `moved` like a brush, up to `k / 6`. A warning says when the curve cuts the parts apart, with the largest `k` that holds, or when they never overlapped. On two balls the warning starts at the same `k` as the loose piece in `inspect`. Views of a model with grooves take about 1.8 times as long. No evaluation round has used it yet.
+
+- Tried on a drop, two balls and three scenes of `cartoon-opus` with one join changed, with no session (`eval-runs/k-points/sheet.png`). It is plain to see on the drop and the balls, slight on the snout of the mouse, the cheeks of the rabbit and the tail of the fish.
+- Views of those three scenes take 1.1 to 1.3 times as long (the mouse is the slowest): the rays walk in shorter steps.
+- Pushed on purpose: on a drop of radius 0.4, a top `k` of 1.6 is a straight ramp, at 3 the drop is gone, and past 4.3 the engine refuses (the fillet would change too fast for the rays). Nothing broke up or got holes. A far away point gets around that limit, and a plain `k` has none: `k: 1000` made a piece 2.6 tall 346 tall, in silence.
+- So a `blend` now warns when `k` is over four times the radius of its thinnest part, in all its forms. None of the 95 saved scenes and examples gets the warning.
+- The person approved it; the skill says when to use it. No recipe does, and **no agent has used it yet**: the next round shows whether they use it, and where they should not.
+
+#### The third cartoon round, with `k[...]` and `inward` (`da77a6e`)
+
+Same requests, options and models as the second round. Nothing else changed but the engine, its manual and the skill.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `inward-sonnet` | Sonnet | 10 of 10 | 2.0 | 12.8 | 1675 | 0.06 |
+| `inward-opus` | Opus | 20 of 21 | 4.2 | 17.8 | 3392 | 0.21 |
+
+All ten sessions exported. Graded blind on one sheet with the second round, by the person (`eval-runs/grades-6`) and by a fresh Fable session (`eval-runs/judge-6`). Shape / finish:
+
+| Round | Person | Fable | Mean of the two |
+| --- | --- | --- | --- |
+| `spot-sonnet` | 3.70 / 3.50 | 3.40 / 3.30 | 3.55 / 3.40 |
+| `inward-sonnet` | 3.60 / 3.80 | 3.60 / 3.30 | 3.60 / 3.55 |
+| `spot-opus` | 4.10 / 4.00 | 4.30 / 3.30 | 4.20 / 3.65 |
+| `inward-opus` | 4.60 / 4.00 | 4.20 / 3.50 | 4.40 / 3.75 |
+
+- **The new joins were hardly used, so the round does not measure them.** `k[...]` is in one final scene (the snout of the Opus mouse) and `inward` in one (stem and cap of the Sonnet mushroom, where Fable read the groove as a notch). `at:`/`r:` is in four, as in the second round. No session got the warning of parts cut apart.
+- **The difference between the rounds is inside the noise:** +0.2 in shape and +0.1 in finish with Opus, +0.05 and +0.15 with Sonnet, on the mean of the two graders. The person gave Opus +0.5 in shape and Fable -0.1.
+- **The level is well above the first cartoon round** (3.44 / 3.12 with Sonnet and 3.94 / 3.19 with Opus on four requests, another sheet). The person had not graded the second round before, and sees a clear gain in shape.
+- **With Opus, the rabbit and the mushroom pass with both graders** (4 or more in both marks), and the mouse with the person. The fish and the hand fail in finish with both: 3 and 3.
+- The graders agree more than in the first round: correlation 0.59 in shape and 0.44 in finish, mean difference 0.62.
+- **What costs now is detail, not junctions:** mouths that break up or come out uneven, eyes that stick out, gill grooves that run into a fin or sit on one side only, knobs on the tips of ears, a swollen wrist, palm lines that look stamped, spots that sink into a cap. The person: the joins are enough for now; refine the detail tools next. Also from the person: arms still sit too close to the body, and a default open pose (A or T) may help.
+
+#### The fourth cartoon round, with the detail tools (`4800189`)
+
+Same requests, options and models as the second and third rounds, on 2026-12-18. The engine has the close-up, the anchor on the surface, strokes that are lines, the new profile of a sweep and the fix of the ellipsoid; the skill has three recipes more, for the rabbit, the mushroom and the hand, which are three of the five requests.
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `detail-sonnet` | Sonnet | 8 of 8 | 1.6 | 12.4 | 1389 | 0.06 |
+| `detail-opus` | Opus | 16 of 16 | 3.2 | 16.2 | 2695 | 0.19 |
+
+All ten sessions exported; no folder of the round has a line with `truncated`.
+
+- **The new tools are used, this time.** Final scenes that use each, of 5: `surface` 5 with Sonnet and 5 with Opus (0 before), a brush along a `spline[...]` 3 and 4, `both_sides` 1 and 1, `k[...]` 1 and 3. A close-up (`focus`) was asked for 5 times over the Opus sessions and never by Sonnet.
+- Sessions are no longer: Sonnet still exports the mushroom and the hand after one `eval`.
+- Blind sheets with the third round beside it: `eval-runs/grades-7` for the person, `eval-runs/judge-7` for a fresh Fable session. Only the Fable session graded: the person found the figures too good to tell apart on this scale and left the page empty. Shape / finish, one grader:
+
+| Round | Fable |
+| --- | --- |
+| `inward-sonnet` | 3.70 / 3.80 |
+| `detail-sonnet` | 4.00 / 3.90 |
+| `inward-opus` | 4.00 / 3.50 |
+| `detail-opus` | 4.30 / 4.00 |
+
+- Up 0.3 in shape with both models, and 0.5 in finish with Opus (0.1 with Sonnet). One grader, and the same grader gave the third round 3.6 / 3.3 and 4.2 / 3.5 on another sheet, so half of that is inside its noise. The rabbit, the mushroom and the hand also had a recipe this time.
+- What it still names: mouths that break up on the mouse, lumpy ear tips on one rabbit, a gill on one side, a wrist wider than the palm, a palm line that is a straight slash (`eval-runs/judge-7/notes.md`).
+
+#### A new list of requests
+
+Decided with the person on 2026-12-18: the first cartoon test is near its ceiling (every Opus request at 3.5 or more, differences between rounds inside the noise) and three of its requests are now recipes. From the next round on the test is `eval/requests-cartoon-2.txt`: the mouse as an anchor to the old series, then a mud monster, an octopus, a dragon, a wizard with a hat and a staff, and a turtle, none of which has a recipe. Requests 7 and 8 are the dragon and the wizard again with every feature spelled out, to see whether the model comes out as asked and how much the length of the request weighs. The two dragons and the two wizards (4, 5, 7 and 8) are optional: the person decides before each round which of them run. With all eight, a round of Sonnet and Opus costs about 2.90 USD; with the four that always run, about 1.10. Rounds on the new list are a new series, compared with the old one only through the mouse.
+
+First round on the new list, the baseline of the series, on 2026-12-18 with the engine at `4800189`, all eight requests, `--skill`:
+
+| Round | Model | Scripts without error | Evals per session | Lines per scene | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `series2-sonnet` | Sonnet | 21 of 21 | 2.6 | 17.2 | 2513 | 0.08 |
+| `series2-opus` | Opus | 42 of 42 | 5.2 | 24.0 | 4803 | 0.28 |
+
+All sixteen sessions exported; no folder of the round has a line with `truncated`. The round cost about 2.90 USD, not the 2.00 foreseen: without a recipe the sessions are longer (5.2 evals with Opus against 3.2 on the old list), and the detailed dragon is the dearest request (0.46 USD with Opus, 9 evals). Graded blind by a fresh Fable session (`eval-runs/judge-8`): `series2-sonnet` 3.56 in shape and 3.81 in finish, `series2-opus` 4.44 and 4.25, over the eight requests. The person graded the same sixteen models on the grading page (`eval-runs/grades-10`): `series2-sonnet` 3.00 and 2.88, `series2-opus` 4.75 and 4.38. Both graders put Opus ahead in every request but the mud monster, which the person called a tie; the person spreads the grades wider (2 for the Sonnet dragons and wizards, 5 for most of Opus). The person gave the short dragon of Opus 3 in shape and the detailed one 5, where Fable gave both 4.5. Notes of the person: the arms of the Sonnet octopus run into each other, and the beard of its detailed wizard runs into the body and the face.
+
+- **The models are further apart than on the old list:** 0.9 in shape, against 0.3 in the fourth round. Without a recipe Sonnet makes drafts (a dragon that reads as a winged pig, a wizard with two dots for a face) where Opus makes finished figures.
+- **A request spelled out is followed.** Of the eight features of the detailed dragon, Opus has all eight and Sonnet five and two in part; of the eight of the detailed wizard, Opus all eight and Sonnet seven and one in part. The grades of the short and the long request are close with both models: the length added what was asked for, not a better figure.
+- The person named the wizard, the octopus and the turtle of Opus the best models so far; they are now the examples of the repository, of the README and of the project page, with the wizard at its top. The five figures of the old list moved to `crates/barro-mesh/tests/scenes`, where the mesh tests still build them.
+
+Proposed and not done: a sheet that shows two pictures of the same request and asks which is better, which separates good figures better than a grade from 1 to 5.
+
+#### The new list with Sonnet 5.6 and Opus 5.6
+
+Second round on the new list, on 2026-12-22, with the engine of version 0.1.0 (no change in the field or in the instructions since the baseline), all eight requests, `--skill`, `--model claude-sonnet-5-6` and `claude-opus-5-6`. The baseline ran Sonnet 5.5 and Opus 5.5, so only the model differs.
+
+| Round | Model | Scripts without error | Evals per session | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- |
+| `s56-sonnet` | Sonnet 5.6 | 51 of 53 | 6.6 | 6628 | 0.19 |
+| `s56-opus` | Opus 5.6 | 29 of 32 | 4.0 | 7196 | 0.37 |
+
+All sixteen sessions exported; no folder of the round has a line with `truncated`. The round cost 4.46 USD (1.52 and 2.94), against 2.81 for the baseline: Sonnet 5.6 sends two and a half times the evals of 5.5 and its scenes are about as long as those of Opus (some 44 and 41 lines without blanks and comments, counted by hand, not by the report).
+
+A fresh session of Fable 5.2 graded the four rounds on one blind sheet (`eval-runs/judge-11`), and the person graded the two new ones on the grading page (`eval-runs/grades-11`):
+
+| Round | Fable, shape | Fable, finish | Person, shape | Person, finish |
+| --- | --- | --- | --- | --- |
+| `series2-sonnet` (5.5) | 3.25 | 3.56 | | |
+| `series2-opus` (5.5) | 3.88 | 3.88 | | |
+| `s56-sonnet` | 4.44 | 4.06 | 4.50 | 4.12 |
+| `s56-opus` | 4.50 | 4.38 | 4.62 | 4.88 |
+
+- **The new models are better on the same engine.** On the same sheet Fable puts Sonnet 5.6 above Opus 5.5 in both grades, and no model of 5.6 below 4 in shape. Its grades for the baseline are lower than the ones it gave on 2026-12-18 (4.44 and 4.25 for Opus then): grades of two sittings do not compare, the order inside one sheet does.
+- **Sonnet has caught up with Opus in shape,** 0.06 apart for Fable and 0.12 for the person, where the baseline had 0.9. What is left between them is finish: 0.3 for Fable, 0.75 for the person.
+- **Where the person took points:** the Sonnet mouse (3 and 3, "the toes are only little balls under a sphere") and the finish of the Sonnet wizard (3). The person gave 5 and 5 to both turtles, both detailed wizards and the Opus octopus, dragon and detailed wizard.
+- The person chose four of them for the project page and the examples: the detailed dragon of Sonnet 5.6, now on the cover and first in the README, the wizard and the mud monster of Opus 5.6 and the octopus of Sonnet 5.6. They replace the scenes of the same name from the baseline; the turtle and the mouse of Opus 5.5 stay. The person also said the scale may need adjusting, the new figures being much more detailed: not done.
+- Fable did not have the whole text of the two long requests, since the sheet cuts the heading; its lists of features for them are read from the figures and are worth less than those of the baseline.
+
+#### Where the detail goes wrong
+
+A study of the defects the graders named in the third round, with no paid session: each one traced to the lines of its scene and fixed by hand where the tools allow (`eval-runs/detail-study/report.md` and `before-after.png`, not versioned). Its findings were not checked a second time.
+
+- **The agent does not see the detail it makes.** `eval` answers with the four views at 384 px of the whole figure, where a mouth is about 15 by 2 pixels, and `view` cannot frame a region of the finished model. In the 20 sessions of the last two rounds `view` was called once at most, never with `size` or `part`.
+- **Sessions are short:** 3 to 5 evals with Opus, 1 to 3 with Sonnet; the hand and the mushroom of Sonnet are one `eval`, `inspect`, `export`.
+- **Tools:** a mouth as a carved tube needs points computed by hand to sit on the surface; a `sweep` always rounds its tip into a knob and shows bands between its cones; a stroke has two points and blunt ends, and two strokes that meet dig twice.
+- **Instructions:** no recipe for a hand or a mushroom; every `crease` in the manual and the skill has `by` at the most allowed, 0.4 of `r`, and agents copy it; the bear recipe and the print table ask for arms that rest on the body.
+- **The agent's choice on that run:** eyes of a fish past the surface, a gill on one side, `inward` between the stem and the cap of a mushroom, where it left a band.
+- Not found out: why the two halves of the mouth of the Opus mouse differ, and small square marks inside shallow ear hollows in views of 1000 px and more.
+
+In the order the study recommends: a close-up in `view`, an anchor on the surface that also works on joined shapes, strokes with three or more points and ends that fade, a `sweep` whose tip narrows to the end, then recipes and shallower examples. The person decided on 2026-12-18 to follow that order, and that an open pose (A or T) waits until models for games are tried: an A pose fails the print check on a 60 mm mouse, the arm would start in mid-air.
+
+#### A close look at one part
+
+First item of that list. `view` takes `focus: "<part>"` (`--focus` in `barro run`): the whole model is drawn, with the four views centred on that part and about twice its size; for a brush, on its strokes (`Node::region`). The answer says how many times closer it is, and that another part may be in front in some of the views. Step 4 of the server's instructions and step 7 of the skill ask for it before the review.
+
+- On the mouse of `inward-opus`, the broken mouth that is a few pixels in the four views is plain to see in the close-up (`eval-runs/close/compare.png`).
+- A close-up takes three to four times as long as the four views of the whole model at the same size (3 to 11 s at 384 px on four scenes of the round), since nearly every ray hits the model.
+- It only frames named parts: a feature made inline, without a name, has to be reached through a neighbour. **No agent has used it yet.**
+
+#### An anchor on the surface
+
+Second item of that list. `part.surface(u, v, w)` is the place of the surface closest to `part.local(u, v, w)`: a walk down the field of the part, so it works on any shape, joined, bent or brushed ones too. A fourth number moves it out along the normal, or in when negative. It replaces the sum of squares the skill asked the agent to do for an eye, which only held on an ellipsoid.
+
+- The bear recipe of the skill and the example of the manual use it for the nose, the eyes and the three points of the mouth; the face comes out the same, with no number worked out by hand (`eval-runs/close/cub-compare.png`).
+- On the fish of `inward-sonnet`, whose eyes stuck out, changing `local` to `surface` in the one line of the eye sets them a little deeper: the difference is slight, since that eye was only just outside (`eval-runs/close/surface-compare.png`).
+- A flat shape placed there still follows the axes, not the surface: a spot on a slope sits tilted. There is no rotation yet.
+- To fit the client's limit, the manual lost its last line ("work from big to small"), which the server's instructions already say. **No agent has used the anchor yet.**
+
+#### Strokes that are lines
+
+Third item of that list. A stroke of `pinch`, `crease` or `inflate` can follow a curve, `spline[p1, p2, p3]` with 2 to 12 points, laid on the surface like the straight one; every stroke now fades out at its two ends, over a length of `r` or a fifth of the stroke; and the word `both_sides` repeats a brush on the other side of X.
+
+- The fade is measured along the first and the last piece of the stroke, not from the closest point of it. Two other ways were tried and left marks at high zoom: a weight at each point of the stroke drew stripes across the fading end, and a distance to the end point left a pimple there.
+- A stroke is cut into shorter pieces than before (0.4 of `r`, up to 40 straight or 64 curved): a bend between two long pieces showed as a tick beside the groove.
+- The mouth of the bear recipe is now a `crease` along a spline instead of a thin `sweep` carved out: one line less, no rim around the mouth, and softer (`eval-runs/close/strokes-compare.png`). It needed a narrow brush and `by` at about a third of `r` to read as a smile, so that is what the manual and the skill say; the study had suggested 0.15 to 0.2, which was too faint here.
+- `both` was the word at first, but scenes already name a part `both`; `both_sides` cannot name a part.
+- Scenes written before change a little: the ends of their strokes are no longer blunt. Not done from the list: two strokes that cross still add up instead of keeping the deeper one.
+- Exact and Mesh draw the same in the viewer. **No agent has used any of this yet.**
+
+#### The profile of a sweep
+
+Fourth item of that list, without the flat section. Only `spline.rs` changed: the evaluators still get a chain of cones.
+
+- **No knob:** the curve through `radius[...]` keeps the slope of its last stretch up to each end, where it used to level off. An ear `radius[0.065, 0.09, 0.05]` now narrows to its tip.
+- **No lines across:** that curve was cut off where it passed the radii it was given, which left two creases around the thinnest place of a stem. It is now a curve that never passes them (flat where they turn from growing to shrinking).
+- **Fewer bands:** a sweep gets more cones when its outline turns (the centre line and the profile together), about 3 degrees a cone, 128 at most, and spends half of them where it turns. Views of a model with such sweeps take about 40% longer to draw; 1.5 degrees was tried, cost 100% and looked the same in clay.
+- What is left: a faint band where the profile is thinnest, seen only in the curvature view, and the section is still round, so a blade or a wrist needs an ellipsoid. Scenes written before change a little: tips are thinner and a start that widens does so sooner.
+- Pictures before and after: `eval-runs/sweep/compare.png`.
+
+#### Square steps in the views of a carved shape
+
+Found by the person on 2026-12-18, on a boot whose mouth is carved with a capsule joined to a flat ellipsoid: in the top view the agent gets, the edge of the hole came out in steps of 8 pixels, while the viewer drew it round.
+
+- **Cause:** the distance of an ellipsoid is an estimate, and deep inside a flat one it grew with the long radii, to 2.5 times the distance on that boot. `step_scale` allows for 1.43. The views are traced in blocks of 8 by 8 pixels that share one wide ray; a ray that crossed the inside of the shape carved out stepped past the edge, and the whole block started behind it.
+- **Fix:** inside, the estimate is held to the way out straight along each axis, which the distance never passes (`ellipsoid` in `ops.rs`, case 2 of `map` in `sdf.wgsl`). The worst ratio inside is now 1.18. The surface does not move; values deep inside a flat ellipsoid are smaller.
+- The test that guarded the estimate only looked outside the surface; one for the inside was added.
+- Before and after: `eval-runs/blocky/compare.png`.
+
+#### Recipes for the detail
+
+Fifth item of that list, in the skill only: no engine change.
+
+- Three recipes more, each a scene that a test builds: the head of a rabbit with ears as flat ellipsoids hollowed and then leaned with `bend`; a mushroom with the cap carved from below, a plain `blend` at the stem and spots set into the cap with the fourth number of `surface`; an open hand with a flat palm and wrist, the thumb joined with `k[...]` and one wide shallow crease (`eval-runs/recipes/draft.png`).
+- The creases of the finger in the realistic part and the first `crease` of the manual are shallower (a fifth and 0.3 of `r`, they were at 0.4, the most allowed).
+- **These are three of the five requests of the cartoon rounds.** A next round measures the recipes as much as the engine on the rabbit, the mushroom and the hand: compare it with the earlier ones knowing that, or add requests the skill has no recipe for.
+
 #### A second grader
 
 A fresh session of Fable 5.2 graded the same three sheets with the same scale, without the keys or the first grades (`eval-runs/judge`). Forty different models; repeated ones are averaged.
@@ -247,4 +510,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (119 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save.
+`cargo test --workspace` (149 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.

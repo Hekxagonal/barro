@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -29,7 +29,7 @@ barro-viewer = { path = "crates/barro-viewer" }
 glam = "0.30"
 rayon = "1.10"
 fast-surface-nets = "0.2"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 chumsky = "0.10"
 miette = { version = "7", features = ["fancy"] }
 thiserror = "2"

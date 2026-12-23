@@ -1,0 +1,21 @@
+# The second cartoon test, from 2026-12-18 on. The first one (requests-cartoon.txt) got hard to
+# grade: its figures came out good, and the skill now has a recipe for three of its five requests.
+# None of these has a recipe in the skill, but the first, which ties this series to the old one.
+# Add after the ones already run, so the numbers of the earlier rounds stay the same.
+# the anchor: the same request as in the first test
+a mouse
+# irregular and lopsided, relief, drips
+a mud monster
+# many thin curved limbs, small repeated detail
+an octopus
+# wings, horns, a long neck and tail, thin parts to print
+a dragon
+# a character with clothes, a hand that holds something
+a wizard with a hat and a staff
+# a pattern on a shell: strokes that cross
+a turtle
+# The dragon and the wizard again, spelled out: does the model come out as asked? Graded item by
+# item. The two dragons and the two wizards (4, 5, 7 and 8) are optional: ask the person before
+# each round which of them to run.
+a dragon sitting upright with its wings half open, two horns curving back, a row of spikes down the neck and tail, the tail curled around its feet, and a closed mouth with two nostrils
+a wizard with a tall pointed hat bent at the tip, a long beard down to the belt, a robe that reaches the ground, and a staff taller than the hat held upright in the right hand, with a ball on top

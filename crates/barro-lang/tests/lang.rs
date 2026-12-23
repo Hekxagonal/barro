@@ -439,9 +439,15 @@ rock = sphere(at: (3, 0, 0), r: 1)
 #[test]
 fn the_recipes_of_the_skill_build_without_a_warning() {
     let skill = include_str!("../../../skills/barro/SKILL.md");
-    // Every code block of the skill is a scene: cartoon recipes, then realistic ones.
-    let scripts: Vec<&str> = skill.split("```").skip(1).step_by(2).collect();
-    assert_eq!(scripts.len(), 5);
+    // Every code block of the skill is a scene: cartoon recipes, then realistic
+    // ones. A block marked `text` is not one: the request for an image model.
+    let scripts: Vec<&str> = skill
+        .split("```")
+        .skip(1)
+        .step_by(2)
+        .filter(|block| !block.starts_with("text"))
+        .collect();
+    assert_eq!(scripts.len(), 8);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");
@@ -521,14 +527,28 @@ fn a_stroke_follows_the_surface() {
     let source = "head = sphere(at: (0, 0, 0), r: 1)
 mouth = crease(head, from: head.local(-0.6, -0.3, 1), to: head.local(0.6, -0.3, 1), r: 0.1, by: 0.04)";
     let (head, creased) = (program("head = sphere(r: 1)"), program(source));
-    for i in 0..=10 {
-        let x = -0.5 + i as f32 * 0.1;
-        // The point of the head right behind this point of the stroke.
+    // The point of the head right behind a point of the stroke.
+    let depth = |x: f32| {
         let on = Vec3A::new(x, -0.3, 1.0).normalize();
         assert!(head.eval(on).abs() < 1e-5);
-        let depth = creased.eval(on);
-        assert!(depth > 0.03, "the groove is only {depth} deep at x = {x}");
+        creased.eval(on)
+    };
+    for i in 0..=8 {
+        let x = -0.4 + i as f32 * 0.1;
+        assert!(
+            depth(x) > 0.03,
+            "the groove is only {} deep at x = {x}",
+            depth(x)
+        );
     }
+    // It fades towards its two ends instead of stopping short.
+    let fading: Vec<f32> = (0..=6).map(|i| depth(0.42 + i as f32 * 0.03)).collect();
+    assert!(fading.windows(2).all(|w| w[1] <= w[0] + 1e-3), "{fading:?}");
+    assert!(
+        fading[0] > 0.03 && fading[6] < fading[0] / 10.0,
+        "{fading:?}"
+    );
+    assert!((depth(-0.5) - depth(0.5)).abs() < 1e-3);
     // Away from the stroke the head is untouched.
     assert_eq!(creased.eval(Vec3A::new(0.0, 1.0, 0.0)), 0.0);
 }
@@ -555,7 +575,8 @@ fn deformations_say_how_to_fix() {
     assert!(with(tail, "taper(tail, to: 0)").contains("from 0.05 to 20"));
     assert!(with(tail, "twist(tail, angle: 30, towards: up)").contains("no argument `towards`"));
     assert!(with(tail, "twist(angle: 30)").contains("takes one shape, got 0"));
-    assert!(with(head, "crease(head, r: 0.1)").contains("either `at` (a dab) or `from` and `to`"));
+    assert!(with(head, "crease(head, r: 0.1)")
+        .contains("one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]`"));
     assert!(with(head, "crease(head, at: head.front)").contains("needs `r`"));
     assert!(with(head, "crease(head, at: head.front, r: 0.1, by: 0.5)")
         .contains("use `by: 0.300` at most; for more, `blend` or `carve`"));
@@ -685,4 +706,327 @@ figure = {join}"
         assert!(found[0].message.contains(says), "{found:#?}");
         assert!(found[0].help.is_some());
     }
+}
+
+#[test]
+fn a_blend_can_have_a_fillet_for_each_point() {
+    let scene = |join: &str| {
+        format!(
+            "wall = ellipsoid(at: (0, 0, -0.5), size[1.2, 1.6, 0.5])
+drop = sphere(at: (0, -0.45, 0.2), r: 0.5)
+cheek = sphere(at: (0.6, 0, 0), r: 0.3)
+figure = {join}"
+        )
+    };
+    let field = |join: &str| {
+        let m = model(&scene(join));
+        let seen = m.warnings.iter().filter(|w| w.message.contains("k["));
+        assert_eq!(seen.count(), 0, "{:#?}", m.warnings);
+        Program::compile(m.root.as_ref().unwrap())
+    };
+    let points = "(drop.top, 1.0), (drop.bottom, 0.06)";
+    let short = field(&format!("blend(wall, drop, k[{points}])"));
+    let long = field(&format!("blend(wall, drop, k: [{points}])"));
+    let (soft, tight) = (
+        field("blend(wall, drop, k: 1)"),
+        field("blend(wall, drop, k: 0.06)"),
+    );
+    let (top, bottom) = (Vec3A::new(0.0, 0.05, 0.2), Vec3A::new(0.0, -0.95, 0.2));
+    assert!((short.eval(top) - soft.eval(top)).abs() < 1e-4);
+    assert!((short.eval(bottom) - tight.eval(bottom)).abs() < 1e-4);
+    assert_eq!(short.eval(top), long.eval(top));
+
+    // What is said of one cheek goes for its mirror image.
+    let pair = field("blend(wall, mirror_x(cheek), k[(cheek.top, 0.4), (cheek.bottom, 0.02)])");
+    // A point on each side says they differ.
+    let differ = field("blend(wall, mirror_x(cheek), k[(cheek.top, 0.4), ((-0.6, 0.3, 0), 0.02)])");
+    let (right, left) = (Vec3A::new(0.6, 0.35, 0.0), Vec3A::new(-0.6, 0.35, 0.0));
+    assert!((pair.eval(right) - pair.eval(left)).abs() < 1e-5);
+    assert!(differ.eval(right) < differ.eval(left) - 0.005);
+
+    let m = model(&scene(
+        "blend(wall, drop, k[((0, 9, 0), 0.5), ((0, 9.5, 0), 0.4)])",
+    ));
+    let far = m.warnings.iter().filter(|w| w.message.contains("far from"));
+    assert_eq!(far.count(), 2, "{:#?}", m.warnings);
+
+    // A fillet that swallows the parts builds, and says so; a long one is fine.
+    let wide = |join: &str| {
+        let m = model(&scene(join));
+        let found = m.warnings.iter().find(|w| w.message.contains("too wide"));
+        found.map(|w| w.help.clone().unwrap())
+    };
+    for join in [
+        "blend(wall, drop, k: 1000)",
+        "blend(wall, drop, k[(drop.top, 3), (drop.bottom, 0.05)])",
+        "blend(wall, drop, k[(drop.top + up * 4, 15), (drop.bottom, 0.05)])",
+    ] {
+        assert!(wide(join).unwrap().contains("from 0.5 to 1"), "{join}");
+    }
+    for join in [
+        "blend(wall, drop)",
+        "blend(wall, drop, k: 2)",
+        "blend(wall, drop, k[(drop.top, 2), (drop.bottom, 0.05)])",
+    ] {
+        assert!(wide(join).is_none(), "{join}");
+    }
+
+    let nine = ["(drop.top, 0.1)"; 9].join(", ");
+    for (join, says) in [
+        ("blend(wall, drop, k[0.1])", "needs 2 to 8 points, got 1"),
+        (
+            &*format!("blend(wall, drop, k[{nine}])"),
+            "takes 2 to 8 points, got 9",
+        ),
+        (
+            "blend(wall, drop, k[0.1, 0.2])",
+            "each item of `k[...]` is a point and its fillet",
+        ),
+        (
+            "blend(wall, drop, k[(0.1, 0.2), (drop.top, 0.1)])",
+            "expected a point here",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, up), (drop.bottom, 0.1)])",
+            "expected a number here",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, -0.1), (drop.bottom, 0.1)])",
+            "`k` cannot be negative (-0.1)",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 0.1), (drop.top, 0.2)])",
+            "two points of `k[...]` are in the same place",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 1), (drop.top + down * 0.1, 0)])",
+            "the fillet goes from 1 to 0 in too short a distance (0.1)",
+        ),
+        (
+            "blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.1)], at: drop.top, r: 1)",
+            "`at` and `r` do not go with it",
+        ),
+        (
+            "carve(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.1)])",
+            "only `blend` takes a `k` for each point",
+        ),
+    ] {
+        let found = errors(&scene(join));
+        assert!(found[0].help.is_some() || says.starts_with("expected"));
+        assert!(found[0].message.contains(says), "{join}: {found:#?}");
+    }
+}
+
+#[test]
+fn a_junction_can_curve_inward() {
+    let scene = |join: &str| {
+        format!(
+            "a = sphere(at: (-0.45, 0, 0), r: 0.6)
+b = sphere(at: (0.45, 0, 0), r: 0.5)
+arm = capsule(from: (0.8, 0.3, 0), to: (1.4, 0.9, 0), radius: 0.2)
+figure = {join}"
+        )
+    };
+    let told = |join: &str| {
+        let m = model(&scene(join));
+        let program = Program::compile(m.root.as_ref().unwrap());
+        let about = |w: &&barro_lang::Diagnostic| w.message.contains("part") && w.part.is_some();
+        let said = m.warnings.iter().find(about);
+        (
+            program,
+            said.map(|w| format!("{} {}", w.message, w.help.clone().unwrap())),
+        )
+    };
+    // Above the junction, where a fillet fills and a groove digs.
+    let seam = Vec3A::new(0.06, 0.32, 0.0);
+    let (hard, _) = told("blend(a, b, k: 0)");
+    let (filled, _) = told("blend(a, b, k: 0.3)");
+    let (dug, said) = told("blend(a, b, k: 0.3, inward)");
+    assert_eq!(said, None);
+    assert!(dug.eval(seam) > hard.eval(seam) + 0.02);
+    assert!(filled.eval(seam) < hard.eval(seam) - 0.02);
+    let (piped, _) = told("a |> blend(b, inward, k: 0.3)");
+    assert_eq!(piped.eval(seam), dug.eval(seam));
+
+    // The parts overlap by 0.2: they come apart at 0.6.
+    for holds in [
+        "blend(a, b, k: 0.58, inward)",
+        "blend(a, b, inward)",
+        "blend(a, b, k: 0.3, at: (0, 0.4, 0), r: 0.4, inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.5), ((0, -0.4, 0), 0.5, inward)])",
+    ] {
+        assert_eq!(told(holds).1, None, "{holds}");
+    }
+    for cut in [
+        "blend(a, b, k: 0.62, inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.7), ((0, -0.4, 0), 0.8)], inward)",
+        "blend(a, b, k[((0, 0.4, 0), 0.7, inward), ((0, -0.4, 0), 0.8, inward)])",
+    ] {
+        let said = told(cut).1.unwrap();
+        assert!(said.contains("cuts the parts apart"), "{said}");
+        assert!(said.contains("`k` of 0.5"), "{said}");
+        assert!(said.contains("is that what you want?"), "{said}");
+    }
+    let said = told("blend(a, arm, k: 0.1, inward)").1.unwrap();
+    assert!(said.contains("do not overlap"), "{said}");
+
+    for (join, says) in [
+        ("blend(a, b, k: -0.3)", "`k` cannot be negative"),
+        ("blend(a, b, k: -0.3, inward)", "`k` cannot be negative"),
+        (
+            "blend(a, b, k[(a.top, 0.3), (a.bottom, -0.3)])",
+            "`k` cannot be negative",
+        ),
+        ("carve(a, b, k: 0.1, inward)", "only goes in a `blend`"),
+        (
+            "blend(a, b, k[((0, 0.1, 0), 1), ((0, 0, 0), 0.2, inward)])",
+            "from 1 to 0.2 inward in too short",
+        ),
+        (
+            "blend(a, b, k[(a.top, 0.3, up), (a.bottom, 0.3)])",
+            "is a point and its fillet",
+        ),
+    ] {
+        let found = errors(&scene(join));
+        assert!(found[0].message.contains(says), "{join}: {found:#?}");
+    }
+    assert!(errors("inward = sphere(r: 1)")[0]
+        .message
+        .contains("cannot name a part"));
+}
+
+#[test]
+fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
+    let page = include_str!("../../../docs/language.md");
+    let scenes: Vec<&str> = page
+        .split("```barro\n")
+        .skip(1)
+        .map(|rest| rest.split("```").next().unwrap())
+        .collect();
+    assert_eq!(scenes.len(), 6);
+    for scene in scenes {
+        let m = model(scene);
+        assert_eq!(m.roots.len(), 1, "{scene}");
+        assert!(m.warnings.is_empty(), "{scene}\n{:#?}", m.warnings);
+    }
+}
+
+#[test]
+fn surface_is_the_closest_place_of_the_surface() {
+    let scene = |anchor: &str| {
+        format!(
+            "head = ellipsoid(at: (0, 1, 0), size[0.6, 0.5, 0.4])
+ear = sphere(at: head.local(0.8, 0.9, 0), r: 0.2)
+skull = blend(head, mirror_x(ear), k: 0.05)
+rough = noise(skull, scale: 0.05, amp: 0.01)
+p = {anchor}
+dot = sphere(at: p, r: 0.05)
+all = blend(rough, dot, k: 0)"
+        )
+    };
+    let on = |shape: &str, anchor: &str| {
+        let m = model(&scene(anchor));
+        let field = |name: &str| {
+            let i = m.parts.iter().position(|p| p == name).unwrap();
+            Program::compile(m.nodes[i].as_ref().unwrap())
+        };
+        // The dot is a ball of radius 0.05 around the point.
+        let (dot, shape) = (field("dot"), field(shape));
+        let p = (0..3).fold(Vec3A::ZERO, |p, _| {
+            p - dot.normal(p, 1e-3) * (dot.eval(p) + 0.05)
+        });
+        (p, shape.eval(p))
+    };
+    for (shape, anchor) in [
+        ("head", "head.surface(0.4, 0.2, 1)"),
+        ("head", "head.surface(1, 1, 1)"),
+        ("head", "head.surface(0, 0, 0.2)"),
+        ("skull", "skull.surface(0.3, -0.5, 1)"),
+        ("skull", "skull.surface(-1, 1, 0)"),
+    ] {
+        let (p, d) = on(shape, anchor);
+        assert!(d.abs() < 2e-3, "{anchor}: {d} at {p}");
+    }
+    // On an ellipsoid along an axis, it is the point of `local` on that axis.
+    let (p, _) = on("head", "head.surface(0, 0, 3)");
+    assert!((p - Vec3A::new(0.0, 1.0, 0.4)).length() < 2e-3, "{p}");
+    // A fourth number goes out of the surface, or into it.
+    assert!((on("head", "head.surface(0, 0, 1, 0.1)").1 - 0.1).abs() < 2e-3);
+    assert!(on("head", "head.surface(0.4, 0.2, 1, -0.05)").1 < -0.03);
+    // A relief leaves it within its height.
+    assert!(on("rough", "rough.surface(0.3, 0.2, 1)").1.abs() < 0.012);
+
+    for (anchor, says) in [
+        (
+            "head.surface(0.4, 0.2)",
+            "`surface` takes 3 or 4 numbers, got 2",
+        ),
+        ("head.surface", "`surface` takes 3 or 4 numbers, got 0"),
+        ("head.surfase(0, 0, 1)", "there is no anchor `surfase`"),
+    ] {
+        let found = errors(&scene(anchor));
+        assert!(found[0].message.contains(says), "{anchor}: {found:#?}");
+    }
+    assert!(errors(&scene("head.surfase(0, 0, 1)"))[0]
+        .help
+        .as_ref()
+        .unwrap()
+        .contains("did you mean `surface`?"));
+}
+
+#[test]
+fn a_stroke_can_curve_and_go_on_both_sides() {
+    let head = "head = sphere(at: (0, 0, 0), r: 1)";
+    let on = |x: f32, y: f32| Vec3A::new(x, y, 1.0).normalize();
+    // A smile through three points: the middle of it is lower than a
+    // straight line between its ends.
+    let smile = program(&format!(
+        "{head}
+mouth = crease(head, spline[head.surface(-0.4, -0.2, 1), head.surface(0, -0.4, 1), head.surface(0.4, -0.2, 1)], r: 0.08, by: 0.02)"
+    ));
+    assert!(smile.eval(on(0.0, -0.4)) > 0.015);
+    assert!(smile.eval(on(0.0, -0.2)).abs() < 0.004);
+    // It is the same on its two halves, and gone at its ends.
+    for x in [0.1, 0.2, 0.3, 0.4] {
+        let y = -0.3;
+        assert!((smile.eval(on(x, y)) - smile.eval(on(-x, y))).abs() < 1e-4);
+    }
+    assert!(smile.eval(on(0.4, -0.2)) < 0.002);
+
+    // One brush on the two sides is the same as two brushes.
+    let both = program(&format!(
+        "{head}
+cheeks = inflate(head, at: head.surface(0.5, -0.2, 0.8), r: 0.2, by: 0.05, both_sides)"
+    ));
+    let two = program(&format!(
+        "{head}
+cheek = inflate(head, at: head.surface(0.5, -0.2, 0.8), r: 0.2, by: 0.05)
+cheeks = inflate(cheek, at: head.surface(-0.5, -0.2, 0.8), r: 0.2, by: 0.05)"
+    ));
+    for p in [on(0.5, -0.2), on(-0.5, -0.2), on(0.0, 0.5), on(-0.3, 0.1)] {
+        assert!((both.eval(p) - two.eval(p)).abs() < 1e-5);
+    }
+    assert!(both.eval(on(-0.5, -0.2) * 1.02) < 0.0);
+
+    let message = |brush: &str| {
+        let diagnostics = errors(&format!("{head}\nface = {brush}"));
+        let first = diagnostics.first().expect("an error");
+        format!(
+            "{} {}",
+            first.message,
+            first.help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message("crease(head, from: head.surface(-0.3, 0, 1), to: head.surface(0.3, 0, 1), r: 0.05, both_sides)")
+        .contains("on the middle or crosses it"));
+    assert!(message("crease(head, spline[head.front], r: 0.05)").contains("2 to 12 points"));
+    assert!(
+        message("crease(head, spline[head.front], from: head.top, r: 0.05)")
+            .contains("needs one of")
+    );
+    assert!(message("flatten(head, spline[head.front, head.top], r: 0.05)").contains("needs `at`"));
+    assert!(message("blend(head, both_sides)").contains("only goes in a brush"));
+    assert!(errors("both_sides = sphere(r: 1)")[0]
+        .message
+        .contains("cannot name a part"));
 }

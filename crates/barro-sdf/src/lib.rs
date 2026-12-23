@@ -8,14 +8,16 @@
 //! Axes follow the Barro convention: X right, Y up, +Z is the front of the model.
 
 mod aabb;
+mod fillet;
 mod grid;
 mod ops;
 mod program;
 
 pub use aabb::Aabb;
+pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
-pub use ops::{ellipsoid, noise, smax, smin, sphere};
+pub use ops::{ellipsoid, join, noise, smax, smin, sphere};
 pub use program::{Bytecode, Program, Sample, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
@@ -78,13 +80,14 @@ pub enum Node {
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
-    /// hard union. With a `spot` the fillet is only there; elsewhere the union
-    /// is hard.
+    /// hard union, and a negative one turns the fillet into the shapes, a
+    /// groove between the two. `soft` says where it is; when it changes from
+    /// place to place, `k` is the widest it can get either way.
     Blend {
         a: Box<Node>,
         b: Box<Node>,
         k: f32,
-        spot: Option<Spot>,
+        soft: Soft,
     },
     /// Smooth subtraction: `a` without `b`.
     Carve { a: Box<Node>, b: Box<Node>, k: f32 },
@@ -115,6 +118,9 @@ pub enum Node {
         radius: f32,
         amount: f32,
         normal: Vec3,
+        /// How far from its two ends a stroke is whole: it fades to nothing
+        /// at them. Zero for a dab, and for a stroke with blunt ends.
+        fade: f32,
     },
     /// `a` with a fine relief: bumps about `scale` wide and `amp` high.
     Noise {
@@ -125,7 +131,18 @@ pub enum Node {
     },
 }
 
-/// Where a smooth union is smooth: whole up to half of `r` from the point
+/// Where a smooth union has its fillet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Soft {
+    /// The same `k` all around.
+    Everywhere,
+    /// Around one place; elsewhere the union is hard.
+    At(Spot),
+    /// A `k` for each of these places, changing evenly between them.
+    Points(Vec<(Vec3, f32)>),
+}
+
+/// One place where a smooth union is smooth: whole up to half of `r` from the point
 /// `at`, fading to nothing at `r`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spot {
@@ -311,19 +328,33 @@ impl Node {
             a: Box::new(a),
             b: Box::new(b),
             k,
-            spot: None,
+            soft: Soft::Everywhere,
         }
     }
 
     /// A union that is smooth at `spot` and hard elsewhere. `k` must not be
     /// above the radius of the spot.
     pub fn blend_at(a: Node, b: Node, k: f32, spot: Spot) -> Self {
-        debug_assert!(spot.r > 0.0 && k <= spot.r);
+        debug_assert!(spot.r > 0.0 && k.abs() <= spot.r);
         Node::Blend {
             a: Box::new(a),
             b: Box::new(b),
             k,
-            spot: Some(spot),
+            soft: Soft::At(spot),
+        }
+    }
+
+    /// A union with the fillet `points[i].1` at the place `points[i].0`,
+    /// changing evenly in between. From 2 to 16 points in different places,
+    /// with a [`fillet_fade`] of 1 at most.
+    pub fn blend_points(a: Node, b: Node, points: Vec<(Vec3, f32)>) -> Self {
+        debug_assert!((2..=16).contains(&points.len()));
+        let widest = points.iter().fold(0.0f32, |k, p| k.max(p.1.abs()));
+        Node::Blend {
+            a: Box::new(a),
+            b: Box::new(b),
+            k: fillet::REACH * widest,
+            soft: Soft::Points(points),
         }
     }
 
@@ -376,7 +407,17 @@ impl Node {
             radius,
             amount,
             normal,
+            fade: 0.0,
         }
+    }
+
+    /// This brush with a stroke that fades to nothing at its two ends, and
+    /// is whole `length` away from them, like a line drawn with a lifted hand.
+    pub fn fading(mut self, length: f32) -> Self {
+        if let Node::Brush { fade, .. } = &mut self {
+            *fade = length.max(0.0);
+        }
+        self
     }
 
     pub fn noise(a: Node, scale: f32, amp: f32, seed: u32) -> Self {
@@ -389,6 +430,21 @@ impl Node {
     }
 
     /// Box that contains the whole surface of this node.
+    /// Where a part is, for a close look at it: the strokes of a brush, the
+    /// box of anything else.
+    pub fn region(&self) -> Aabb {
+        match self {
+            Node::Brush { points, radius, .. } => {
+                let first = Aabb::new(points[0], points[0]);
+                points
+                    .iter()
+                    .fold(first, |all, p| all.union(&Aabb::new(*p, *p)))
+                    .expanded(*radius)
+            }
+            _ => self.bounds(),
+        }
+    }
+
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
         match self {
@@ -400,8 +456,17 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
-            // The fillet of a smooth union bulges at most k/6 beyond the hard union.
-            Node::Blend { a, b, k, .. } => a.bounds().union(&b.bounds()).expanded(k / 6.0),
+            // The fillet of a smooth union bulges at most k/6 beyond the hard
+            // union; a groove only takes off.
+            Node::Blend { a, b, k, soft } => {
+                let widest = match soft {
+                    Soft::Points(points) => {
+                        fillet::REACH * points.iter().fold(0.0f32, |k, p| k.max(p.1))
+                    }
+                    _ => k.max(0.0),
+                };
+                a.bounds().union(&b.bounds()).expanded(widest / 6.0)
+            }
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();
@@ -505,14 +570,20 @@ impl Node {
             Node::Sweep { points, part } => {
                 Node::sweep(points.iter().map(|(p, r)| (flip(p), *r)).collect(), *part)
             }
-            Node::Blend { a, b, k, spot } => Node::Blend {
+            Node::Blend { a, b, k, soft } => Node::Blend {
                 a: Box::new(a.mirrored_x()),
                 b: Box::new(b.mirrored_x()),
                 k: *k,
-                spot: spot.map(|s| Spot {
-                    at: flip(&s.at),
-                    ..s
-                }),
+                soft: match soft {
+                    Soft::Everywhere => Soft::Everywhere,
+                    Soft::At(s) => Soft::At(Spot {
+                        at: flip(&s.at),
+                        ..*s
+                    }),
+                    Soft::Points(points) => {
+                        Soft::Points(points.iter().map(|(p, k)| (flip(p), *k)).collect())
+                    }
+                },
             },
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),

@@ -1,6 +1,6 @@
 # Plan: a fillet that changes around the junction
 
-Status: approved, being implemented. Written on 2026-12-17 against commit `49e4af5`. Line references are by name, not by number. Numbers marked *(prototype)* come from a Python copy of the field, not from the engine.
+Status: implemented. The person approved the pictures on 2026-12-17. Written on 2026-12-17 against commit `49e4af5`. Line references are by name, not by number. Numbers marked *(prototype)* come from a Python copy of the field, not from the engine.
 
 ## What it is for
 

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use barro_lang::{build, parse, Definition, Diagnostic, Statement};
-use barro_sdf::{Node, Program};
+use barro_sdf::{Aabb, Node, Program};
 use tokio::sync::broadcast;
 
 pub use barro_lang::{Diagnostic as EngineDiagnostic, Severity};
@@ -39,17 +39,26 @@ pub struct Revision {
 impl Revision {
     /// The program to show or export: the whole model, or one named part.
     pub fn program_of(&self, part: Option<&str>) -> Result<Arc<Program>, Box<Diagnostic>> {
-        let Some(name) = part else {
-            return self.program.clone().ok_or_else(|| {
+        match part {
+            Some(name) => Ok(Arc::new(Program::compile(self.node_of(name)?))),
+            None => self.program.clone().ok_or_else(|| {
                 Box::new(
                     Diagnostic::error("the scene has no shape yet")
                         .help("define one first, such as `body = sphere(r: 0.5)`"),
                 )
-            });
-        };
+            }),
+        }
+    }
+
+    /// Where a named part is, to look at it closely: see [`Node::region`].
+    pub fn region_of(&self, name: &str) -> Result<Aabb, Box<Diagnostic>> {
+        Ok(self.node_of(name)?.region())
+    }
+
+    fn node_of(&self, name: &str) -> Result<&Node, Box<Diagnostic>> {
         match self.parts.iter().position(|p| p == name) {
             Some(i) => match &self.nodes[i] {
-                Some(node) => Ok(Arc::new(Program::compile(node))),
+                Some(node) => Ok(node),
                 None => Err(Box::new(Diagnostic::error(format!(
                     "`{name}` is a number or a point, not a shape"
                 )))),

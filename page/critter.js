@@ -30,9 +30,11 @@ const Critter = (() => {
     if (r.length === 1) return r[0];
     if (r.length === 2) return r[0] + (r[1] - r[0]) * t;
     const n = r.length, u = t * (n - 1), i = Math.min(Math.floor(u), n - 2), f = u - i;
-    const [a, b, c, d] = [r[Math.max(i - 1, 0)], r[i], r[i + 1], r[Math.min(i + 2, n - 1)]];
-    const v = .5 * (2 * b + (c - a) * f + (2 * a - 5 * b + 4 * c - d) * f * f + (3 * b - a - 3 * c + d) * f * f * f);
-    return Math.min(Math.max(v, Math.min(...r)), Math.max(...r));
+    const m = i => { if (i === 0) return r[1] - r[0]; if (i === n - 1) return r[n - 1] - r[n - 2];
+      const p = r[i] - r[i - 1], q = r[i + 1] - r[i]; if (p * q <= 0) return 0;
+      const most = 3 * Math.min(Math.abs(p), Math.abs(q)); return Math.min(Math.max(.5 * (p + q), -most), most); };
+    const f2 = f * f, f3 = f2 * f;
+    return r[i] + m(i) * (f3 - 2 * f2 + f) + (r[i + 1] - r[i]) * (3 * f2 - 2 * f3) + m(i + 1) * (f3 - f2);
   }
 
   function sample(points, radii) {
@@ -45,13 +47,28 @@ const Critter = (() => {
     else for (let i = 0; i < spans; i++) for (let s = 1; s <= 24; s++) line.push(catmull(at(i - 1), at(i), at(i + 1), at(i + 2), s / 24));
     const long = [0];
     for (let i = 1; i < line.length; i++) long.push(long[i - 1] + len(sub(line[i], line[i - 1])));
-    const count = Math.min(Math.max(spans === 1 ? knots * 6 : Math.max(spans * 12, knots * 6), 1), 128), out = [];
-    for (let i = 0, c = 0; i <= count; i++) {
-      const t = i / count, goal = t * long[long.length - 1];
+    /* The tube at even steps, then its cones: half spread evenly along the
+     * length and half where the outline turns, as in `sample` of spline.rs. */
+    const N = 256, fine = [], out = [], total = long[long.length - 1];
+    for (let i = 0, c = 0; i <= N; i++) {
+      const t = i / N, goal = t * total;
       while (c + 2 < long.length && long[c + 1] < goal) c++;
       const f = Math.min(Math.max((goal - long[c]) / Math.max(long[c + 1] - long[c], 1e-12), 0), 1);
-      out.push([line[c].map((v, e) => v + (line[c + 1][e] - v) * f), radiusAt(radii, t)]);
+      fine.push([line[c].map((v, e) => v + (line[c + 1][e] - v) * f), radiusAt(radii, t)]);
     }
+    const step = total / N, head = i => { const d = sub(fine[i + 1][0], fine[i][0]), l = len(d) || 1; return d.map(v => v / l); };
+    const slope = i => Math.atan((fine[i + 1][1] - fine[i][1]) / step), turned = Array(N + 1).fill(0);
+    for (let i = 1; i < N; i++) { const p = head(i - 1), q = head(i);
+      turned[i] = turned[i - 1] + Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])) + Math.abs(slope(i) - slope(i - 1)); }
+    const turn = turned[N] = turned[N - 1], least = spans === 1 ? knots * 6 : Math.max(spans * 12, knots * 6);
+    const count = Math.min(Math.max(least, Math.ceil(turn / .05), 1), 128), measure = i => turn > 1e-4 ? .5 * i / N + .5 * turned[i] / turn : i / N;
+    for (let i = 0, c = 0; i < count; i++) {
+      const goal = i / count;
+      while (c + 2 <= N && measure(c + 1) < goal) c++;
+      const l = measure(c), f = Math.min(Math.max((goal - l) / Math.max(measure(c + 1) - l, 1e-12), 0), 1), [a, b] = [fine[c], fine[c + 1]];
+      out.push([a[0].map((v, e) => v + (b[0][e] - v) * f), a[1] + (b[1] - a[1]) * f]);
+    }
+    out.push(fine[N]);
     return out;
   }
 

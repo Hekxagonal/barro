@@ -50,6 +50,14 @@ fn smin(a: f32, b: f32, k: f32) -> f32 {
   return min(a, b) - h * h * h * k / 6.0;
 }
 
+// A fillet for a positive `k`, a groove for a negative one: `ops::join`.
+fn join(a: f32, b: f32, k: f32) -> f32 {
+  if (k < 0.0) {
+    return 2.0 * min(a, b) - smin(a, b, -k);
+  }
+  return smin(a, b, k);
+}
+
 // How much of the other side of a blend shows: 0 away from the fillet, 1/2
 // in its middle.
 fn share(k: f32, gap: f32) -> f32 {
@@ -72,6 +80,21 @@ fn spot(p: vec3f, at: vec3f, radius: f32, mirrored: bool) -> f32 {
     return here;
   }
   return 1.0 - (1.0 - here) * (1.0 - fade(p, vec3f(-at.x, at.yz), radius));
+}
+
+// The fillet at `p` of a blend with one for each point, the same as
+// `Curve::at` in `fillet.rs`.
+// a: first record, count, base, rounding; b: the limits and their softness.
+fn fillet(p: vec3f, a: vec4f, b: vec4f) -> f32 {
+  var k = a.z;
+  let first = i32(a.x);
+  for (var j = first; j < first + i32(a.y); j++) {
+    let pin = records[3 * j];
+    let away = p - pin.xyz;
+    k += pin.w * sqrt(dot(away, away) + a.w);
+  }
+  k = smin(k, b.z, b.w);
+  return -smin(-k, -b.x, b.y);
 }
 
 // Two spheres and the cone tangent to both.
@@ -178,12 +201,19 @@ fn map(start: vec3f, band: f32) -> vec4f {
         top++;
       }
       case 2 {
-        let q = p - a.xyz;
-        let k0 = length(q * b.xyz);
-        let k1 = length(q * b.xyz * b.xyz);
+        let s = (p - a.xyz) * b.xyz;
+        let k0 = length(s);
+        let k1 = length(s * b.xyz);
         var d = -a.w;
         if (k1 >= 1e-12) {
           d = k0 * (k0 - 1.0) / k1;
+          if (k0 < 1.0) {
+            // Inside, never farther than the way out along each axis.
+            let squares = s * s;
+            let others = vec3f(squares.x + squares.y + squares.z) - squares;
+            let out = (sqrt(max(vec3f(1.0) - others, vec3f(0.0))) - abs(s)) / b.xyz;
+            d = max(d, -min(out.x, min(out.y, out.z)));
+          }
         }
         stack[top] = vec4f(part_color(h.y), d);
         top++;
@@ -205,7 +235,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
         stack[top] = vec4f(part_color(h.y), d);
         top++;
       }
-      case 5, 17 {
+      case 5, 17, 18 {
         let y = stack[top - 1];
         let x = stack[top - 2];
         top--;
@@ -218,8 +248,14 @@ fn map(start: vec3f, band: f32) -> vec4f {
         var k = h.z;
         if (code == 17) {
           k *= spot(p, a.xyz, a.w, h.w > 0.5);
+        } else if (code == 18) {
+          if (other.w - near.w < k) {
+            k = fillet(p, a, b);
+          } else {
+            k = 0.0;
+          }
         }
-        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), smin(x.w, y.w, k));
+        stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), join(x.w, y.w, k));
       }
       case 6 {
         let y = stack[top - 1];
@@ -277,7 +313,20 @@ fn map(start: vec3f, band: f32) -> vec4f {
         if (t < 1.0) {
           // Round at the stroke for a bump, pointed for a ridge or a groove.
           let v = 1.0 - select(t * t, t, h.y > 0.5);
-          stack[top - 1].w += h.w * v * v;
+          // A stroke that fades grows from nothing at its two ends (`b` and
+          // `c`), along its first and its last segment.
+          var whole = 1.0;
+          if (b.w > 0.0) {
+            let last = first + i32(a.y) - 1;
+            let reach = 1.2 * max(h.z, 1.0 / b.w);
+            let into = records[3 * first + 1].xyz * sqrt(records[3 * first].w);
+            let back = -records[3 * last + 1].xyz * sqrt(records[3 * last].w);
+            whole = min(
+              stroke_end(p - b.xyz, into, b.w, reach),
+              stroke_end(p - c.xyz, back, b.w, reach),
+            );
+          }
+          stack[top - 1].w += h.w * v * v * whole;
         }
       }
       case 15 {
@@ -306,6 +355,15 @@ fn map(start: vec3f, band: f32) -> vec4f {
     }
   }
   return stack[0];
+}
+
+// How much of a stroke there is near one of its ends, the same as
+// `stroke_end` in `barro_sdf`.
+fn stroke_end(q: vec3f, into: vec3f, inv_fade: f32, reach: f32) -> f32 {
+  return max(
+    smoothstep(0.0, 1.0, dot(q, into) * inv_fade),
+    smoothstep(0.0, 1.0, length(q) / reach - 1.0),
+  );
 }
 
 fn normal_at(p: vec3f, h: f32) -> vec3f {

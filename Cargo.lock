@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "barro-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-core",
  "barro-inspect",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "barro-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-lang",
  "barro-sdf",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "barro-inspect"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-mesh",
  "barro-sdf",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "barro-lang"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-sdf",
  "chumsky",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "barro-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-core",
  "barro-inspect",
@@ -247,6 +247,7 @@ dependencies = [
  "barro-viewer",
  "base64 0.23.1",
  "clap",
+ "image",
  "rmcp",
  "schemars",
  "serde",
@@ -256,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "barro-mesh"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-lang",
  "barro-sdf",
@@ -269,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "barro-render"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "barro-sdf",
  "image",
@@ -278,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "barro-sdf"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "glam 0.30.10",
  "proptest",
@@ -287,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "barro-viewer"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "barro-core",
@@ -1152,6 +1153,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -2870,4 +2873,19 @@ dependencies = [
  "crc32fast",
  "log",
  "simd-adler32",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3514e5fd6f1c692bc739bae3db0800e91556c305919b06c4d757f69be1da4453"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb1cee40a2340f6da285a47e41ff72a40a3a62b23ded56a1612683014489165"
+dependencies = [
+ "zune-core",
 ]

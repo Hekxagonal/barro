@@ -238,7 +238,9 @@ pub fn inspect(
     let deviation = positions
         .par_iter()
         .step_by(stride)
-        .map(|p| program.eval(Vec3A::new(-p.x, p.y, p.z)).abs())
+        // One side against the other, not against zero: in a narrow groove the
+        // mesh itself is a little off the surface.
+        .map(|p| (program.eval(Vec3A::new(-p.x, p.y, p.z)) - program.eval(*p)).abs())
         .reduce(|| 0.0, f32::max);
     let mirrored_x = deviation < cell * 0.75;
 

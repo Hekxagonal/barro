@@ -124,6 +124,43 @@ fn ellipsoid_scaled_by_step_scale_never_overestimates() {
     println!("worst estimate/true ratio: {worst}");
 }
 
+/// Inside too: a ray that crosses a shape carved out steps by this distance,
+/// and deep inside a flat ellipsoid the first estimate is several times off.
+#[test]
+fn ellipsoid_scaled_by_step_scale_never_overestimates_inside() {
+    let shapes = [
+        Vec3A::new(0.7, 0.26, 0.7),
+        Vec3A::new(1.0, 0.5, 0.75),
+        Vec3A::new(1.0, 0.1, 1.0),
+        Vec3A::new(0.15, 1.2, 0.15),
+        Vec3A::new(2.0, 0.1, 0.4),
+    ];
+    let mut worst = 0.0f32;
+    for radii in shapes {
+        let program = Program::compile(&Node::ellipsoid(Vec3::ZERO, radii.into(), 0));
+        let scale = program.step_scale();
+        let n = 8;
+        for ix in 0..n {
+            for iy in 0..n {
+                for iz in 0..n {
+                    let p = Vec3A::new(ix as f32, iy as f32, iz as f32) / n as f32 * radii;
+                    let d = -program.eval(p);
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    let truth = ellipsoid_distance(p, radii);
+                    worst = worst.max(d / truth);
+                    assert!(
+                        d * scale <= truth + 5e-3,
+                        "radii {radii:?} p {p:?}: estimate {d} (x{scale}) > true {truth}"
+                    );
+                }
+            }
+        }
+    }
+    println!("worst estimate/true ratio inside: {worst}");
+}
+
 #[test]
 fn part_follows_the_closest_primitive() {
     let node = Node::blend(
@@ -347,7 +384,7 @@ fn sweep_is_the_union_of_its_capsules() {
     }
 }
 
-use barro_sdf::{noise, sample_grid, Brush, Spot, Warp};
+use barro_sdf::{fillet_fade, noise, sample_grid, Brush, Spot, Warp};
 
 const UP: Vec3 = Vec3::Y;
 const SIDE: Vec3 = Vec3::X;
@@ -366,7 +403,7 @@ fn scattered(count: usize, half: f32) -> impl Iterator<Item = Vec3A> {
 
 /// Every deformation at once, over a shape with ellipsoids and a sweep.
 fn sculpted() -> Node {
-    let body = Node::blend(
+    let body = Node::blend_points(
         Node::ellipsoid(Vec3::new(0.0, 0.6, 0.0), Vec3::new(0.5, 0.7, 0.4), 0),
         Node::sweep(
             vec![
@@ -376,7 +413,10 @@ fn sculpted() -> Node {
             ],
             1,
         ),
-        0.15,
+        vec![
+            (Vec3::new(0.45, 0.5, 0.0), 0.2),
+            (Vec3::new(0.35, 0.0, 0.0), 0.05),
+        ],
     );
     let twisted = Node::warp(body, Warp::Twist { angle: 0.9 }, Vec3::ZERO, UP, SIDE, 1.3);
     let bent = Node::warp(
@@ -682,10 +722,21 @@ fn bytecode_has_sixteen_numbers_per_instruction() {
     // Every instruction starts with a known opcode, and pushes and pops pair up.
     let mut open = 0i32;
     for op in code.ops.chunks(16) {
-        assert!((1.0..=17.0).contains(&op[0]) && op[0].fract() == 0.0);
+        assert!((1.0..=18.0).contains(&op[0]) && op[0].fract() == 0.0);
         match op[0] as u32 {
             9..=12 => open += 1,
             13 => open -= 1,
+            18 => {
+                // Its points are in the list, past the cones and the strokes.
+                let (first, count) = (op[4] as usize, op[5] as usize);
+                assert_eq!(count, 2);
+                assert!((first + count) * 12 <= code.cones.len());
+                let x: Vec<f32> = (first..first + count).map(|i| code.cones[12 * i]).collect();
+                assert!(
+                    x.iter().all(|x| (x.abs() - 0.4).abs() < 0.06),
+                    "points at x = {x:?}"
+                );
+            }
             _ => {}
         }
         assert!(open >= 0);
@@ -782,4 +833,349 @@ fn a_spot_keeps_the_ray_steps_safe() {
             assert!(change * scale <= (p - q).length() + 1e-5, "at {p}");
         }
     }
+}
+
+/// The width of the fillet these points give at `p`. Between two copies of
+/// one shape the whole fillet shows: a sixth of it is taken off the distance.
+fn width(points: &[(Vec3, f32)]) -> impl Fn(Vec3A) -> f32 {
+    let ball = || Node::sphere(Vec3::ZERO, 0.5, 0);
+    let one = Program::compile(&ball());
+    let both = Program::compile(&Node::blend_points(ball(), ball(), points.to_vec()));
+    move |p| 6.0 * (one.eval(p) - both.eval(p))
+}
+
+/// Points around a ring, with a fillet that goes from side to side.
+fn ring(count: usize, low: f32, high: f32) -> Vec<(Vec3, f32)> {
+    (0..count)
+        .map(|i| {
+            let angle = std::f32::consts::TAU * i as f32 / count as f32;
+            let k = low + (high - low) * (0.5 + 0.5 * angle.sin());
+            (Vec3::new(angle.cos() * 0.6, angle.sin() * 0.6, 0.1), k)
+        })
+        .collect()
+}
+
+#[test]
+fn a_fillet_is_the_one_asked_for_at_each_point() {
+    let two = vec![(Vec3::Y * 0.5, 1.0), (Vec3::NEG_Y * 0.5, 0.0)];
+    for points in [
+        two,
+        ring(4, 0.06, 1.0),
+        ring(8, 0.1, 0.9),
+        ring(16, 0.0, 0.5),
+    ] {
+        let width = width(&points);
+        for (p, k) in &points {
+            let got = width((*p).into());
+            assert!((got - k).abs() < 2e-4, "{got} at {p}, not {k}");
+        }
+    }
+}
+
+#[test]
+fn a_fillet_stays_between_its_limits() {
+    let mut random = scattered(4000, 1.0);
+    for count in 2..=16 {
+        let points: Vec<(Vec3, f32)> = random
+            .by_ref()
+            .take(2 * count)
+            .collect::<Vec<_>>()
+            .chunks(2)
+            .map(|p| (p[0].into(), 0.5 * p[1].x.abs()))
+            .collect();
+        let high = points.iter().fold(0.0f32, |k, p| k.max(p.1));
+        let width = width(&points);
+        for p in scattered(500, 3.0) {
+            let k = width(p);
+            assert!(k > -1e-4 && k < 1.2 * high + 1e-4, "{k} at {p}");
+        }
+    }
+}
+
+/// A drop on a wall: what the fillet per point is for.
+fn drop(join: impl Fn(Node, Node) -> Node) -> Node {
+    join(
+        Node::ellipsoid(Vec3::new(0.0, 0.0, -0.5), Vec3::new(1.2, 1.6, 0.5), 0),
+        Node::sphere(Vec3::new(0.0, -0.45, 0.2), 0.5, 1),
+    )
+}
+
+fn top_and_bottom() -> Vec<(Vec3, f32)> {
+    vec![
+        (Vec3::new(0.0, 0.05, 0.2), 1.0),
+        (Vec3::new(0.0, -0.95, 0.2), 0.06),
+    ]
+}
+
+#[test]
+fn a_fillet_flows_on_one_side_and_folds_on_the_other() {
+    let plain = |k: f32| Program::compile(&drop(|a, b| Node::blend(a, b, k)));
+    let (soft, tight) = (plain(1.0), plain(0.06));
+    let both = Program::compile(&drop(|a, b| Node::blend_points(a, b, top_and_bottom())));
+    let (top, bottom) = (Vec3A::new(0.0, 0.05, 0.2), Vec3A::new(0.0, -0.95, 0.2));
+    assert!((both.eval(top) - soft.eval(top)).abs() < 1e-4);
+    assert!((both.eval(bottom) - tight.eval(bottom)).abs() < 1e-4);
+    let side = Vec3A::new(0.5, -0.45, 0.1);
+    assert!(both.eval(side) > soft.eval(side) + 1e-3);
+    assert!(both.eval(side) < tight.eval(side) - 1e-3);
+
+    // The same fillet everywhere is a plain blend.
+    let even: Vec<_> = top_and_bottom().iter().map(|p| (p.0, 0.3)).collect();
+    let even = Program::compile(&drop(|a, b| Node::blend_points(a, b, even.clone())));
+    let plain = plain(0.3);
+    for p in scattered(5000, 2.0) {
+        assert!((even.eval(p) - plain.eval(p)).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn a_fillet_per_point_stays_inside_its_box() {
+    let node = drop(|a, b| Node::blend_points(a, b, top_and_bottom()));
+    let (program, bounds) = (Program::compile(&node), node.bounds());
+    for p in scattered(40000, 2.2) {
+        if program.eval(p) < 0.0 {
+            let (min, max) = (Vec3A::from(bounds.min), Vec3A::from(bounds.max));
+            assert!(p.cmpge(min).all() && p.cmple(max).all(), "{p}");
+        }
+    }
+}
+
+#[test]
+fn a_fillet_per_point_follows_its_shape() {
+    let node = drop(|a, b| {
+        let mut points = top_and_bottom();
+        points.push((Vec3::new(0.5, -0.45, 0.2), 0.4));
+        Node::blend_points(a, b, points)
+    });
+    let (one, other) = (
+        Program::compile(&node),
+        Program::compile(&node.mirrored_x()),
+    );
+    let bend = Warp::Bend { angle: 0.8 };
+    let bent = Node::warp(node, bend, Vec3::new(0.0, -1.6, 0.0), UP, SIDE, 3.2);
+    let after = Program::compile(&bent);
+    for p in scattered(3000, 1.2) {
+        let flipped = Vec3A::new(-p.x, p.y, p.z);
+        assert!((other.eval(flipped) - one.eval(p)).abs() < 1e-5);
+        // What was on the surface still is, once bent.
+        if one.eval(p).abs() < 0.01 {
+            let moved = after.eval(bent.moved(p.into()).into());
+            assert!(moved.abs() < 0.03, "{moved} at {p}");
+        }
+    }
+}
+
+#[test]
+fn a_fillet_per_point_keeps_the_ray_steps_safe() {
+    // As steep as it may be, over two copies of one shape: there the whole
+    // change of the fillet reaches the field.
+    let mut points = ring(5, 0.0, 1.0);
+    let scale = 0.98 / fillet_fade(&points);
+    for (_, k) in &mut points {
+        *k *= scale;
+    }
+    assert!((fillet_fade(&points) - 0.98).abs() < 1e-3);
+    let ball = || Node::sphere(Vec3::ZERO, 0.7, 0);
+    let program = Program::compile(&Node::blend_points(ball(), ball(), points));
+    let scale = program.step_scale();
+    assert!((scale - 1.0 / 1.98).abs() < 1e-3, "{scale}");
+    for p in scattered(20000, 1.5) {
+        for q in scattered(4, 1.0) {
+            let q = p + q * 0.02;
+            let change = (program.eval(p) - program.eval(q)).abs();
+            assert!(change * scale <= (p - q).length() + 1e-5, "at {p}");
+        }
+    }
+}
+
+use barro_sdf::{bond, join, Soft};
+
+fn two_balls(k: f32) -> Node {
+    Node::blend(
+        Node::sphere(Vec3::new(-0.45, 0.0, 0.0), 0.6, 0),
+        Node::sphere(Vec3::new(0.45, 0.0, 0.0), 0.5, 1),
+        k,
+    )
+}
+
+#[test]
+fn a_groove_is_the_fillet_turned_inward() {
+    for (a, b) in [(0.0, 0.0), (0.1, 0.03), (-0.2, -0.15), (0.3, -0.1)] {
+        let (out, hard, inward) = (join(a, b, 0.2), join(a, b, 0.0), join(a, b, -0.2));
+        assert!((inward - hard - (hard - out)).abs() < 1e-6);
+        assert!(inward >= hard && inward <= hard + 0.2 / 6.0 + 1e-6);
+    }
+    // It only takes off: the box is the one of the hard union.
+    assert_eq!(two_balls(-0.3).bounds(), two_balls(0.0).bounds());
+}
+
+#[test]
+fn a_groove_cuts_the_parts_apart_when_it_is_wide_enough() {
+    let (a, b) = (
+        Program::compile(&Node::sphere(Vec3::new(-0.45, 0.0, 0.0), 0.6, 0)),
+        Program::compile(&Node::sphere(Vec3::new(0.45, 0.0, 0.0), 0.5, 1)),
+    );
+    // The balls overlap by 0.2, so half of it, 0.1, is the deepest place:
+    // a sixth of `k` reaches it at 0.6.
+    let bond = |k: f32| bond(&a, &b, k, &Soft::Everywhere);
+    assert!((bond(0.0) - 0.1).abs() < 1e-3, "{}", bond(0.0));
+    assert!(bond(-0.59) > 0.0 && bond(-0.61) < 0.0);
+    assert!((bond(0.5) - bond(0.0)).abs() < 1e-6);
+    // The same in the field: along the way from ball to ball.
+    let solid = |k: f32| {
+        let program = Program::compile(&two_balls(k));
+        (0..=400).all(|i| program.eval(Vec3A::new(-0.45 + 0.9 * i as f32 / 400.0, 0.0, 0.0)) < 0.0)
+    };
+    assert!(solid(-0.59) && !solid(-0.61));
+}
+
+/// A fillet on one side and a groove on the other, with a sweep in it.
+fn grooved() -> Node {
+    let points = vec![
+        (Vec3::new(0.0, 0.05, 0.2), 0.5),
+        (Vec3::new(0.0, -0.95, 0.2), -0.3),
+    ];
+    let both = drop(|a, b| Node::blend_points(a, b, points.clone()));
+    let tail = Node::sweep(
+        vec![
+            (Vec3::new(0.8, 0.6, -0.5), 0.25),
+            (Vec3::new(1.6, 1.0, -0.4), 0.15),
+        ],
+        2,
+    );
+    Node::blend(both, tail, -0.3)
+}
+
+#[test]
+fn a_fillet_can_turn_into_a_groove_around_a_junction() {
+    let points = vec![(Vec3::Y * 0.5, 0.6), (Vec3::NEG_Y * 0.5, -0.4)];
+    let node = |points: Vec<_>| {
+        let ball = || Node::sphere(Vec3::ZERO, 0.5, 0);
+        Program::compile(&Node::blend_points(ball(), ball(), points))
+    };
+    let (one, both) = (
+        Program::compile(&Node::sphere(Vec3::ZERO, 0.5, 0)),
+        node(points),
+    );
+    let width = |p: Vec3A| 6.0 * (one.eval(p) - both.eval(p));
+    assert!((width(Vec3A::Y * 0.5) - 0.6).abs() < 1e-4);
+    assert!((width(Vec3A::NEG_Y * 0.5) + 0.4).abs() < 1e-4);
+    assert!((width(Vec3A::X * 0.5) - 0.1).abs() < 1e-3);
+    for p in scattered(3000, 4.0) {
+        let k = width(p);
+        assert!(k < 1.2 * 0.6 + 1e-4 && k > -1.2 * 0.4 - 1e-4, "{k} at {p}");
+    }
+}
+
+#[test]
+fn a_groove_keeps_the_promises_of_the_field() {
+    let program = Program::compile(&grooved());
+    let (scale, moved, band) = (program.step_scale(), program.moved(), 0.1);
+    assert!(moved > 0.1 && moved < 0.12, "{moved}");
+    for p in scattered(20000, 2.0) {
+        let (exact, near) = (program.eval(p), program.eval_near(p, band));
+        if exact.abs() < band {
+            assert_eq!(exact, near, "at {p}");
+        } else {
+            assert_eq!(exact < 0.0, near < 0.0, "at {p}");
+        }
+        let safe = (exact - 2.0 * moved) * scale;
+        if safe > 0.0 {
+            for q in scattered(6, 1.0) {
+                assert!(program.eval(p + q.normalize_or_zero() * safe) > 0.0);
+            }
+        }
+    }
+    let code = program.bytecode();
+    assert!(code.ops.chunks(16).any(|op| op[0] == 5.0 && op[2] == -0.3));
+}
+
+#[test]
+fn a_stroke_fades_at_its_two_ends() {
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    // A quarter of a ring on the front of the ball.
+    let points: Vec<Vec3> = (0..=20)
+        .map(|i| {
+            let angle = (i as f32 / 20.0 - 0.5) * 1.2;
+            Vec3::new(angle.sin(), 0.0, angle.cos())
+        })
+        .collect();
+    let (first, last) = (points[0], points[20]);
+    let blunt = Node::brush(ball, Brush::Crease, points, 0.1, 0.02, Vec3::Z);
+    let faded = blunt.clone().fading(0.15);
+    let (blunt, faded) = (Program::compile(&blunt), Program::compile(&faded));
+
+    // The same in the middle, nothing at the ends and past them, where the
+    // blunt stroke still has its round cap.
+    let middle = Vec3A::Z;
+    assert!(blunt.eval(middle) > 0.02 && blunt.eval(middle) == faded.eval(middle));
+    for end in [first, last] {
+        let end = Vec3A::from(end);
+        assert!(blunt.eval(end) > 0.02 && faded.eval(end).abs() < 1e-6);
+        let past = (end * 2.0 - middle * 0.1).normalize();
+        assert!(blunt.eval(past) > 0.0 && faded.eval(past).abs() < 1e-6);
+    }
+    // In between it only grows, with no step.
+    let depth: Vec<f32> = (0..=30)
+        .map(|i| {
+            let angle = 0.6 - i as f32 * 0.006;
+            faded.eval(Vec3A::new(angle.sin(), 0.0, angle.cos()))
+        })
+        .collect();
+    assert!(
+        depth
+            .windows(2)
+            .all(|w| w[1] >= w[0] && w[1] - w[0] < 0.004),
+        "{depth:?}"
+    );
+    let whole = blunt.eval(Vec3A::new(0.42f32.sin(), 0.0, 0.42f32.cos()));
+    assert!(
+        (depth[30] - whole).abs() < 1e-5,
+        "{} and {whole}",
+        depth[30]
+    );
+
+    // The page gets the other end and the length of the fade.
+    let code = faded.bytecode();
+    let op = code
+        .ops
+        .chunks(16)
+        .find(|op| op[0] == 14.0)
+        .expect("a stroke");
+    assert!((op[11] - 1.0 / 0.15).abs() < 1e-4);
+    assert_eq!(&op[12..15], &last.to_array());
+    let op = blunt
+        .bytecode()
+        .ops
+        .chunks(16)
+        .find(|op| op[0] == 14.0)
+        .unwrap()
+        .to_vec();
+    assert_eq!(op[11], 0.0);
+}
+
+#[test]
+fn the_region_of_a_brush_is_where_its_strokes_are() {
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    assert_eq!(ball.region(), ball.bounds());
+    let (from, to) = (Vec3::new(-0.2, 0.0, 1.0), Vec3::new(0.2, 0.0, 1.0));
+    let groove = Node::brush(ball, Brush::Crease, vec![from, to], 0.1, 0.02, Vec3::Z);
+    let region = groove.region();
+    assert!((region.min - Vec3::new(-0.3, -0.1, 0.9)).length() < 1e-5);
+    assert!((region.max - Vec3::new(0.3, 0.1, 1.1)).length() < 1e-5);
+    assert!(groove.bounds().size().x > 1.9);
+}
+
+#[test]
+fn the_leading_part_is_the_one_of_the_nearest_shape() {
+    let scene = Program::compile(&Node::blend(
+        Node::sphere(Vec3::new(-0.5, 0.0, 0.0), 0.6, 3),
+        Node::sphere(Vec3::new(0.5, 0.0, 0.0), 0.6, 7),
+        0.4,
+    ));
+    assert_eq!(scene.leading_part(Vec3A::new(-1.1, 0.0, 0.0)), Some(3));
+    assert_eq!(scene.leading_part(Vec3A::new(1.1, 0.0, 0.0)), Some(7));
+    // On the plane between the two either side is right.
+    let middle = scene.leading_part(Vec3A::new(0.0, 0.5, 0.0));
+    assert!(middle == Some(3) || middle == Some(7));
 }

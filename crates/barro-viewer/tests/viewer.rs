@@ -287,6 +287,129 @@ async fn http_get(port: u16, path: &str) -> String {
     String::from_utf8_lossy(&body).into_owned()
 }
 
+async fn http_post(port: u16, path: &str, origin: &str, body: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: {origin}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn models_put_up_for_grading_come_back_with_the_grades_of_the_page() {
+    use barro_viewer::grading::{Candidate, Criterion, Sheet};
+
+    let engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+    let origin = format!("http://localhost:{port}");
+
+    let page = http_get(port, "/grade").await;
+    assert!(page.starts_with("HTTP/1.1 200") && page.contains("/grade.js"));
+    assert!(http_get(port, "/grade/sheet").await.ends_with("null"));
+    assert_eq!(viewer.asked(), None);
+
+    let sheet = |scenes: &[(&str, &str)]| Sheet {
+        title: Some("Two balls".to_string()),
+        models: scenes
+            .iter()
+            .map(|(name, scene)| Candidate {
+                name: name.to_string(),
+                group: Some("balls".to_string()),
+                revision: Engine::new().load(scene).unwrap(),
+            })
+            .collect(),
+        criteria: vec![
+            Criterion {
+                name: "shape".to_string(),
+                description: Some("how round it is".to_string()),
+            },
+            Criterion {
+                name: "finish".to_string(),
+                description: None,
+            },
+        ],
+    };
+    let id = viewer.ask(sheet(&[("small", "a = sphere(r: 0.3)"), ("joined", SCENE)]));
+    assert_eq!(viewer.asked(), Some(id));
+
+    // The page learns of it, reads what to show and gets each model both ways.
+    let (texts, _) = listen(port, |texts, _| types(texts).contains(&"grading")).await;
+    assert_eq!(texts.last().unwrap()["models"], 2);
+    let body = http_get(port, "/grade/sheet").await;
+    let json: Value = serde_json::from_str(&body[body.find('{').unwrap()..]).unwrap();
+    assert_eq!(json["sheet"], id);
+    assert_eq!(json["models"][1]["name"], "joined");
+    assert_eq!(json["models"][1]["group"], "balls");
+    assert_eq!(json["criteria"][0]["description"], "how round it is");
+    assert!(json["answer"].is_null());
+    let program = http_get(port, &format!("/grade/sdf/{id}/1")).await;
+    assert!(program.starts_with("HTTP/1.1 200") && program.contains("BSDF"));
+    let mesh = http_get(port, &format!("/grade/mesh/{id}/0")).await;
+    assert!(mesh.starts_with("HTTP/1.1 200") && mesh.contains("BARR"));
+    let missing = http_get(port, &format!("/grade/sdf/{id}/2")).await;
+    assert!(missing.starts_with("HTTP/1.1 404"));
+
+    // Nothing sent yet; then what does not fit the sheet is refused.
+    assert_eq!(viewer.answer(Duration::from_millis(50)).await, None);
+    let grades = |sheet: u32, first: &str| {
+        format!(
+            r#"{{"sheet":{sheet},"comment":" both fine ","models":[{{"grades":[{first},null],"note":"too small"}},{{"grades":[3.5,2],"note":""}}]}}"#
+        )
+    };
+    let elsewhere = http_post(
+        port,
+        "/grade/answer",
+        "https://example.com",
+        &grades(id, "4"),
+    )
+    .await;
+    assert!(elsewhere.starts_with("HTTP/1.1 403"), "{elsewhere}");
+    let off_scale = http_post(port, "/grade/answer", &origin, &grades(id, "7")).await;
+    assert!(
+        off_scale.starts_with("HTTP/1.1 400") && off_scale.contains("`shape` of `small`"),
+        "{off_scale}"
+    );
+    let other_sheet = http_post(port, "/grade/answer", &origin, &grades(id + 1, "4")).await;
+    assert!(other_sheet.starts_with("HTTP/1.1 409"), "{other_sheet}");
+    assert_eq!(viewer.answer(Duration::from_millis(50)).await, None);
+
+    // Whoever waits gets the grades as soon as the page sends them.
+    let waiting = tokio::spawn({
+        let viewer = viewer.clone();
+        async move { viewer.answer(Duration::from_secs(10)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = http_post(port, "/grade/answer", &origin, &grades(id, "4")).await;
+    assert!(sent.starts_with("HTTP/1.1 204"), "{sent}");
+    let answer = waiting.await.unwrap().expect("the grades arrived");
+    assert_eq!(answer.sheet, id);
+    assert_eq!(answer.comment, "both fine");
+    assert_eq!(answer.models[0].name, "small");
+    assert_eq!(answer.models[0].grades, [Some(4.0), None]);
+    assert_eq!(answer.models[0].note, "too small");
+    assert_eq!(answer.models[1].grades, [Some(3.5), Some(2.0)]);
+    // A page opened later shows what was sent.
+    let body = http_get(port, "/grade/sheet").await;
+    assert!(body.contains(r#""grades":[3.5,2.0]"#), "{body}");
+
+    // Other models start over: the old answer is gone, and so is the old sheet.
+    let next = viewer.ask(sheet(&[("small", "a = sphere(r: 0.3)")]));
+    assert!(next > id);
+    assert_eq!(viewer.answer(Duration::from_millis(50)).await, None);
+    let stale = http_post(port, "/grade/answer", &origin, &grades(id, "4")).await;
+    assert!(stale.starts_with("HTTP/1.1 409"), "{stale}");
+    let gone = http_get(port, &format!("/grade/sdf/{id}/0")).await;
+    assert!(gone.starts_with("HTTP/1.1 404"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_older_revision_can_still_be_asked_for() {
     let mut engine = Engine::new();

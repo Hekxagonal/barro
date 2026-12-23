@@ -1,0 +1,140 @@
+name: Release
+
+# A tag `v<version>` builds the binaries, publishes them in a GitHub release
+# and publishes the npm package that downloads them. Run by hand it only
+# builds, to try the matrix without publishing anything.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, exe: .exe }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, exe: '' }
+          - { os: macos-latest, target: aarch64-apple-darwin, exe: '' }
+          - { os: macos-latest, target: x86_64-apple-darwin, exe: '' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: The tag is the version of the workspace and of the npm package
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          cargo_version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          npm_version="$(grep -m1 '"version"' npm/package.json | cut -d'"' -f4)"
+          if [ "$tag" != "$cargo_version" ] || [ "$tag" != "$npm_version" ]; then
+            echo "tag $tag, Cargo.toml $cargo_version, npm/package.json $npm_version: they must be the same"
+            exit 1
+          fi
+      - run: cargo build --release --locked -p barro-cli -p barro-mcp --target ${{ matrix.target }}
+      - name: Run what was built
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          target/${{ matrix.target }}/release/barro${{ matrix.exe }} --version
+          target/${{ matrix.target }}/release/barro${{ matrix.exe }} run examples/turtle.barro --export turtle.stl --height 60
+      - name: Run it through the npm launcher
+        if: matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        env:
+          BARRO_BINARY_DIR: target/${{ matrix.target }}/release
+        run: |
+          node npm/bin/barro.js --version
+          node npm/bin/barro-mcp.js --version
+      - name: Name the binaries after the target
+        shell: bash
+        run: |
+          mkdir dist
+          for tool in barro barro-mcp; do
+            cp "target/${{ matrix.target }}/release/$tool${{ matrix.exe }}" "dist/$tool-${{ matrix.target }}${{ matrix.exe }}"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: binaries-*
+          merge-multiple: true
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd dist && sha256sum barro-* > checksums.txt && cat checksums.txt)
+          # The section of this version in the changelog is the text of the release.
+          awk -v v="$version" '/^## /{on = ($2 == v)} on' CHANGELOG.md | tail -n +2 > notes.md
+          cp skills/barro/SKILL.md dist/SKILL.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Barro $version" --notes-file notes.md
+
+  # Apart from the release, so that it can be run again alone when npm refuses
+  # it: the binaries it points to are already published by then.
+  npm:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: binaries-*
+          merge-multiple: true
+      - name: Checksums for the package
+        run: |
+          # The package carries them, so that what it downloads later can be checked.
+          cd dist
+          sha256sum barro-* > checksums.txt
+          python3 - <<'PY'
+          import json
+          # `sha256sum` writes a `*` before the name of a file read as binary.
+          sums = {name.lstrip("*"): digest for digest, name in (line.split() for line in open("checksums.txt"))}
+          json.dump(sums, open("../npm/lib/checksums.json", "w"), indent=2)
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          # Trusted publishing needs npm 11.5.1 or newer, which comes with Node 24.
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # No token: npm trusts this workflow of this repository (the package's
+      # "Trusted Publisher" setting names the file `release.yml`), which is what
+      # `id-token: write` above is for. The provenance statement comes with it.
+      - name: npm package
+        run: |
+          cp LICENSE npm/LICENSE
+          cp -r skills npm/skills
+          cd npm
+          npm --version
+          npm publish --access public

@@ -14,16 +14,27 @@ pub fn sphere(p: Vec3A, center: Vec3A, radius: f32) -> f32 {
 /// estimate `f / |grad f|`: the zero set and the sign are exact, and the value is
 /// close to the true distance near the surface. It is *not* a strict lower bound,
 /// so sphere tracing must take a shortened step (see `Program::step_scale`).
+///
+/// Deep inside a flat ellipsoid that estimate grows with the long radii, to
+/// several times the distance. So inside it is held to the way out straight
+/// along each axis, which the distance never passes: a ray that crosses the
+/// inside of a shape carved out would otherwise step past the edge it left.
 #[inline]
 pub fn ellipsoid(p: Vec3A, center: Vec3A, inv_radii: Vec3A, min_radius: f32) -> f32 {
-    let q = p - center;
-    let k0 = (q * inv_radii).length();
-    let k1 = (q * inv_radii * inv_radii).length();
+    let s = (p - center) * inv_radii;
+    let k0 = s.length();
+    let k1 = (s * inv_radii).length();
     if k1 < 1e-12 {
-        -min_radius
-    } else {
-        k0 * (k0 - 1.0) / k1
+        return -min_radius;
     }
+    let first = k0 * (k0 - 1.0) / k1;
+    if k0 >= 1.0 {
+        return first;
+    }
+    let squares = s * s;
+    let others = Vec3A::splat(squares.element_sum()) - squares;
+    let out = ((Vec3A::ONE - others).max(Vec3A::ZERO).powf(0.5) - s.abs()) / inv_radii;
+    first.max(-out.min_element())
 }
 
 /// Polynomial smooth minimum: the smooth union of two distances.
@@ -41,6 +52,20 @@ pub fn smin(a: f32, b: f32, k: f32) -> f32 {
     }
     let h = (k - (a - b).abs()).max(0.0) / k;
     a.min(b) - h * h * h * k / 6.0
+}
+
+/// The union of two distances with a curve of width `k` where they meet: a
+/// fillet ([`smin`]) when `k` is positive, the same curve turned into the
+/// shapes when it is negative, which leaves a groove between them. A groove
+/// takes off `-k / 6` at most.
+#[inline]
+pub fn join(a: f32, b: f32, k: f32) -> f32 {
+    if k < 0.0 {
+        let hard = a.min(b);
+        2.0 * hard - smin(a, b, -k)
+    } else {
+        smin(a, b, k)
+    }
 }
 
 /// How much of a fillet there is at `p`, from 0 to 1: whole up to half of

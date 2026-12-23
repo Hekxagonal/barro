@@ -1,0 +1,21 @@
+# Modelling from a picture, from 2026-12-23 on: a new series, not to be compared with the cartoon
+# rounds. One request a line, then its sheet and the true view of each figure, from left to right:
+#   request | picture=views
+# `eval/run.py` copies the picture into the folder of the session and tells the agent its name,
+# not its views: naming them is part of what is measured.
+# The sheets came from an image model, asked in words with no picture attached (2026-12-22).
+# Add after the ones already run, so the numbers of the earlier rounds stay the same.
+# the simple case: round masses, short limbs, gaps at the arms and the legs
+a bear cub | references/bear.png=front,right,back
+# long ears, the top of the outline in two pieces, a tail only seen from the side and the back
+a rabbit | references/rabbit.png=front,right,back
+# wings, horns and a tail: a profile very unlike the front
+a baby dragon | references/dragon.png=front,right,back
+# on four legs: a narrow front next to a wide profile
+a puppy standing on four legs | references/puppy.png=front,right,back
+# not symmetrical: a staff in one hand, a satchel on one hip, a cape over the robe. Optional:
+# ask the person before each round whether to run it.
+a wizard with a hat, a cape, a satchel and a staff | references/wizard.png=front,right,back
+# the sentence of examples/dragon.barro, to compare words alone with words and a picture; not
+# symmetrical: the tail goes around one side
+a dragon sitting upright with its wings half open, two horns curving back, a row of spikes down the neck and tail, the tail curled around its feet, and a closed mouth with two nostrils | references/dragon-sitting.png=front,right,back

@@ -218,3 +218,24 @@ fn parts_are_listed_with_their_share_of_the_height() {
         "{json}"
     );
 }
+
+#[test]
+fn a_deep_groove_on_both_sides_is_still_mirrored() {
+    let arms = Node::blend(
+        ball(0.95, 0.8, 0.0, 0.35, 1),
+        ball(-0.95, 0.8, 0.0, 0.35, 1),
+        0.0,
+    );
+    let groove = |x: f32| {
+        [
+            (Vec3::new(x, 1.15, 0.0), 0.2),
+            (Vec3::new(x, 0.45, 0.0), -0.9),
+        ]
+    };
+    let points = [groove(0.95), groove(-0.95)].concat();
+    let report = measure(
+        &Node::blend_points(ball(0.0, 0.8, 0.0, 0.8, 0), arms, points),
+        None,
+    );
+    assert!(report.symmetry.mirrored_x, "{}", report.symmetry.deviation);
+}
