@@ -529,6 +529,11 @@ struct Session {
     /// left its result next to the log.
     output_tokens: Option<u64>,
     cost_usd: Option<f64>,
+    /// Times a reference was set, and the views named by the last of them.
+    sets: u32,
+    named: Vec<String>,
+    /// Times `view` was asked to compare with the reference.
+    matches: u32,
 }
 
 fn read_session(log: &Path) -> Option<Session> {
@@ -547,7 +552,23 @@ fn read_session(log: &Path) -> Option<Session> {
                 session.views += (entry["images"].as_u64().unwrap_or(0) > 0) as u32;
             }
             // An eval that asked for the image is a look too.
-            Some("view") => session.views += 1,
+            Some("view") => {
+                session.views += 1;
+                let mode = entry["input"]["mode"].as_str().unwrap_or("");
+                session.matches += (ok && mode.trim().eq_ignore_ascii_case("match")) as u32;
+            }
+            Some("reference") => {
+                let input = &entry["input"];
+                if let (true, true, Some(views)) =
+                    (ok, input["checked"] == true, input["views"].as_array())
+                {
+                    session.sets += 1;
+                    session.named = views
+                        .iter()
+                        .map(|view| view.as_str().unwrap_or("").trim().to_ascii_lowercase())
+                        .collect();
+                }
+            }
             Some("history") => {}
             Some("inspect") => session.inspects += 1,
             Some("export") => session.exports_ok += ok as u32,
@@ -569,6 +590,35 @@ fn read_session(log: &Path) -> Option<Session> {
         session.cost_usd = result["total_cost_usd"].as_f64();
     }
     (session.calls > 0).then_some(session)
+}
+
+/// The picture `eval/run.py` gave a session and the true view of each figure.
+fn given_reference(dir: &Path) -> Option<(String, Vec<String>)> {
+    let text = std::fs::read_to_string(dir.join("reference.json")).ok()?;
+    let given: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let views = given["views"]
+        .as_array()?
+        .iter()
+        .filter_map(|view| Some(view.as_str()?.trim().to_ascii_lowercase()))
+        .collect();
+    Some((given["file"].as_str()?.to_string(), views))
+}
+
+/// How well the scene a session left agrees with its picture, read with the
+/// true views: the overlap of each view, as `--mode match` gives it.
+fn final_overlaps(dir: &Path, file: &str, views: &[String]) -> Option<String> {
+    let script = std::fs::read_to_string(dir.join("scene.barro")).ok()?;
+    let revision = Engine::new().load(&script).ok()?;
+    let program = revision.program.as_ref()?;
+    let spec = format!("{}={}", dir.join(file).display(), views.join(","));
+    let set = read_references(&[spec]).ok()?;
+    let set: Vec<(View, &Mask)> = set.iter().map(|(v, m)| (*v, m)).collect();
+    let placement = outline::fit(&set, program)?;
+    let overlaps: Vec<String> = outline::overlays(&set, program, &placement)
+        .iter()
+        .map(|overlay| format!("{} {:.2}", overlay.view.side_name(), overlay.overlap))
+        .collect();
+    Some(overlaps.join(", "))
 }
 
 fn eval_report(dirs: &[PathBuf]) -> ExitCode {
@@ -645,6 +695,36 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
         share(exported, sessions.len() as u32),
         evals as f64 / sessions.len() as f64
     );
+    // Sessions that were given a picture: what they did with it. A count,
+    // not a grade: the outline says nothing of what is inside it.
+    let given: Vec<_> = sessions
+        .iter()
+        .filter_map(|(dir, session)| Some((dir, session, given_reference(dir)?)))
+        .collect();
+    if !given.is_empty() {
+        println!(
+            "\nsession                          sets  views named  matches  overlap of the model left, with the true views"
+        );
+        for (dir, session, (file, views)) in &given {
+            let name = dir.file_name().map_or_else(
+                || dir.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let named = if session.sets == 0 {
+                "not set"
+            } else if session.named == *views {
+                "as listed"
+            } else {
+                "otherwise"
+            };
+            println!(
+                "{name:<32} {:>4}  {named:>11}  {:>7}  {}",
+                session.sets,
+                session.matches,
+                final_overlaps(dir, file, views).unwrap_or_else(|| "-".to_string())
+            );
+        }
+    }
     if let Some(average) = tokens.checked_div(counted) {
         println!(
             "per session, over {counted} sessions: {average} tokens written, {:.2} USD",

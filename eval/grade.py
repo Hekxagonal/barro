@@ -61,7 +61,8 @@ def asked(folder: pathlib.Path, requests: pathlib.Path | None) -> str:
         lines = requests.read_text(encoding="utf-8").splitlines()
         lines = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
         if int(number.group()) <= len(lines):
-            return lines[int(number.group()) - 1]
+            # Without the reference picture a line may end in.
+            return lines[int(number.group()) - 1].partition("|")[0].strip()
     return folder.name
 
 
