@@ -16,3 +16,6 @@ a puppy standing on four legs | references/puppy.png=front,right,back
 # not symmetrical: a staff in one hand, a satchel on one hip, a cape over the robe. Optional:
 # ask the person before each round whether to run it.
 a wizard with a hat, a cape, a satchel and a staff | references/wizard.png=front,right,back
+# the sentence of examples/dragon.barro, to compare words alone with words and a picture; not
+# symmetrical: the tail goes around one side
+a dragon sitting upright with its wings half open, two horns curving back, a row of spikes down the neck and tail, the tail curled around its feet, and a closed mouth with two nostrils | references/dragon-sitting.png=front,right,back
