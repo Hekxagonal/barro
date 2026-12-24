@@ -192,6 +192,81 @@ fn an_arm_that_hangs_starts_in_mid_air() {
 }
 
 #[test]
+fn a_thin_post_standing_alone_on_the_bed_is_reported() {
+    // A staff beside the ball, held to it only near its top.
+    let staff = Node::capsule(
+        Vec3::new(1.4, -0.8, 0.0),
+        Vec3::new(1.4, 0.7, 0.0),
+        0.08,
+        0.08,
+        1,
+    );
+    let hand = Node::capsule(
+        Vec3::new(0.6, 0.3, 0.0),
+        Vec3::new(1.4, 0.6, 0.0),
+        0.1,
+        0.1,
+        2,
+    );
+    let node = Node::flat_base(
+        Node::blend(
+            Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), staff, 0.02),
+            hand,
+            0.02,
+        ),
+        -0.6,
+    );
+    let report = measure(&node, Some(60.0));
+    assert_eq!(report.base.slender.len(), 1, "{:#?}", report.base);
+    let post = &report.base.slender[0];
+    assert_eq!(post.part.as_deref(), Some("arm"));
+    // 0.16 wide at 37.5 mm a unit, joined about 1.1 above the bed.
+    assert!(
+        (post.width_mm - 6.0).abs() < 1.2 && post.rises_mm > 25.0 && post.rises_mm < 50.0,
+        "{post:?}"
+    );
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| i.contains("`arm` stands on the bed by a small patch") && i.contains("brim")),
+        "{:#?}",
+        report.issues
+    );
+    // Without a height there is no size to judge it by.
+    let report = measure(&node, None);
+    assert!(report.base.slender.is_empty() && report.issues.is_empty());
+    // Twice as thick, it holds.
+    let thick = Node::capsule(
+        Vec3::new(1.4, -0.8, 0.0),
+        Vec3::new(1.4, 0.7, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let node = Node::flat_base(
+        Node::blend(
+            Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), thick, 0.02),
+            hand_again(),
+            0.02,
+        ),
+        -0.6,
+    );
+    let report = measure(&node, Some(60.0));
+    assert!(report.base.slender.is_empty(), "{:#?}", report.base);
+}
+
+fn hand_again() -> Node {
+    Node::capsule(
+        Vec3::new(0.6, 0.3, 0.0),
+        Vec3::new(1.4, 0.6, 0.0),
+        0.1,
+        0.1,
+        2,
+    )
+}
+
+#[test]
 fn a_flat_underside_in_the_air_is_noted_as_needing_supports() {
     // An arm straight out: nothing starts in mid-air, but its underside is flat.
     let arm = Node::capsule(
