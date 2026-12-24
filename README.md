@@ -4,6 +4,8 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); what is done, what is open and what the evaluation has shown is in [docs/status.md](docs/status.md).
 
+Barro was inspired by [Sculta](https://github.com/wrong-nebula/sculta), a Rust modelling engine for AI agents that is made for exact parts and assemblies. Barro takes the other side, organic shapes, and shares no code with it. The two work together through files: in [demo/barro-sculta](demo/barro-sculta/README.md), Barro models an elephant head and Sculta makes the wall plate that holds it.
+
 <a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
 ## Install

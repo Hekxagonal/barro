@@ -9,3 +9,8 @@
 /page/dist
 # The sheets of eval/requests-reference.txt are part of the test.
 !eval/references/*.png
+# The pictures of a demo are kept; what its build script writes to out/ is not.
+!demo/**/*.png
+/demo/*/out/
+# Private notes, never versioned.
+/notes/
