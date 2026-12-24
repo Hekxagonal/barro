@@ -1,4 +1,4 @@
-use barro_core::{Engine, Event};
+use barro_core::{Engine, Event, Target};
 use barro_sdf::Vec3A;
 
 const SCENE: &str = "a = sphere(at: (-0.4, 0, 0), r: 0.6)
@@ -257,4 +257,51 @@ fn changes_between_revisions_are_by_part() {
         "{:?}",
         Changes::between(&last, &same)
     );
+}
+
+#[test]
+fn a_target_line_says_what_the_scene_is_for_and_stays_with_it() {
+    let mut engine = Engine::new();
+    let r1 = engine.eval(SCENE).unwrap();
+    assert_eq!(r1.target, Target::Print);
+    assert!(!r1.scene.contains("target"), "the default is not written");
+
+    // The line alone changes the scene, and later evals keep it.
+    let r2 = engine.eval("target display").unwrap();
+    assert_eq!((r2.target, r2.parts.len()), (Target::Display, 3));
+    assert!(r2.scene.starts_with("target display\na = "), "{}", r2.scene);
+    let r3 = engine
+        .eval("b = sphere(at: (0.45, 0.1, 0), r: 0.7)")
+        .unwrap();
+    assert_eq!(r3.target, Target::Display);
+
+    // The scene text carries it to another engine, and back through history.
+    let mut other = Engine::new();
+    assert_eq!(other.load(&r3.scene).unwrap().target, Target::Display);
+    assert_eq!(engine.revert(1).unwrap().target, Target::Print);
+    assert_eq!(
+        engine.eval("target display\ntarget print").unwrap().target,
+        Target::Print
+    );
+
+    // A file opened without the line is a piece to print again.
+    engine.eval("target display").unwrap();
+    assert_eq!(
+        engine.load("only = sphere(r: 1)").unwrap().target,
+        Target::Print
+    );
+
+    // An unknown word changes nothing and says which ones exist.
+    let errors = engine.eval("target game\nonly = sphere(r: 2)").unwrap_err();
+    assert!(errors[0].message.contains("unknown target `game`"));
+    assert!(errors[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("target display"));
+    assert_eq!(engine.current().unwrap().target, Target::Print);
+
+    // `target` can still name a part.
+    let named = engine.eval("target = sphere(r: 1)").unwrap();
+    assert!(named.parts.contains(&"target".to_string()));
 }

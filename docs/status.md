@@ -16,7 +16,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 
 ### Exit criteria
 
-- **Phase 2, a real print.** The plan asks for a figure modelled by the agent and printed without repair. Nobody has recorded doing it.
+- **Phase 2, a real print.** The plan asks for a figure modelled by the agent and printed without repair. Nobody has recorded doing it, and the owner has no printer. Four models were put through a slicer instead on 2026-12-23 (see "Four models in a slicer" below): that is a stand-in, not the print. The print, by a printing service or by someone with a printer, stays the condition for 1.0.
 - **Phase 3, shape score.** The plan asks for the human shape grade to rise 0.5 point over the 20 requests. On the five requests run so far Sonnet is at 2.3 on both engines and Opus went from 3.9 to 3.4, but phase 3 ran with a good part of the language missing (see "The cut instructions"). With all of it delivered the grades are the same: 2.4 and 3.4. Nothing so far suggests the criterion would be met on the whole list. Either accept phase 3 on what it does deliver, or work on making the agent refine more before grading again. This is a decision for the owner of the project.
 - **Phase 3, speed.** Met: the hand with five fingers renders in about 1 s in a release build (the limit is 2 s).
 
@@ -32,6 +32,14 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 
 - **`meshopt` compression of the frames** sent to the viewer.
 - **Remeshing only the blocks that changed.** The viewer meshes the whole model again on every revision. With the GPU view the mesh matters less than it did.
+
+### Ideas for later
+
+- **How much a revision changed the silhouette.** Suggested on 2026-12-23 by a reader on AI Lounge, not built. `history` with `action: "diff"` would give, for each view (front, side, three-quarter, top), the overlap (IoU) of the silhouettes of the two revisions, as "the silhouette changed by X%". It lets the agent see when a fix for printing has spoiled the shape; no evaluation round has recorded that happening, nor looked for it. What to keep in mind:
+  - `Shot::take` in `crates/barro-render/src/outline.rs` already draws the outline of a model in a given frame, and `Bits::overlap` scores two masks; both are private today. The two revisions must be drawn in one fixed frame: fitting each on its own hides a part that moved or a model that changed size.
+  - Give the number for each view, not one mean: an arm that moves forward hardly shows from the front.
+  - It is a note, never something to fix: often the edit is meant to change the silhouette.
+  - `history_diff` in `crates/barro-mcp/src/main.rs` draws only the front and three-quarter views today; the side and the top would be drawn for the number alone.
 
 ### Phase 4
 
@@ -126,6 +134,34 @@ The wizard (5), run the same day once the owner approved it, into the same folde
 - The sitting dragon (request 6), added the same day so that the page compares like with like: the sentence of the dragon of the cartoon series, with a sheet the owner generated for it. One session each, 1.76 USD (Opus 1.21, Sonnet 0.55); both set the reference once, named the views as listed and asked `match` 4 times. Overlap (front, right, back): Opus 5.6 0.94, 0.89, 0.94; Sonnet 5.6 0.89, 0.87, 0.89. The owner chose the one of Opus for the page without knowing which was which; no grades were sent. The tail of the sheet curls on the side opposite to the one asked of the image model, the same in the three views. The words-only dragon of the page is of Sonnet 5.6, so that pair also differs in the model.
 - The owner's comment on the wizards: both came out perfect, the one of Opus the better, and what differs from the picture is only the detail inside the outline. That is what `match` does not measure: the next gain is there, not in the outline.
 - The lower overlap of the wizard, the one sheet that is not symmetrical, did not cost it a grade.
+
+### Four models in a slicer
+
+On 2026-12-23 the dragon, the octopus, the wizard and the turtle of `examples/` were exported at 60 mm and sliced with PrusaSlicer 2.9.8 from the command line (0.4 mm nozzle, 0.2 mm layers, two perimeters, 15% infill, no printer profile), once without supports and once with them at 45 degrees. No real print was made.
+
+| Model | Size, mm | Without supports | With supports | The slicer warns of |
+| --- | --- | --- | --- | --- |
+| dragon | 67 x 42 x 60 | 12 g, 1 h 25 | 20 g, 2 h 12 | floating bridge anchors, low bed adhesion |
+| octopus | 83 x 75 x 60 | 30 g, 2 h 11 | 35 g, 2 h 44 | low bed adhesion |
+| wizard | 40 x 31 x 60 | 9 g, 0 h 56 | 17 g, 1 h 36 | low bed adhesion |
+| turtle | 105 x 151 x 60 | 90 g, 5 h 28 | 113 g, 7 h 19 | collapsing overhang, low bed adhesion |
+
+- The slicer took the four meshes without repair, each as one closed solid with the sizes Barro reports, and no layer lost a wall.
+- All four want supports, and `inspect` said nothing: it had `issues` empty for each. In the wizard and the dragon the supports go from the bed up to 40 mm, under the parts that break when they are removed; in the octopus and the turtle nearly all of them are in the first 20 mm.
+- `inspect` now names the parts that need supports, as a note and not as something to fix: `overhang.supports` lists each part whose surface faces down at under 30 degrees, more than 2 mm above the bed and over at least 10 mm2, with its area and height, and `notes` says it in a sentence the agent passes on. On these models it names the brim of the wizard's hat (309 mm2), the rim and the head of the turtle, and the snout of the dragon. It is stricter than the slicer, which supports everything under 45 degrees: the wings of the dragon are not named, and the slicer supports them.
+- The slicer warns of low bed adhesion on all four while `inspect` says each stands. The cause, found on 2026-12-24 with test pieces: a slender member that stands on the bed by a small patch of its own, which the nozzle can knock loose before it joins the rest. Square posts sliced alone get the warning from these heights on: 4 and 6 mm wide at 10 mm or less, 8 mm wide at 20 mm, 10 mm wide at 40 mm, 12 mm wide at 60 mm; 15 mm wide gets none up to 60 mm. A leaning post and a cone that widens upwards get it too; a ball on a small flat and a post joined by a leaning limb with a wide foot do not. In the models the patches are the staff of the wizard (4.3 mm across, standing for most of the height), the toes of the dragon (3 to 4 mm), the tail and the claws of the turtle (2.7 to 4.4 mm) and the ends of the tentacles of the octopus (10 mm on the narrow side). Cutting the base a little higher takes the warning away on three of them: the octopus at `y: 0.08` instead of 0.05, the dragon at 0.03 instead of 0, the turtle at 0.1 instead of 0.02. The wizard keeps it at any cut, because of the staff.
+- `inspect` now reports it, with a height: it follows each separate patch on the bed upwards, layer by layer, until it joins another, and lists in `base.slender` those that rise further than their area times their narrow side over 42 mm2 (a little stricter than the posts above). It is an issue, with three ways out: cut the base higher, thicken the part at the bed, or a brim. It finds the staff of the wizard and the tail of the turtle, the thin posts of the test pieces, and small feet in `mouse.barro`; none of the nine pieces checked that the slicer let through is reported.
+- Open: the check is narrower than the slicer. It does not report the toes of the dragon (they join within a millimetre), the tentacles of the octopus, a post that leans, a cone that widens upwards, or a 12.6 mm post held 26 mm up, all of which the slicer warns of: the slicer also weighs what hangs beyond the patch, and the check only knows a straight post.
+- Open: a low, wide model asked for by its height comes out large. The turtle at 60 mm tall is 151 mm long and 90 g.
+
+### What a scene is for
+
+The print checks only make sense for a piece that will be printed, so a scene can now say what it is for (2026-12-24, asked for by the owner): a line `target display` turns them off, and `target print`, the default, keeps them. The line is a statement of the language, the engine keeps it with the scene (`Revision::target`, written back at the top of the scene text when it is not the default), and `inspect` in the server, the command line and the viewer reads it. With `display`, `inspect` still measures everything and still reports pieces that do not touch.
+
+- Only these two targets exist. A target for games comes with the checks of its own (quads, a triangle budget), not before.
+- `export` is as it was: it still asks for a height and does not look at the target.
+- The description of `eval` had 4 characters left under the limit of the client, so its first sentence lost what the scene section of the language already says (redefining and `remove`).
+- The evaluation rounds do not use the line, so they are judged as pieces to print, as before.
 
 ### Smaller things noticed on the way
 
@@ -510,4 +546,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace` (149 tests), `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared.
+`cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared. The row of the checks that names the parts needing supports was seen in a browser on 2026-12-23. The check of slender parts on the bed needs a height and does not show in the viewer. The checks of a scene for printing were seen in a browser on 2026-12-24 after the target line went in; a scene with `target display` was not opened in the viewer.

@@ -386,12 +386,18 @@ async function showChecks(rev) {
     ['Thinnest wall', `${num(report.wall.min)}${report.wall.part ? ` in ${report.wall.part}` : ''}`],
     ['Overhang', `${percent(report.overhang.area_share)} of the surface`, report.overhang.area_share > 0.25],
     ['Starts in mid-air', report.overhang.island_count, report.overhang.island_count > 0],
+    ['Needs supports under', report.overhang.supports.length ? report.overhang.supports.map((s) => s.part).join(', ') : 'nothing'],
     ['Bed contact', `${percent(report.base.contact_share)} of the footprint`, report.base.contact_share < 0.03],
     ['Stands', report.base.stands ? 'yes' : 'no', !report.base.stands],
     ['Mirrored on X', report.symmetry.mirrored_x ? 'yes' : `no (off by ${num(report.symmetry.deviation)})`],
   ];
+  // A model that is not made to be printed is not marked for what a printer minds.
+  const printing = report.print_checks;
+  const always = ['Pieces'];
   const dl = el('dl');
-  for (const [name, value, bad] of rows) dl.append(el('dt', null, name), el('dd', bad ? 'bad' : null, String(value)));
+  for (const [name, value, bad] of rows) {
+    dl.append(el('dt', null, name), el('dd', bad && (printing || always.includes(name)) ? 'bad' : null, String(value)));
+  }
   const nodes = [dl];
   if (report.issues.length) {
     const ul = el('ul');
@@ -400,7 +406,9 @@ async function showChecks(rev) {
   } else {
     nodes.push(el('p', 'fine', 'Nothing to fix.'));
   }
-  nodes.push(el('p', 'note', 'In model units. Thin walls are checked when the agent inspects with a height in millimetres.'));
+  nodes.push(el('p', 'note', printing
+    ? 'In model units. Thin walls are checked when the agent inspects with a height in millimetres.'
+    : 'In model units. The scene says target display: nothing about printing is checked.'));
   box.replaceChildren(...nodes);
 }
 

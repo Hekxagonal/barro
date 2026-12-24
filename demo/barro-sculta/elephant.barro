@@ -1,0 +1,35 @@
+# Elephant head, a wall hook. Modelled upright against its turnaround sheet
+# (reference/elephant-sheet.png): the face looks to +Z and the wall is the plane z = 0.
+# Total height 2 units, from the bend of the trunk to the top of the head.
+
+# masses
+neck   = ellipsoid(at: (0, 1.14, 0), size[0.5, 0.8, 0.3])
+stump  = ellipsoid(at: (0, 0.72, 0), size[0.46, 0.38, 0.2])
+skull  = ellipsoid(at: (0, 1.36, 0.28), size[0.53, 0.67, 0.7])
+muzzle = ellipsoid(at: (0, 1.02, 0.68), size[0.3, 0.27, 0.28])
+trunk  = sweep(spline[(0, 1.05, 0.8), (0, 0.75, 0.93), (0, 0.42, 0.87), (0, 0.16, 0.98), (0, 0.19, 1.27), (0, 0.47, 1.4)], radius[0.22, 0.19, 0.16, 0.15, 0.13, 0.1])
+tusk   = sweep(spline[(0.3, 0.92, 0.7), (0.4, 0.82, 0.95), (0.44, 0.8, 1.12)], radius[0.1, 0.085, 0.06])
+ear_up = ellipsoid(at: (0.72, 1.42, 0.15), size[0.31, 0.42, 0.16])
+ear_lo = ellipsoid(at: (0.6, 1.02, 0.13), size[0.2, 0.24, 0.14])
+ear    = blend(ear_up, ear_lo, k: 0.12)
+hollow = ellipsoid(at: (0.76, 1.4, 0.32), size[0.2, 0.3, 0.09])
+cupped = carve(ear, hollow, k: 0.05)
+socket = sphere(at: tusk.axis(0.12), r: 0.13)
+finger = sphere(at: trunk.end + up * 0.08 + back * 0.02, r: 0.055)
+masses = blend(neck, stump, k: 0.1) |> blend(skull, k: 0.15) |> blend(muzzle, k: 0.12) |> blend(trunk, k: 0.1) |> blend(finger, k: 0.04) |> blend(mirror_x(socket), k: 0.08) |> blend(mirror_x(tusk), k: 0.03) |> blend(mirror_x(cupped), k: 0.08)
+
+# face
+brow   = inflate(masses, at: skull.surface(0.45, -0.05, 1), r: 0.22, by: 0.05, both_sides)
+eye    = ellipsoid(at: skull.surface(0.47, -0.25, 1), size[0.1, 0.075, 0.07])
+lidshape = ellipsoid(at: eye.center + up * 0.035 + front * 0.004, size[0.118, 0.06, 0.078])
+eyed   = blend(brow, mirror_x(eye), k: 0.02)
+lid    = blend(eyed, mirror_x(lidshape), k: 0.008)
+fold1  = crease(lid, from: trunk.axis(0.1) + left * 0.16 + front * 0.2, to: trunk.axis(0.1) + right * 0.16 + front * 0.2, r: 0.06, by: 0.014)
+fold2  = crease(fold1, from: trunk.axis(0.22) + left * 0.14 + front * 0.2, to: trunk.axis(0.22) + right * 0.14 + front * 0.2, r: 0.06, by: 0.014)
+fold3  = crease(fold2, from: trunk.axis(0.34) + left * 0.13 + front * 0.2, to: trunk.axis(0.34) + right * 0.13 + front * 0.2, r: 0.06, by: 0.014)
+nostril = ellipsoid(at: trunk.end + up * 0.1 + front * 0.03, size[0.06, 0.05, 0.045])
+face   = carve(fold3, nostril, k: 0.02)
+
+# the wall: a sphere so large that its cut is flat
+wall   = sphere(at: (0, 1, -300), r: 300)
+head   = carve(face, wall, k: 0)

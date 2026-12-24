@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+pub use barro_lang::Target;
 use barro_lang::{build, parse, Definition, Diagnostic, Statement};
 use barro_sdf::{Aabb, Node, Program};
 use tokio::sync::broadcast;
@@ -21,6 +22,8 @@ pub struct Revision {
     pub id: u32,
     /// The whole scene as a script: sending it to an empty engine rebuilds it.
     pub scene: String,
+    /// What the scene is made for: a `target` line of a script sets it.
+    pub target: Target,
     /// Name of every part; a `PartId` of the program indexes this list.
     pub parts: Vec<String>,
     /// The parts no other part uses. With exactly one, it is the model.
@@ -142,6 +145,7 @@ const EVENT_CAPACITY: usize = 256;
 
 pub struct Engine {
     scene: Vec<Definition>,
+    target: Target,
     revisions: Vec<Arc<Revision>>,
     events: broadcast::Sender<Event>,
 }
@@ -156,6 +160,7 @@ impl Engine {
     pub fn new() -> Self {
         Self {
             scene: Vec::new(),
+            target: Target::default(),
             revisions: Vec::new(),
             events: broadcast::channel(EVENT_CAPACITY).0,
         }
@@ -171,13 +176,13 @@ impl Engine {
     /// nothing: on any error the scene does not change.
     pub fn eval(&mut self, script: &str) -> Result<Arc<Revision>, Vec<Diagnostic>> {
         let base = self.scene.clone();
-        self.apply(script, base)
+        self.apply(script, base, self.target)
     }
 
     /// Replaces the whole scene by a script, as when a `.barro` file is
     /// opened. All or nothing, like [`Engine::eval`].
     pub fn load(&mut self, script: &str) -> Result<Arc<Revision>, Vec<Diagnostic>> {
-        self.apply(script, Vec::new())
+        self.apply(script, Vec::new(), Target::default())
     }
 
     /// The latest revision, if any eval succeeded yet.
@@ -216,6 +221,7 @@ impl Engine {
         &mut self,
         script: &str,
         mut scene: Vec<Definition>,
+        mut target: Target,
     ) -> Result<Arc<Revision>, Vec<Diagnostic>> {
         let started = Instant::now();
         self.publish(Event::EvalStarted {
@@ -232,6 +238,22 @@ impl Engine {
             for statement in parsed.statements {
                 let definition = match statement {
                     Statement::Define(definition) => definition,
+                    Statement::Target(line) => {
+                        match Target::from_name(&line.value.node) {
+                            Some(named) => target = named,
+                            None => failed.push(
+                                Diagnostic::error(format!(
+                                    "unknown target `{}`",
+                                    line.value.node
+                                ))
+                                .help(
+                                    "write `target print` for a piece to 3D print (the default) or `target display` for a model only to be looked at",
+                                )
+                                .at(&line.source, line.value.span.clone()),
+                            ),
+                        }
+                        continue;
+                    }
                     Statement::Remove(removal) => {
                         let going: Vec<&str> =
                             removal.names.iter().map(|n| n.node.as_str()).collect();
@@ -292,11 +314,15 @@ impl Engine {
                 warnings.extend(model.warnings);
                 let revision = Arc::new(Revision {
                     id: self.revisions.len() as u32 + 1,
-                    scene: scene
-                        .iter()
-                        .map(|d| d.text().trim_end())
+                    // The default is not written, so a scene that never
+                    // named a target reads as it always did.
+                    scene: (target != Target::default())
+                        .then(|| format!("target {}", target.name()))
+                        .into_iter()
+                        .chain(scene.iter().map(|d| d.text().trim_end().to_string()))
                         .collect::<Vec<_>>()
                         .join("\n"),
+                    target,
                     parts: model.parts,
                     roots: model.roots,
                     program: model.root.as_ref().map(|n| Arc::new(Program::compile(n))),
@@ -306,6 +332,7 @@ impl Engine {
                     eval_ms: started.elapsed().as_secs_f64() * 1000.0,
                 });
                 self.scene = scene;
+                self.target = target;
                 self.revisions.push(revision.clone());
                 self.publish(Event::RevisionCreated {
                     script: script.to_string(),

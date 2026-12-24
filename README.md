@@ -4,6 +4,8 @@ A headless Rust engine that models organic shapes from structure and intent, not
 
 The focus of v1 is parts for 3D printing, driven by an agent over MCP. The full plan, in Portuguese, is in [docs/planejamento.md](docs/planejamento.md); what is done, what is open and what the evaluation has shown is in [docs/status.md](docs/status.md).
 
+Barro was inspired by [Sculta](https://github.com/wrong-nebula/sculta), a Rust modelling engine for AI agents that is made for exact parts and assemblies. Barro takes the other side, organic shapes, and shares no code with it. The two work together through files: in [demo/barro-sculta](demo/barro-sculta/README.md), Barro models an elephant head and Sculta makes the wall plate that holds it.
+
 <a href="https://claudebuildersbrasil.com/selo/63879c31c785"><img src="https://claudebuildersbrasil.com/api/publico/selos/63879c31c785/pequeno-en@2x.png" alt="Barro is a Claude Builders Brasil community project" width="656"></a>
 
 ## Install
@@ -25,7 +27,7 @@ What exists:
 
 - the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
-- print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs, contact with the bed and balance;
+- print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs and the parts that need supports (off for a scene that says `target display`), contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
 - meshing with Surface Nets over a pruned grid, with Dual Contouring vertices in the exported mesh so that creases stay sharp;

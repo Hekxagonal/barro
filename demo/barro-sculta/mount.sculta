@@ -1,0 +1,68 @@
+# Wall plate for the elephant head that Barro made (out/elephant-head.glb).
+# Everything lies as it prints: the wall face of the plate on z = 0, the head on top.
+# +Y is the top of the head, +Z points away from the wall.
+units("mm")
+
+# --- the figure, as Barro exported it ------------------------------------------
+# A Barro GLB is in metres and Y-up; load() turns it to Z-up and to the scene unit.
+_raw = load("out/elephant-head.glb", yup=true)
+assert size_x(_raw) > 101, "the head is not in millimetres"
+assert size_x(_raw) < 102.5, "the head is not in millimetres"
+assert size_z(_raw) > 73.5, "the head is not lying on its flat back"
+assert size_z(_raw) < 74.5, "the head is not lying on its flat back"
+
+# --- sizes ----------------------------------------------------------------------
+plate_w = 110
+plate_h = 112
+plate_t = 7
+seat_y = 56          # centre of the flat back of the head, from the bend of the trunk
+plate_y = 57         # centre of the plate
+boss_w = 26
+boss_h = 44
+boss_t = 5
+fit = 0.25           # gap around the boss, on each side
+screw_y = seat_y
+
+# --- the plate ------------------------------------------------------------------
+_slab = box(plate_w, plate_h, plate_t, at=(0, plate_y, plate_t / 2))
+  | bevel(vertical, 20, segs=8)
+  | bevel(top_rim, 1.5)
+_boss = box(boss_w, boss_h, boss_t + 0.02, at=(0, seat_y, plate_t + boss_t / 2 - 0.01))
+  | bevel(vertical, 4, segs=4)
+
+# M4 screw from the wall side into the head: head recess, then clearance hole
+_screw = cyl(2.25, plate_t + boss_t + 2, z0=-1) | add(cyl(4.25, 4.5 + 1, z0=-1))
+
+# keyhole for a wall screw: entry hole, narrow slot towards +Y, and room for the screw head
+def keyhole(x, y) = [cyl(4.6, 5.4 + 1, at=(x, y, 2.2)), box(4.6, 8, 2.4 + 1, at=(x, y + 4, 0.7)), cyl(2.3, 2.4 + 1, at=(x, y + 8, 0.7)), box(9.2, 8, 3.0, at=(x, y + 4, 3.9)), cyl(4.6, 3.0, at=(x, y + 8, 3.9))]
+
+plate = _slab | add(_boss)
+  | cut(_screw, at=(0, screw_y, 0))
+  | cut(keyhole(-36, 88))
+  | cut(keyhole(36, 88))
+  | mat("plate", color=(0.16, 0.2, 0.26), roughness=0.6)
+
+# --- the head, seated -----------------------------------------------------------
+# pocket for the boss and a pilot hole for the screw, cut into the mesh from Barro
+_pocket = box(boss_w + 2 * fit, boss_h + 2 * fit, boss_t + 0.5 + 1, at=(0, seat_y, (boss_t + 0.5 - 1) / 2))
+  | bevel(vertical, 4 + fit, segs=4)
+_pilot = cyl(1.7, 16 + 1, z0=-1)
+head = _raw
+  | cut(_pocket)
+  | cut(_pilot, at=(0, screw_y, boss_t + 0.5))
+  | move(0, 0, plate_t)
+  | mat("clay", color=(0.82, 0.72, 0.64), roughness=0.8)
+  | intent("seated")
+
+# --- contracts ------------------------------------------------------------------
+assert grounded(plate, z=0), "the plate does not lie on the bed"
+assert clearance(plate, head) <= 0.01, "the head does not sit on the plate"
+assert clearance(plate, head) >= -0.001, "the head sinks into the plate"
+assert size_z(plate) == plate_t + boss_t
+# outline, screw hole and two keyholes on the wall side; the keyholes do not come through
+assert section_loops(plate, 1.0) == 4
+assert section_loops(plate, 4.0) == 4
+assert section_loops(plate, 6.5) == 2
+# the pocket and the pilot hole took this much out of the head, and nothing else
+assert volume(head) > 141000
+assert volume(head) < 142500

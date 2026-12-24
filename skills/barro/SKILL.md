@@ -33,7 +33,7 @@ Model a **cartoon** unless the person asks for something realistic: a big head, 
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
 6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch`; a fold, an eyelid, a mouth or the line between two toes is `crease`: straight with `from:`/`to:`, curved with `spline[...]` through three or more points (see the recipes). Add `both_sides` to a brush that is on one side of a symmetric model. `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.
 7. **Review before you stop.** The four views show the whole figure, where a mouth is a few pixels: look closely at every small feature first, with `view` and `focus: "mouth"` (the name of the part that made it; for a brush, the views go to its strokes). A groove that breaks up, an eye that sticks out or a feature on one side only shows there. Then look at the last views as a critic and name the three things that most keep the model from looking like the subject: plain tubes where there should be joints, a face without a mouth, a part out of proportion. Fix what `eval` can fix and `view` again. Do this at least once, and again while a round still finds something that shows at print size. A defect you could list for the person is one to fix now, not to report.
-8. **Make it printable.** End the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
+8. **Make it printable.** Skip this step for a model the person will only look at or render: send `target display` in an `eval` and `inspect` asks nothing about printing. Otherwise end the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
 9. **Export** as `3mf` or `stl` at that height. The file has at most 100,000 triangles unless `triangles` says otherwise; detail is kept where the surface curves. If the answer warns that nobody has looked at the exported revision, `view` it: a late fix for printing can spoil the shape.
 
 If a change made things worse, `history` with `action: "diff"` shows both versions side by side and `action: "revert"` goes back.
@@ -157,11 +157,14 @@ hand   = flat_base(line, y: 0)
 | separate pieces | move the named part until it overlaps its neighbour, and `blend` them |
 | nothing flat touches the bed / only a sliver | end with `flat_base()`, or cut higher with `flat_base(y: ...)`; give a round belly a foot or a base disc |
 | may tip over | widen what touches the bed, lower the heavy parts, or lean the pose back over the feet |
+| stands on the bed by a small patch of its own | a thin part that reaches the bed alone (a staff, a tail tip, toes): cut the base a little higher so its patch widens or joins the next one, thicken its end, or stand everything on a base disc; a brim is the choice of the person who prints |
 | walls as thin as … | thicken the named part (fins, ears, tails, fingers) or print taller |
 | would start printing in mid-air | connect the named part downwards (an arm resting on the hip, a chin on the chest), tilt it upwards from where it attaches, or tell the person it needs supports |
 | overhang over a quarter of the surface | prefer shapes that widen upwards slowly; a pose lying on its back or belly often prints better |
 
 Printing with supports is a valid choice for a figure with spread arms. Say so instead of deforming the model.
+
+`inspect` also gives `notes`: they are not defects. `prints with supports under ...` names the parts whose underside is nearly flat (a hat brim, a chin, a raised arm); `overhang.supports` has the area and the height of each. Pass it on to the person when you hand over the file. Change the model for it only when it costs nothing in shape: a brim that slopes down more, an arm that rests on the body.
 
 ## Proportions
 

@@ -26,6 +26,9 @@ fn sitting_ball() -> Node {
 fn a_sitting_ball_has_nothing_to_fix() {
     let report = measure(&sitting_ball(), Some(40.0));
     assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    // Its underside is steep everywhere: no supports.
+    assert!(report.notes.is_empty(), "{:#?}", report.notes);
+    assert!(report.overhang.supports.is_empty());
     assert!((report.size[1] - 1.6).abs() < 0.03, "{:?}", report.size);
     assert_eq!(report.size_mm.unwrap()[1], 40.0);
     assert_eq!(report.pieces.len(), 1);
@@ -189,6 +192,112 @@ fn an_arm_that_hangs_starts_in_mid_air() {
 }
 
 #[test]
+fn a_thin_post_standing_alone_on_the_bed_is_reported() {
+    // A staff beside the ball, held to it only near its top.
+    let staff = Node::capsule(
+        Vec3::new(1.4, -0.8, 0.0),
+        Vec3::new(1.4, 0.7, 0.0),
+        0.08,
+        0.08,
+        1,
+    );
+    let hand = Node::capsule(
+        Vec3::new(0.6, 0.3, 0.0),
+        Vec3::new(1.4, 0.6, 0.0),
+        0.1,
+        0.1,
+        2,
+    );
+    let node = Node::flat_base(
+        Node::blend(
+            Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), staff, 0.02),
+            hand,
+            0.02,
+        ),
+        -0.6,
+    );
+    let report = measure(&node, Some(60.0));
+    assert_eq!(report.base.slender.len(), 1, "{:#?}", report.base);
+    let post = &report.base.slender[0];
+    assert_eq!(post.part.as_deref(), Some("arm"));
+    // 0.16 wide at 37.5 mm a unit, joined about 1.1 above the bed.
+    assert!(
+        (post.width_mm - 6.0).abs() < 1.2 && post.rises_mm > 25.0 && post.rises_mm < 50.0,
+        "{post:?}"
+    );
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| i.contains("`arm` stands on the bed by a small patch") && i.contains("brim")),
+        "{:#?}",
+        report.issues
+    );
+    // Without a height there is no size to judge it by.
+    let report = measure(&node, None);
+    assert!(report.base.slender.is_empty() && report.issues.is_empty());
+    // Twice as thick, it holds.
+    let thick = Node::capsule(
+        Vec3::new(1.4, -0.8, 0.0),
+        Vec3::new(1.4, 0.7, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let node = Node::flat_base(
+        Node::blend(
+            Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), thick, 0.02),
+            hand_again(),
+            0.02,
+        ),
+        -0.6,
+    );
+    let report = measure(&node, Some(60.0));
+    assert!(report.base.slender.is_empty(), "{:#?}", report.base);
+}
+
+fn hand_again() -> Node {
+    Node::capsule(
+        Vec3::new(0.6, 0.3, 0.0),
+        Vec3::new(1.4, 0.6, 0.0),
+        0.1,
+        0.1,
+        2,
+    )
+}
+
+#[test]
+fn a_flat_underside_in_the_air_is_noted_as_needing_supports() {
+    // An arm straight out: nothing starts in mid-air, but its underside is flat.
+    let arm = Node::capsule(
+        Vec3::new(0.0, 0.6, 0.0),
+        Vec3::new(1.8, 0.6, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let node = Node::blend(sitting_ball(), arm, 0.05);
+    let report = measure(&node, Some(60.0));
+    assert_eq!(report.overhang.island_count, 0, "{:#?}", report.overhang);
+    assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    let support = &report.overhang.supports[0];
+    assert_eq!(support.part, "arm");
+    assert!(
+        support.area_mm2.unwrap() > 50.0 && support.height > 0.8,
+        "{support:?}"
+    );
+    assert!(
+        report.notes.len() == 1 && report.notes[0].contains("supports under `arm`"),
+        "{:#?}",
+        report.notes
+    );
+    // The same model without a height still names the part.
+    let report = measure(&node, None);
+    assert_eq!(report.overhang.supports[0].part, "arm");
+    assert!(report.overhang.supports[0].area_mm2.is_none());
+}
+
+#[test]
 fn a_top_heavy_piece_may_tip() {
     // A big ball far to the side of a small foot.
     let foot = Node::flat_base(ball(0.0, 0.0, 0.0, 0.4, 0), -0.2);
@@ -238,4 +347,48 @@ fn a_deep_groove_on_both_sides_is_still_mirrored() {
         None,
     );
     assert!(report.symmetry.mirrored_x, "{}", report.symmetry.deviation);
+}
+
+#[test]
+fn a_model_that_is_not_printed_is_not_judged_for_printing() {
+    // A round ball in the air with a thin fin: every print check would fail.
+    let fin = Node::capsule(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.6, 0.0, 0.0),
+        0.02,
+        0.02,
+        2,
+    );
+    let node = Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), fin, 0.01);
+    let printed = measure(&node, Some(40.0));
+    assert!(printed.print_checks && !printed.issues.is_empty());
+
+    let options = Options {
+        height_mm: Some(40.0),
+        print: false,
+        ..Options::default()
+    };
+    let shown = inspect(&Program::compile(&node), &names(), &[], options).unwrap();
+    assert!(!shown.print_checks);
+    assert!(
+        shown.issues.is_empty() && shown.notes.is_empty(),
+        "{:#?}",
+        shown.issues
+    );
+    // It is measured all the same.
+    assert_eq!(shown.size_mm, printed.size_mm);
+    assert_eq!(shown.wall.min_mm, printed.wall.min_mm);
+
+    // Loose pieces are a defect of any model.
+    let loose = Node::blend(
+        ball(0.0, 0.0, 0.0, 1.0, 0),
+        ball(3.0, 0.0, 0.0, 0.3, 1),
+        0.0,
+    );
+    let shown = inspect(&Program::compile(&loose), &names(), &[], options).unwrap();
+    assert!(
+        shown.issues.len() == 1 && shown.issues[0].contains("separate pieces"),
+        "{:#?}",
+        shown.issues
+    );
 }

@@ -501,7 +501,7 @@ fn list_changes(changes: &Changes) -> String {
 #[tool_router]
 impl Barro {
     #[tool(
-        description = "Runs a script on the scene: defines new parts, redefines existing ones (everything that uses them follows) or removes them with `remove(name)`. All or nothing: on an error the scene does not change and the answer says what to fix. Send only the parts that change."
+        description = "Runs a script on the scene. All or nothing: on an error the scene does not change and the answer says what to fix. Send only the parts that change."
     )]
     async fn eval(&self, Parameters(params): Parameters<EvalParams>) -> CallToolResult {
         let input = json!(params);
@@ -617,7 +617,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export.",
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
@@ -638,6 +638,7 @@ impl Barro {
                 .min_wall_mm
                 .filter(|w| w.is_finite() && *w > 0.0)
                 .unwrap_or(barro_inspect::DEFAULT_MIN_WALL_MM),
+            print: revision.target == barro_core::Target::Print,
             ..barro_inspect::Options::default()
         };
         let this = self.clone();
@@ -647,6 +648,7 @@ impl Barro {
                 Err(e) => return failure(e),
             };
             let mut out = match report.issues.len() {
+                0 if !report.print_checks => "nothing to fix (the scene says `target display`: nothing about printing was checked; `target print` turns the checks on)".to_string(),
                 0 if params.part.is_none() && this.ask_for_review() => format!("nothing to fix for printing\n{REVIEW}"),
                 0 => "nothing to fix for printing (this does not say the model looks finished: check the views)".to_string(),
                 1 => "1 thing to fix:".to_string(),
@@ -655,7 +657,10 @@ impl Barro {
             for issue in &report.issues {
                 out += &format!("\n- {issue}");
             }
-            if params.height_mm.is_none() {
+            for note in &report.notes {
+                out += &format!("\nnote: {note}");
+            }
+            if params.height_mm.is_none() && report.print_checks {
                 out += "\nnote: without `height_mm` sizes are in model units and thin walls are not checked";
             }
             let json = serde_json::to_string(&report).unwrap_or_default();

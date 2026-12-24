@@ -1030,3 +1030,22 @@ cheeks = inflate(cheek, at: head.surface(-0.5, -0.2, 0.8), r: 0.2, by: 0.05)"
         .message
         .contains("cannot name a part"));
 }
+
+#[test]
+fn target_is_a_statement() {
+    let parsed =
+        parse("# a model to look at\ntarget display\na = sphere(r: 1)\ntarget = sphere(r: 2)");
+    assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+    assert_eq!(parsed.statements.len(), 3);
+    let barro_lang::Statement::Target(line) = &parsed.statements[0] else {
+        panic!("first statement is a target line");
+    };
+    assert_eq!(line.value.node, "display");
+    assert_eq!(
+        barro_lang::Target::from_name("display"),
+        Some(barro_lang::Target::Display)
+    );
+    assert_eq!(barro_lang::Target::from_name("game"), None);
+    // The other two are parts, one of them named `target`.
+    assert_eq!(parsed.definitions().len(), 2);
+}

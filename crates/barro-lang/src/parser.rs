@@ -1,9 +1,10 @@
 //! Parser of the Barro language, written with chumsky.
 //!
 //! ```text
-//! script     = { definition | removal }
+//! script     = { definition | removal | target }
 //! definition = name "=" expr
 //! removal    = "remove" "(" name { "," name } ")"
+//! target     = "target" name
 //! expr       = sum { "|>" call }
 //! sum        = product { ("+" | "-") product }
 //! product    = unary { ("*" | "/") unary }
@@ -20,7 +21,7 @@ use std::sync::Arc;
 
 use chumsky::prelude::*;
 
-use crate::ast::{Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement};
+use crate::ast::{Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement, TargetLine};
 use crate::diag::Diagnostic;
 
 type Extra<'a> = extra::Err<Rich<'a, char>>;
@@ -39,7 +40,7 @@ impl Parsed {
             .iter()
             .filter_map(|s| match s {
                 Statement::Define(d) => Some(d.clone()),
-                Statement::Remove(_) => None,
+                Statement::Remove(_) | Statement::Target(_) => None,
             })
             .collect()
     }
@@ -66,6 +67,10 @@ pub fn parse(source: &str) -> Parsed {
                 names,
                 source: source.clone(),
             }),
+            Raw::Target(value) => Statement::Target(TargetLine {
+                value,
+                source: source.clone(),
+            }),
         })
         .collect();
     let errors = errors
@@ -78,6 +83,7 @@ pub fn parse(source: &str) -> Parsed {
 enum Raw {
     Define(Spanned<String>, Spanned<Expr>),
     Remove(Vec<Spanned<String>>),
+    Target(Spanned<String>),
 }
 
 fn span_of(span: SimpleSpan) -> Span {
@@ -274,6 +280,7 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
         .filter(|name: &Spanned<String>| name.node == "remove")
         .ignore_then(
             ident
+                .clone()
                 .separated_by(token(","))
                 .allow_trailing()
                 .at_least(1)
@@ -281,6 +288,13 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
                 .delimited_by(token("("), token(")")),
         )
         .map(|names| Some(Raw::Remove(names)));
+
+    // `target = ...` is still a part of that name: a definition is tried first.
+    let target = ident
+        .clone()
+        .filter(|name: &Spanned<String>| name.node == "target")
+        .ignore_then(ident.clone())
+        .map(|value| Some(Raw::Target(value)));
 
     // On a syntax error, report it, drop the rest of the line and go on, so
     // one eval returns every error at once.
@@ -290,7 +304,7 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
         .then(text::whitespace())
         .map(|_| None);
 
-    choice((definition, removal))
+    choice((definition, removal, target))
         .recover_with(via_parser(skip_line))
         .repeated()
         .collect::<Vec<_>>()
