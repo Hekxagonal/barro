@@ -39,7 +39,7 @@ These three were modelled by Claude Sonnet 5.6 (the dragon and the octopus) and 
 
 ![A sitting dragon with its wings half open, a wizard with a hat and a staff and an octopus, in clay](docs/img/cartoons.png)
 
-The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and four scenes modelled from a sheet of pictures (a [wizard](examples/wizard-from-picture.barro), a bear cub, a puppy and a baby dragon), and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
+The scenes are [dragon](examples/dragon.barro), [wizard](examples/wizard.barro) and [octopus](examples/octopus.barro); [examples/](examples) also has a mud monster, a turtle and a mouse from the same list of requests, and four scenes modelled from a sheet of pictures (a [wizard](examples/wizard-from-picture.barro), a bear cub, a puppy and two dragons), and the [project page](https://hekxagonal.github.io/barro/) shows every one of them in 3D beside its code. The agent models a cartoon unless it is asked for something realistic.
 
 Not there yet: cut planes and sections, a grammar file for constrained generation, rotation of parts, a uniform remesh, the `.sdf` grid format and release 1.0. The full list is in [docs/status.md](docs/status.md).
 
@@ -270,6 +270,8 @@ A change to the language is kept only if these numbers do not get worse. Compare
 ### Project page
 
 `page/` builds a page with the examples in 3D and the evolution of the engine. `python3 page/update.py` (needs Pillow) writes it to `page/dist`, and a push to `main` that changes `page/` publishes it on GitHub Pages. The models, measures and test counts come from the commit named in `source`, in `page/content.json`: newer work shows up only when that line changes. The text is in the same file and in `page/template.html`, and the script warns when a phase moved in `docs/status.md` and that text needs a review.
+
+The page also has a critter maker for people who do not program: `page/critter.js` turns a few choices into a Barro script and an STL file, in the browser. After a change to the joins, the primitives or the curve of `sweep`, run `node page/critter_test.mjs target/release/barro`, which compares the critters with the engine.
 
 ## License
 

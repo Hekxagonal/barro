@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Barro shape engine</title>
-<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. It shows cartoon figures and 3D examples to turn with their code beside them, a dragon asked for in words beside one modelled from a picture, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: project showcase, SDF modelling, MCP server.">
+<meta name="claude:search" content="The page of Barro, a Rust engine that models organic shapes for 3D printing from parts and smooth junctions. In it a visitor makes a clay critter with sliders and downloads it for 3D printing. It also shows cartoon figures and 3D examples to turn with their code beside them, a dragon asked for in words beside one modelled from a picture, a slider that fuses two spheres, the engine's evolution by phase, evaluation grades, setup, and the script that updates the page. Clay models on terracotta. Also: character creator, STL maker, project showcase, SDF modelling, MCP server.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@600;800&family=Figtree:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>
@@ -25,7 +25,7 @@ canvas{display:block;width:100%;touch-action:pan-y;cursor:grab;border-radius:18p
 button{font:600 16px Figtree,sans-serif;color:inherit;background:none;border:2px solid var(--line);border-radius:99px;min-height:44px;padding:0 18px;cursor:pointer}
 button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:light-dark(#fff,#14206b)}
 :focus-visible{outline:3px solid var(--blue);outline-offset:3px}
-.row{display:flex;flex-wrap:wrap;gap:10px}
+[hidden]{display:none!important}.row{display:flex;flex-wrap:wrap;gap:10px}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(20px,3vw,40px)}
 .note{font-size:15px;color:var(--soft)}
 @media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
@@ -50,14 +50,81 @@ button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:
 @media(max-width:640px){.cover{grid-template-columns:minmax(0,1fr)}.cover canvas{order:-1;height:270px}.open nav{gap:0 18px}.open nav a:first-child{width:100%}}
 </style>
 <header class="open">
-<nav aria-label="Sections"><a href="#top">Barro</a><a href="#picture">From a picture</a><a href="#cartoon">Cartoon</a><a href="#examples">Examples</a><a href="#evolution">Evolution</a><a href="#use">Use it</a><a href="#update">Updates</a></nav>
+<nav aria-label="Sections"><a href="#top">Barro</a><a href="#create">Make a critter</a><a href="#everyone">New here?</a><a href="#picture">From a picture</a><a href="#examples">Examples</a><a href="#dev">Developers</a></nav>
 <div class="cover" id="top">
 <div><h1>Describe the parts. The engine makes the surface.</h1>
 <p>Barro is an open source Rust engine for modelling organic shapes to 3D print. You, or an agent such as Claude, say what the parts are and how they join, and never touch a vertex. Say it in words, or show a picture of it from three sides. Unless you ask for realism, you get a cartoon.</p>
-<div class="row"><a href="https://github.com/Hekxagonal/barro">View on GitHub</a><a href="#examples">Turn the examples</a></div></div>
+<div class="row"><a href="#create">Make your own critter</a><a href="https://github.com/Hekxagonal/barro">View on GitHub</a></div></div>
 <canvas id="c-cover" tabindex="0" role="img" aria-label="A clay wizard with a pointed hat, a cape, a satchel and a staff, modelled with Barro from a picture. Drag or use the arrow keys to turn it."></canvas>
 </div>
 </header>
+
+<style>
+.make canvas{height:clamp(330px,50vw,600px);background:var(--terra)}
+.make .grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.make .stage{display:grid;gap:12px}
+.make fieldset{border:0;margin:0 0 16px;padding:0}.make legend{font-weight:600;padding:0;margin-bottom:8px}
+.knobs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 24px}.knobs label,.tall label{font-weight:600;display:block}
+.tall{margin:10px 0 14px;padding-top:14px;border-top:2px solid var(--line)}.make output{color:var(--blue)}
+.make .go{display:inline-flex;align-items:center;min-height:52px;padding:0 24px;border-radius:99px;border:0;background:var(--blue);color:light-dark(#fff,#14206b);font:600 17px Figtree,sans-serif;text-decoration:none}
+.make pre{max-height:340px}.make details{margin-top:16px}
+@media(max-width:820px){.make .grid{grid-template-columns:minmax(0,1fr)}.make canvas{height:min(92vw,50vh)}}
+</style>
+<section class="band make" id="create">
+<div class="head"><h2>Make your own critter</h2><p>Pick the ears, the tail and the mood, then shape it. When you like it, download it ready for 3D printing. No account and no code.</p></div>
+<div class="grid">
+<div class="stage"><canvas id="c-make" tabindex="0" role="img" aria-label="Your clay critter. Drag or use the arrow keys to turn it."></canvas>
+<div class="row"><button id="mk-any">Surprise me</button><button id="mk-new">Start over</button></div></div>
+<div>
+<fieldset><legend>Ears</legend><div class="row" id="mk-ears"></div></fieldset>
+<fieldset><legend>Tail</legend><div class="row" id="mk-tail"></div></fieldset>
+<fieldset><legend>Mood</legend><div class="row" id="mk-mood"></div></fieldset>
+<div class="knobs" id="mk-knobs"></div>
+<div class="tall"><label for="mk-mm">Height when printed: <output id="mk-mm-v" for="mk-mm">60 mm</output><input id="mk-mm" type="range" min="40" max="120" step="5" value="60"></label></div>
+<div class="row"><button class="go" id="mk-get">Download for 3D printing</button><a class="go" id="mk-go" href="https://hekxagonal.github.io/barro/#create" hidden>Download on the project site</a><button id="mk-link">Copy link to this critter</button></div>
+<p class="note" id="mk-say" role="status" style="margin-top:12px"></p>
+</div>
+</div>
+<details><summary>See the Barro code of this critter</summary><div class="cp"><button>Copy</button><pre id="mk-code" tabindex="0"></pre></div>
+<p class="note" style="margin:12px 0">Saved as <code>critter.barro</code>, this script gives the same critter in the engine. Your browser draws it here with the engine's own formulas.</p></details>
+</section>
+
+<style>
+.plain{background:var(--panel)}
+.idea{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,40px);align-items:start}
+.idea canvas{height:300px;background:var(--terra);margin-bottom:14px}
+.idea blockquote,.idea ul{margin:0 0 14px;height:300px;border-radius:18px;padding:26px;display:grid;align-content:center}
+.idea blockquote{background:var(--blue);color:light-dark(#fff,#14206b);font:800 clamp(28px,3.2vw,40px)/1.1 Gabarito,sans-serif}
+.idea ul{background:var(--bg);list-style:none;gap:8px;font-size:18px}
+.walk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px;list-style:none;margin-top:20px;padding:0}
+.walk li{border-top:6px solid var(--terra);padding-top:12px}.walk h4{font:600 20px/1.15 Gabarito,sans-serif;margin:0 0 6px}
+.plain h3{margin-top:48px}.ask{margin-top:18px}.ask p{padding-bottom:14px}
+@media(max-width:820px){.idea{grid-template-columns:minmax(0,1fr)}.idea blockquote,.idea ul{height:auto}.walk{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:460px){.walk{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band plain" id="everyone">
+<div class="head"><h2>New to all this? Start here</h2><p>Barro means clay in Portuguese. You describe a figure in everyday words, and it becomes a shape you can print and hold.</p></div>
+<div class="idea">
+<div><blockquote>&ldquo;A rabbit, 60&nbsp;mm tall&rdquo;</blockquote><p>You say what you want.</p></div>
+<div><ul><li>a round body</li><li>a head on top</li><li>two long ears</li><li>two arms, two feet</li><li>eyes, nose and cheeks</li></ul><p>Claude, an AI assistant, works out the parts and where they go.</p></div>
+<div><canvas id="c-idea" tabindex="0" role="img" aria-label="The clay rabbit made from that request. Drag or use the arrow keys to turn it."></canvas><p>Barro joins the parts into one smooth figure. This is the rabbit that came out.</p></div>
+</div>
+<h3>From this page to your shelf</h3>
+<ol class="walk">
+<li><h4>Make it</h4><p>Shape a critter <a href="#create">above</a>. There is nothing to install.</p></li>
+<li><h4>Download it</h4><p>You get an STL file, which the programs of 3D printers open.</p></li>
+<li><h4>Print it</h4><p>No printer? Send the file to a local printing service, a makerspace or a friend who has one.</p></li>
+<li><h4>Finish it</h4><p>Take off the supports, sand it lightly and paint it any color you like.</p></li>
+</ol>
+<h3>Questions people ask</h3>
+<div class="ask">
+<details><summary>Do I need to know how to program?</summary><p>Not for the critter maker. To ask for any figure you can think of, Barro has to be installed on a computer, and today that takes a few typed commands. Someone who writes software can set it up with <a href="#use">these steps</a>.</p></details>
+<details><summary>Does it cost anything?</summary><p>Barro is free and its code is open. Making and downloading a critter here is free too. Printing costs what the material or the printing service costs, and using Claude with Barro may need a paid plan.</p></details>
+<details><summary>Is an AI making my critter?</summary><p>No. The critter maker runs in your browser, and your choices stay in it. The AI comes in when you use Barro on a computer and describe a figure in words.</p></details>
+<details><summary>What do I tell the person who prints it?</summary><p>That it is an STL file in millimetres, that it stands on its flat base, and that it may need supports in places such as the chin, the arms and the ears. A bigger print shows the face better.</p></details>
+<details><summary>Can it make anything I want?</summary><p>Rounded cartoon figures are what it does best. It still struggles with some subjects, such as fish and open hands. The <a href="#examples">examples</a> show its best and its weakest results.</p></details>
+</div>
+</section>
 
 <style>
 .fuse canvas{height:clamp(260px,36vw,420px);background:var(--panel);cursor:default}
@@ -88,15 +155,15 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.pic .cycle{grid-template-columns:minmax(0,1fr)}}
 </style>
 <section class="band pic" id="picture">
-<div class="head"><h2>Two ways to ask for a dragon</h2><p>Words say what a thing has. They are poor at saying how big its head is, or how far its wings open. So Barro's agent can also be given pictures: one sheet with the same figure seen from the front, the right and the back. Both dragons below were modelled by the same Claude model. One had a long sentence, the other three words and the sheet.</p></div>
-<figure class="sheet"><img id="pic-sheet" src="img/sheet.jpg" alt="Three pictures of the same cartoon baby dragon on a plain background: from the front, from its right side and from the back."><figcaption class="note">The sheet the agent was given. It came from an image model, asked for the same figure in three views on a plain background.</figcaption></figure>
+<div class="head"><h2>Two ways to ask for a dragon</h2><p>Words say what a thing has. They are poor at saying how big its head is, or how far its wings open. So Barro's agent can also be given pictures: one sheet with the same figure seen from the front, the right and the back. Both dragons below were asked for in the same sentence. One agent had the sentence alone, the other had the sheet beside it.</p></div>
+<figure class="sheet"><img id="pic-sheet" src="img/sheet.jpg" alt="Three pictures of the same cartoon dragon, sitting upright with its wings half open, on a plain background: from the front, from its right side and from the back."><figcaption class="note">The sheet the agent was given. It came from an image model, asked for the same figure in three views on a plain background.</figcaption></figure>
 <div class="two" id="pic-sides"></div>
 <ol class="cycle">
 <li><h3>1. The engine cuts the sheet</h3><p>The <code>reference</code> tool finds each figure on the sheet and returns them numbered. The agent says which view each one is, and checks that they show the same thing.</p></li>
 <li><h3>2. The agent models as usual</h3><p>Parts and junctions, in the same language. The pictures say where each part goes and how large it is.</p></li>
 <li><h3>3. The outlines are compared</h3><p><code>view</code> with <code>mode: "match"</code> lays the model over each picture and names the parts that stick out or fall short. An overlap of 1 is the same outline.</p></li>
 </ol>
-<p class="note" style="margin-top:22px">The two requests are not the same dragon, so this shows two ways of asking, not which one gives the better model. Only the outline is compared: what lies inside it, such as eyes and scales, the agent still reads from the picture by eye.</p>
+<p class="note" style="margin-top:22px">The sentence is the same, but the two dragons were modelled by different Claude models, one session each, so part of the difference may come from the model and not from the picture. Only the outline is compared: what lies inside it, such as eyes and scales, the agent still reads from the picture by eye.</p>
 </section>
 
 <style>
@@ -134,7 +201,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 .ex ul{margin:0;padding-left:20px}
 </style>
 <section class="band ex" id="examples">
-<div class="head"><h2>Examples straight from the engine</h2><p>The first four were modelled from a sheet of pictures and a few words; the wizard at the top of the page is the first of them. The next six came from words alone: a few of them, or a sentence for the dragon. All ten are as Claude Opus and Claude Sonnet left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
+<div class="head"><h2>Examples straight from the engine</h2><p>The first five were modelled from a sheet of pictures and a few words, or a sentence for the dragon; the wizard at the top of the page is the first of them. The next six came from words alone. All eleven are as Claude Opus and Claude Sonnet left them. Each model was generated from the code beside it. Drag to turn it. Meshes on this page have up to 9,000 triangles; a normal export allows up to 100,000.</p></div>
 <div class="row" id="ex-tabs" style="margin-bottom:22px"></div>
 <div class="two">
 <div class="stage"><canvas id="c-ex" tabindex="0" role="img"></canvas>
@@ -145,6 +212,11 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 </div>
 </section>
 
+<style>
+.dev{border:0;padding:0}.dev>summary{background:var(--deep);color:#f8e3d8;padding:26px max(5vw,16px);font:800 clamp(24px,3.4vw,34px)/1.1 Gabarito,sans-serif;gap:6px 18px;flex-wrap:wrap}
+.dev>summary span{font:400 17px/1.4 Figtree,sans-serif}.dev>summary:focus-visible{outline-offset:-5px;outline-color:#fff}
+</style>
+<details class="dev" id="dev"><summary>For developers <span>How the engine evolved, test rounds, installation and how this page is built. Select to open or close.</span></summary>
 <style>
 .phase{display:grid;grid-template-columns:92px minmax(0,1.1fr) minmax(0,1fr);gap:8px 28px;padding:24px 0;border-top:2px solid var(--line);align-items:start}
 .phase strong{font:800 46px/1 Gabarito,sans-serif;color:light-dark(#bf5630,#e88a63)}
@@ -203,7 +275,7 @@ input[type=range]{width:100%;height:44px;margin:0;accent-color:var(--blue)}
 @media(max-width:720px){.todo ul{columns:1}}
 </style>
 <section class="band use" id="use">
-<div class="head"><h2>Use it on your computer</h2><p>You need Node 18 or newer; the first run downloads the engine for your machine (Windows, Linux or macOS). Barro runs locally, so this page shows finished models and does not run the engine.</p></div>
+<div class="head"><h2>Use it on your computer</h2><p>You need Node 18 or newer; the first run downloads the engine for your machine (Windows, Linux or macOS). Barro runs locally, so this page shows finished models, and the critter maker draws with the same formulas in your browser.</p></div>
 <div class="two">
 <div><h3>With Claude Code</h3><p>Register the MCP server, then ask for a shape and a height.</p>
 <div class="cp"><button>Copy</button><pre>claude mcp add barro -- npx -y barro-mcp --viewer</pre></div></div>
@@ -240,11 +312,13 @@ python3 page/update.py</pre></div>
 <details><summary>See the update.py script</summary><div class="cp"><button>Copy</button><pre tabindex="0">{{SCRIPT}}</pre></div></details>
 <details><summary>Commit history</summary><ul class="hist" id="hist"></ul></details>
 </section>
+</details>
 <footer><div><span>Barro, Apache 2.0 license</span><a href="https://github.com/Hekxagonal/barro">github.com/Hekxagonal/barro</a><a href="https://claudebuildersbrasil.com/selo/63879c31c785">A Claude Builders Brasil community project</a></div></footer>
 
 <script type="application/json" id="data">{{DATA}}</script>
 <script>
 {
+{{CRITTER}}
 const D=JSON.parse(document.getElementById('data').textContent),$=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const num=(v,c=0)=>v.toLocaleString('en-US',{minimumFractionDigits:c,maximumFractionDigits:c});
@@ -321,7 +395,7 @@ $('hist').innerHTML=D.commits.map(c=>`<li><code>${esc(c.h)}</code><span>${esc(c.
 document.querySelectorAll('.cp button').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.nextElementSibling.textContent);b.textContent='Copied'}catch{getSelection().selectAllChildren(b.nextElementSibling);b.textContent='Selected'}setTimeout(()=>b.textContent='Copy',1800)});
 
 /* Models */
-const cover=Stage($('c-cover'),{yaw:-.5,pitch:.14,zoom:1.04,sway:true}),toon=Stage($('c-toon'),{yaw:-.6,pitch:.18}),gallery=Stage($('c-ex'),{yaw:-.7,pitch:.25}),critter=Stage($('c-sc'),{yaw:-.75,pitch:.2,zoom:1.04});
+const cover=Stage($('c-cover'),{yaw:-.5,pitch:.14,zoom:1.04,sway:true}),idea=Stage($('c-idea'),{yaw:-.5,pitch:.15,zoom:1.02}),toon=Stage($('c-toon'),{yaw:-.6,pitch:.18}),gallery=Stage($('c-ex'),{yaw:-.7,pitch:.25}),critter=Stage($('c-sc'),{yaw:-.75,pitch:.2,zoom:1.04});
 let M=null,toonAt=1,exAt=0,stepAt=4;
 const example=i=>{exAt=i;const e=D.examples[i];press('ex-tabs',i);
 $('ex-t').textContent=e.title;$('ex-n').textContent=e.note;$('ex-c').innerHTML=paint(e.code);$('ex-c').scrollTop=0;$('c-ex')?.setAttribute('aria-label',e.title+' in 3D. Drag or use the arrow keys to turn it.');
@@ -340,7 +414,38 @@ $('pic-sheet').width=D.picture.size[0];$('pic-sheet').height=D.picture.size[1];
 $('pic-sides').innerHTML=D.picture.sides.map((s,i)=>`<div class="side"><canvas id="c-pic${i}" tabindex="0" role="img" aria-label="${esc(s.title)}: a dragon in 3D. Drag or use the arrow keys to turn it."></canvas><h3>${esc(s.title)}</h3><blockquote>${esc(s.request)}</blockquote><p>${esc(s.note)}</p><p class="note">Modelled by ${esc(s.model_by)}. The code is in the <a href="#examples">examples</a>.</p></div>`).join('');
 const sides=D.picture.sides.map((s,i)=>Stage($('c-pic'+i),{yaw:-.6,pitch:.16})),pictures=()=>D.picture.sides.forEach((s,i)=>sides[i].show(M[s.model]));
 example(exAt);step(stepAt);cartoon(toonAt);
-fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M[D.cover]);pictures();example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
+
+/* Make your own critter */
+{const SITE='https://hekxagonal.github.io/barro/',view=Stage($('c-make'),{yaw:-.5,pitch:.14,zoom:1.04}),C=Critter,keep='barro-critter';
+let c=C.unpack(new URLSearchParams(location.search).get('critter')),late=0,asked=0;
+if(!c)try{c=C.unpack(localStorage.getItem(keep))}catch{}
+c={...C.START,...c};
+const onView=(m,f)=>{const {lo,hi}=C.box(m),mid=lo.map((v,i)=>(v+hi[i])/2),e=.008,nv=m.pos.length/3,nor=new Float32Array(nv*3);let far=.62;
+for(let i=0;i<nv;i++){const x=m.pos[3*i],y=m.pos[3*i+1],z=m.pos[3*i+2],n=[f(x+e,y,z)-f(x-e,y,z),f(x,y+e,z)-f(x,y-e,z),f(x,y,z+e)-f(x,y,z-e)],l=Math.hypot(...n)||1;
+for(let a=0;a<3;a++)nor[3*i+a]=n[a]/l;far=Math.max(far,Math.hypot(x-mid[0],y-mid[1],z-mid[2]))}
+const o={pos:new Float32Array(m.tri.length*3),nor:new Int8Array(m.tri.length*4),r:far};
+for(let i=0;i<m.tri.length;i++)for(let a=0;a<3;a++){o.pos[3*i+a]=m.pos[3*m.tri[i]+a]-mid[a];o.nor[4*i+a]=Math.round(nor[3*m.tri[i]+a]*127)}return o};
+const shape=step=>{const {field}=C.build(c);view.show(onView(C.mesh(field,step),field))};
+/* coarse while a slider moves, fine once it rests */
+const draw=()=>{if(!asked)asked=requestAnimationFrame(()=>{asked=0;shape(.022)});clearTimeout(late);late=setTimeout(()=>shape(.0105),180);
+$('mk-code').innerHTML=paint(C.build(c).code);$('mk-go').href=SITE+'?critter='+C.pack(c)+'#create';$('mk-say').textContent='';try{localStorage.setItem(keep,C.pack(c))}catch{}};
+$('mk-knobs').innerHTML=C.SLIDERS.map(([k,n,lo,hi])=>`<label for="mk-${k}">${n}<input id="mk-${k}" type="range" min="${lo}" max="${hi}" value="${c[k]}"></label>`).join('');
+const sync=()=>{for(const k of['ears','tail','mood'])press('mk-'+k,c[k]);for(const[k]of C.SLIDERS)$('mk-'+k).value=c[k];draw()};
+for(const[k,names]of[['ears',C.EARS],['tail',C.TAILS],['mood',C.MOODS]])buttons('mk-'+k,names,i=>{c[k]=i;sync()});
+for(const[k]of C.SLIDERS)$('mk-'+k).oninput=e=>{c[k]=+e.target.value;draw()};
+$('mk-any').onclick=()=>{c=C.random();sync()};$('mk-new').onclick=()=>{c={...C.START};sync()};
+const mm=$('mk-mm'),tall=()=>$('mk-mm-v').textContent=mm.value+' mm';mm.oninput=tall;tall();
+/* a page shown inside another one may not start a download */
+const framed=self!==top;$('mk-get').hidden=framed;$('mk-go').hidden=!framed;
+$('mk-get').onclick=()=>{$('mk-say').textContent='Preparing the file...';setTimeout(()=>{const a=document.createElement('a'),url=URL.createObjectURL(new Blob([C.stl(C.mesh(C.build(c).field,.0085),+mm.value)],{type:'model/stl'}));
+a.href=url;a.download='critter-'+mm.value+'mm.stl';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),9000);$('mk-say').textContent='Saved as '+a.download+'. Open it in the program of your 3D printer.'},30)};
+$('mk-link').onclick=async()=>{const url=SITE+'?critter='+C.pack(c)+'#create';try{await navigator.clipboard.writeText(url);$('mk-say').textContent='Link copied. Whoever opens it sees this critter.'}catch{$('mk-say').textContent=url}};
+sync()}
+
+/* A link to a place inside a closed fold opens it first. */
+const reveal=h=>{const e=h.length>1&&$(h.slice(1)),f=e&&e.closest('details');if(f&&!f.open){f.open=true;e.scrollIntoView()}};
+document.querySelectorAll('a[href^="#"]').forEach(a=>a.addEventListener('click',()=>reveal(a.hash)));addEventListener('hashchange',()=>reveal(location.hash));reveal(location.hash);
+fetch('models.json').then(r=>r.json()).then(m=>{M=m;cover.show(M[D.cover]);pictures();idea.show(M.rabbit);example(exAt);step(stepAt);cartoon(toonAt)}).catch(()=>{$('ex-n').textContent='The 3D models did not load. Reload the page.'});
 }
 </script>
 </body>

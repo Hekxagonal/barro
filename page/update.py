@@ -11,6 +11,8 @@ examples/), the 3D models, the measures and warnings of inspect, the test
 counts, the mesh size, the cartoon recipes of the skill, the turnaround sheet
 of the section on pictures, the images of the evaluation rounds and the commits.
 
+critter.js is the critter maker; critter_test.mjs compares it with the engine.
+
 Text written by hand lives in content.json. If the state of a phase changes in
 docs/status.md, the script says so, and that file needs a review.
 
@@ -25,7 +27,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ORDER = ["wizard-from-picture", "bear-from-picture", "puppy-from-picture", "dragon-from-picture",
-         "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
+         "dragon-sitting-from-picture", "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
          "fish", "mushroom", "two-spheres", "figure"]
 COVER = "wizard-from-picture"   # the model at the top of the page
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
@@ -130,6 +132,10 @@ def main():
                              "wall": m["wall"]["min_mm"], "warnings": warnings(m)})
             print("model:", name)
 
+        # The rabbit of the section for people who are new: a real answer to that
+        # request, kept as a scene of the mesh tests and not among the examples.
+        export(src / "crates/barro-mesh/tests/scenes/rabbit.barro", "rabbit")
+
         # The cartoon recipes: the first code blocks under "Recipes" in the skill.
         skill = (src / "skills/barro/SKILL.md").read_text("utf-8")
         blocks = re.findall(r"^```\n(.*?)^```", skill.split("\n## Recipes\n")[1].split("\n## ")[0], re.M | re.S)
@@ -208,6 +214,7 @@ def main():
     page = (HERE / "template.html").read_text("utf-8")
     for key, value in {
         "COMMIT": commits[0]["h"], "DATE": commits[0]["d"],
+        "CRITTER": (HERE / "critter.js").read_text("utf-8"),
         "SCRIPT": html.escape(Path(__file__).read_text("utf-8")),
         "DATA": json.dumps(data, ensure_ascii=False).replace("<", "\\u003c"),
     }.items():
