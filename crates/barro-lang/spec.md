@@ -89,6 +89,7 @@ Directions: `up`, `down`, `left`, `right`, `front`, `back`. Points and numbers d
 - A direction (`up`, `left`, ...) cannot name a part.
 - There is no rotation: an ellipsoid follows the axes; for a slanted limb use `capsule` or `sweep`.
 - `#` starts a comment.
+- `target display` on its own line: a model only to look at, so `inspect` asks nothing about printing.
 
 ## Example
 

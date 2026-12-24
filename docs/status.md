@@ -153,6 +153,15 @@ On 2026-12-23 the dragon, the octopus, the wizard and the turtle of `examples/` 
 - Open: the check is narrower than the slicer. It does not report the toes of the dragon (they join within a millimetre), the tentacles of the octopus, a post that leans, a cone that widens upwards, or a 12.6 mm post held 26 mm up, all of which the slicer warns of: the slicer also weighs what hangs beyond the patch, and the check only knows a straight post.
 - Open: a low, wide model asked for by its height comes out large. The turtle at 60 mm tall is 151 mm long and 90 g.
 
+### What a scene is for
+
+The print checks only make sense for a piece that will be printed, so a scene can now say what it is for (2026-12-24, asked for by the owner): a line `target display` turns them off, and `target print`, the default, keeps them. The line is a statement of the language, the engine keeps it with the scene (`Revision::target`, written back at the top of the scene text when it is not the default), and `inspect` in the server, the command line and the viewer reads it. With `display`, `inspect` still measures everything and still reports pieces that do not touch.
+
+- Only these two targets exist. A target for games comes with the checks of its own (quads, a triangle budget), not before.
+- `export` is as it was: it still asks for a height and does not look at the target.
+- The description of `eval` had 4 characters left under the limit of the client, so its first sentence lost what the scene section of the language already says (redefining and `remove`).
+- The evaluation rounds do not use the line, so they are judged as pieces to print, as before.
+
 ### Smaller things noticed on the way
 
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.
@@ -536,4 +545,4 @@ To compare engines with the same model, the older engine was built in a separate
 
 ## Checks at the last update
 
-`cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared. The row of the checks that names the parts needing supports was seen in a browser on 2026-12-23. The check of slender parts on the bed needs a height and does not show in the viewer.
+`cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared. The row of the checks that names the parts needing supports was seen in a browser on 2026-12-23. The check of slender parts on the bed needs a height and does not show in the viewer. The checks of a scene for printing were seen in a browser on 2026-12-24 after the target line went in; a scene with `target display` was not opened in the viewer.

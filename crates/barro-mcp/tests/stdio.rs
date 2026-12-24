@@ -567,3 +567,32 @@ fn an_agent_can_compare_the_model_with_pictures() {
     assert!(log.contains("\"tool\":\"reference\""), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_scene_for_display_is_not_checked_for_printing() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-target-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start(&dir);
+
+    // A round ball does not sit on the bed.
+    let (error, text, _) = client.call("eval", json!({"script": "a = sphere(r: 1)"}));
+    assert!(!error, "{text}");
+    let (_, text, _) = client.call("inspect", json!({"height_mm": 50}));
+    assert!(text.starts_with("1 thing to fix:"), "{text}");
+
+    // Said to be for display, it has nothing to fix, and the answer says why.
+    let (error, text, _) = client.call("eval", json!({"script": "target display"}));
+    assert!(!error, "{text}");
+    let (error, text, _) = client.call("inspect", json!({"height_mm": 50}));
+    assert!(
+        !error && text.starts_with("nothing to fix (the scene says `target display`"),
+        "{text}"
+    );
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    assert_eq!(report["print_checks"], false);
+    assert_eq!(report["size_mm"][1], 50.0);
+
+    let (error, text, _) = client.call("eval", json!({"script": "target game"}));
+    assert!(error && text.contains("unknown target `game`"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

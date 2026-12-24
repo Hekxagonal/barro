@@ -11,6 +11,22 @@ Every block marked `barro` below is a whole scene, and a test builds each of the
 - **A value is a number, a point or a shape.** A point is `(x, y, z)` or an anchor of a part, such as `head.top`. Points and numbers do arithmetic: `neck.end + up * 0.35`.
 - **A parameter has a name** (`k: 0.1`) **or is a list** (`size[0.4, 0.5, 0.45]`). The shapes an operation works on come first, without a name.
 
+### What the model is for
+
+A line `target print` or `target display`, usually the first of the file, says what the scene is made for. It is not a part and takes no `=`.
+
+| Line | Means |
+| --- | --- |
+| `target print` | A piece for a 3D printer. `inspect` asks for a flat base on the bed, walls a printer can make, nothing that starts in mid-air and no thin part standing alone on the bed, and notes what needs supports. This is the default: a scene without the line is a piece to print. |
+| `target display` | A model only to be looked at. `inspect` still measures everything and still reports pieces that do not touch, and says nothing about printing. |
+
+```
+target display
+ball = sphere(at: (0, 0.5, 0), r: 0.5)
+```
+
+The line stays with the scene: the engine writes it back at the top of the scene it keeps, and sending the other line changes it. Any other word is an error.
+
 Some names mean something different from one function to the next. The table says where:
 
 | Name | In a shape | In `blend` | In a brush | Elsewhere |

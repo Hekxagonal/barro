@@ -279,6 +279,7 @@ fn build(revision: &Revision, resolution: u32) -> Built {
         .collect();
     let options = barro_inspect::Options {
         resolution: 96,
+        print: revision.target == barro_core::Target::Print,
         ..barro_inspect::Options::default()
     };
     let report = revision

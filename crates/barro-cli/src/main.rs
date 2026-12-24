@@ -503,6 +503,7 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
         .collect();
     let options = barro_inspect::Options {
         height_mm: run.height,
+        print: revision.target == barro_core::Target::Print,
         ..barro_inspect::Options::default()
     };
     let Some(report) = barro_inspect::inspect(&program, &revision.parts, &parts, options) else {
@@ -514,6 +515,12 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
     }
     for note in &report.notes {
         eprintln!("note: {note}");
+    }
+    if !report.print_checks {
+        eprintln!(
+            "note: the scene says `target {}`: nothing about printing was checked",
+            revision.target.name()
+        );
     }
     println!(
         "{}",

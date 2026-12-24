@@ -348,3 +348,47 @@ fn a_deep_groove_on_both_sides_is_still_mirrored() {
     );
     assert!(report.symmetry.mirrored_x, "{}", report.symmetry.deviation);
 }
+
+#[test]
+fn a_model_that_is_not_printed_is_not_judged_for_printing() {
+    // A round ball in the air with a thin fin: every print check would fail.
+    let fin = Node::capsule(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.6, 0.0, 0.0),
+        0.02,
+        0.02,
+        2,
+    );
+    let node = Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), fin, 0.01);
+    let printed = measure(&node, Some(40.0));
+    assert!(printed.print_checks && !printed.issues.is_empty());
+
+    let options = Options {
+        height_mm: Some(40.0),
+        print: false,
+        ..Options::default()
+    };
+    let shown = inspect(&Program::compile(&node), &names(), &[], options).unwrap();
+    assert!(!shown.print_checks);
+    assert!(
+        shown.issues.is_empty() && shown.notes.is_empty(),
+        "{:#?}",
+        shown.issues
+    );
+    // It is measured all the same.
+    assert_eq!(shown.size_mm, printed.size_mm);
+    assert_eq!(shown.wall.min_mm, printed.wall.min_mm);
+
+    // Loose pieces are a defect of any model.
+    let loose = Node::blend(
+        ball(0.0, 0.0, 0.0, 1.0, 0),
+        ball(3.0, 0.0, 0.0, 0.3, 1),
+        0.0,
+    );
+    let shown = inspect(&Program::compile(&loose), &names(), &[], options).unwrap();
+    assert!(
+        shown.issues.len() == 1 && shown.issues[0].contains("separate pieces"),
+        "{:#?}",
+        shown.issues
+    );
+}

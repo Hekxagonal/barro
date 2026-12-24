@@ -10,7 +10,9 @@ mod diag;
 mod parser;
 mod spline;
 
-pub use ast::{Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement};
+pub use ast::{
+    Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement, Target, TargetLine,
+};
 pub use build::{build, Model};
 pub use diag::{Diagnostic, Severity};
 pub use parser::{parse, Parsed};

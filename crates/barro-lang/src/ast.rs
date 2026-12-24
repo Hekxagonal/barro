@@ -123,8 +123,41 @@ pub struct Removal {
     pub source: Arc<String>,
 }
 
+/// What the model is made for. It decides which checks judge it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    /// A piece for a 3D printer: walls, supports, the bed. The default.
+    #[default]
+    Print,
+    /// A model only to be looked at: nothing about printing is asked of it.
+    Display,
+}
+
+impl Target {
+    pub const ALL: [Target; 2] = [Target::Print, Target::Display];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Target::Print => "print",
+            Target::Display => "display",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|target| target.name() == name)
+    }
+}
+
+/// `target display`: says what the scene is made for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TargetLine {
+    pub value: Spanned<String>,
+    pub source: Arc<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Statement {
     Define(Definition),
     Remove(Removal),
+    Target(TargetLine),
 }

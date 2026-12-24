@@ -42,6 +42,10 @@ pub struct Options {
     /// Grid cells along the longest side of the model. Details smaller than
     /// one cell are not seen.
     pub resolution: u32,
+    /// Judge the model as a piece to print: the bed, the walls, what hangs.
+    /// Without it only loose pieces are an issue; everything is still
+    /// measured.
+    pub print: bool,
 }
 
 impl Default for Options {
@@ -50,6 +54,7 @@ impl Default for Options {
             height_mm: None,
             min_wall_mm: DEFAULT_MIN_WALL_MM,
             resolution: 160,
+            print: true,
         }
     }
 }
@@ -84,6 +89,9 @@ pub struct Report {
     pub base: Base,
     pub symmetry: Symmetry,
     pub parts: Vec<PartSize>,
+    /// False when the model is not made to be printed: `issues` and `notes`
+    /// then say nothing about printing.
+    pub print_checks: bool,
     /// What to fix, most serious first, in plain words. Empty when nothing
     /// was found.
     pub issues: Vec<String>,
@@ -354,7 +362,9 @@ pub fn inspect(
             loose.join(", ")
         ));
     }
-    if bed_area <= 0.0 {
+    if !options.print {
+        // Nothing below is a defect of a model that is not printed.
+    } else if bed_area <= 0.0 {
         issues.push(
             "nothing flat touches the print bed. End the model with `flat_base()` so it sits on the bed"
                 .to_string(),
@@ -372,6 +382,7 @@ pub fn inspect(
     }
     // A sliver on the bed is already said above, and is the same defect.
     let sliver = bed_area <= 0.0 || on_bed < 0.03;
+    let sliver = sliver || !options.print;
     if let (Some(scale), Some((first, _)), false) = (mm_per_unit, slender.first(), sliver) {
         let mut parts: Vec<String> = Vec::new();
         for (foot, _) in &slender {
@@ -402,7 +413,7 @@ pub fn inspect(
         ));
     }
     if let (Some(limit), Some(scale), Some(share)) = (limit, mm_per_unit, share_below) {
-        if thinnest.1 < limit {
+        if thinnest.1 < limit && options.print {
             let part = name_of(mesh.parts[thinnest.0])
                 .map_or(String::new(), |name| format!(" in `{name}`"));
             issues.push(format!(
@@ -414,7 +425,8 @@ pub fn inspect(
             ));
         }
     }
-    if !islands.is_empty() {
+    if !options.print {
+    } else if !islands.is_empty() {
         let first = &islands[0];
         let part = name_of(first.part).map_or(String::new(), |name| format!(" (`{name}`)"));
         issues.push(format!(
@@ -440,7 +452,7 @@ pub fn inspect(
         .take(6)
         .map(|name| format!("`{name}`"))
         .collect();
-    if !named.is_empty() {
+    if !named.is_empty() && options.print {
         let more = supports.len() - named.len();
         notes.push(format!(
             "prints with supports under {}{} ({:.0}% of the surface faces down at under 30 degrees). That is a valid choice for a figure: tell the person. To need fewer, rest the part on what is below it or tilt its underside steeper",
@@ -529,6 +541,7 @@ pub fn inspect(
                 height_share: round(part.bounds.size().y / model_height),
             })
             .collect(),
+        print_checks: options.print,
         issues,
         notes,
     })
