@@ -163,6 +163,8 @@ hand   = flat_base(line, y: 0)
 
 Printing with supports is a valid choice for a figure with spread arms. Say so instead of deforming the model.
 
+`inspect` also gives `notes`: they are not defects. `prints with supports under ...` names the parts whose underside is nearly flat (a hat brim, a chin, a raised arm); `overhang.supports` has the area and the height of each. Pass it on to the person when you hand over the file. Change the model for it only when it costs nothing in shape: a brim that slopes down more, an arm that rests on the body.
+
 ## Proportions
 
 Fractions of the total height `H` to the top of the head, ears not counted. Starting points for a cartoon: change them to suit the subject, on purpose.

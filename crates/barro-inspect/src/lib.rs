@@ -16,6 +16,17 @@ use serde::Serialize;
 /// Thinnest wall an FDM printer makes reliably, in millimetres.
 pub const DEFAULT_MIN_WALL_MM: f32 = 1.2;
 
+/// A surface facing down at less than 30 degrees from horizontal needs a
+/// support: this is the cosine of that angle, against the normal.
+const SUPPORT_NORMAL: f32 = 0.866;
+
+/// Area facing down, on one part, that a printer bridges without a support.
+const MIN_SUPPORT_MM2: f32 = 10.0;
+
+/// Height above the bed, in millimetres, under which a surface facing down
+/// is the round edge of what lies on the bed and prints without a support.
+const SUPPORT_FROM_MM: f32 = 2.0;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     /// Height the piece will have, in millimetres. Turns every measure into
@@ -71,6 +82,9 @@ pub struct Report {
     /// What to fix, most serious first, in plain words. Empty when nothing
     /// was found.
     pub issues: Vec<String>,
+    /// What the person who prints should know and that is not a defect of the
+    /// model, such as the parts that need supports.
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -110,6 +124,22 @@ pub struct Overhang {
     /// Places where printing would start in mid-air, lowest first (at most 6).
     pub islands: Vec<Island>,
     pub island_count: usize,
+    /// Share of the surface that faces down at less than 30 degrees from
+    /// horizontal: a printer does not make it without supports.
+    pub support_share: f32,
+    /// The parts that surface is on, the largest area first (at most 8).
+    pub supports: Vec<Support>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Support {
+    pub part: String,
+    /// Share of the surface of the whole model.
+    pub area_share: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_mm2: Option<f32>,
+    /// Height above the bed of the lowest point that needs a support.
+    pub height: f32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -223,8 +253,31 @@ pub fn inspect(
         wall.iter().filter(|(_, t)| *t < limit).count() as f32 / wall.len().max(1) as f32
     });
 
-    let (overhang_share, bed_area, bed_min, bed_max, center_of_mass) =
-        surface(&mesh, &positions, min.y, cell, total_volume);
+    let Surface {
+        area,
+        overhang_share,
+        bed_area,
+        bed_min,
+        bed_max,
+        center_of_mass,
+        steep,
+    } = surface(&mesh, &positions, min.y, cell, total_volume, {
+        // The round edge of a part lying on the bed rises too little to fall.
+        let low = mm_per_unit.map_or(size.y * 0.03, |scale| SUPPORT_FROM_MM / scale);
+        min.y + low.max(cell * 0.75)
+    });
+    // A patch under a few millimetres across bridges on its own.
+    let smallest = match mm_per_unit {
+        Some(scale) => MIN_SUPPORT_MM2 / (scale * scale),
+        None => area * 0.003,
+    };
+    let mut supports: Vec<(u16, f32, f32)> = steep
+        .into_iter()
+        .filter(|(_, (hanging, _))| *hanging >= smallest)
+        .map(|(part, (hanging, lowest))| (part, hanging, lowest))
+        .collect();
+    supports.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    let support_share = supports.iter().map(|s| s.1).sum::<f32>() / area.max(1e-12);
     let islands = islands(program, min, max, resolution.min(96));
     let footprint = (size.x * size.z).max(1e-12);
     let contact = (bed_max - bed_min).max(Vec3A::ZERO);
@@ -314,6 +367,27 @@ pub fn inspect(
         ));
     }
 
+    let mut notes = Vec::new();
+    let named: Vec<String> = supports
+        .iter()
+        .filter_map(|s| name_of(s.0))
+        .take(6)
+        .map(|name| format!("`{name}`"))
+        .collect();
+    if !named.is_empty() {
+        let more = supports.len() - named.len();
+        notes.push(format!(
+            "prints with supports under {}{} ({:.0}% of the surface faces down at under 30 degrees). That is a valid choice for a figure: tell the person. To need fewer, rest the part on what is below it or tilt its underside steeper",
+            named.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            },
+            (support_share * 100.0).max(1.0)
+        ));
+    }
+
     let model_height = size.y.max(1e-12);
     Some(Report {
         size: round3(size),
@@ -344,6 +418,19 @@ pub fn inspect(
                     part: name_of(island.part),
                 })
                 .collect(),
+            support_share: round(support_share),
+            supports: supports
+                .iter()
+                .take(8)
+                .filter_map(|(part, hanging, lowest)| {
+                    Some(Support {
+                        part: name_of(*part)?,
+                        area_share: round(hanging / area.max(1e-12)),
+                        area_mm2: mm_per_unit.map(|s| round(hanging * s * s)),
+                        height: round(lowest - min.y),
+                    })
+                })
+                .collect(),
         },
         base: Base {
             contact_share: round(on_bed.min(1.0)),
@@ -363,6 +450,7 @@ pub fn inspect(
             })
             .collect(),
         issues,
+        notes,
     })
 }
 
@@ -482,6 +570,19 @@ fn walls(
         .collect()
 }
 
+struct Surface {
+    area: f32,
+    /// Share of the area that faces down at less than 45 degrees.
+    overhang_share: f32,
+    bed_area: f32,
+    bed_min: Vec3A,
+    bed_max: Vec3A,
+    center_of_mass: Vec3A,
+    /// For each part, the area that faces down at less than 30 degrees, above
+    /// the height where supports start to matter, and the lowest point of it.
+    steep: HashMap<u16, (f32, f32)>,
+}
+
 /// One pass over the triangles: share of the area that overhangs, area lying
 /// on the bed with its box, and the centre of mass.
 fn surface(
@@ -490,8 +591,10 @@ fn surface(
     floor: f32,
     cell: f32,
     volume: f64,
-) -> (f32, f32, Vec3A, Vec3A, Vec3A) {
+    support_from: f32,
+) -> Surface {
     let (mut total, mut hanging, mut bed) = (0.0f64, 0.0f64, 0.0f64);
+    let mut steep: HashMap<u16, (f32, f32)> = HashMap::new();
     let (mut bed_min, mut bed_max) = (Vec3A::MAX, Vec3A::MIN);
     let mut moment = glam::DVec3::ZERO;
     for t in mesh.indices.as_chunks::<3>().0 {
@@ -513,6 +616,13 @@ fn surface(
             }
         } else if normal.y < -std::f32::consts::FRAC_1_SQRT_2 && lowest > floor + cell * 0.75 {
             hanging += area;
+            if normal.y < -SUPPORT_NORMAL && highest > support_from {
+                let part = steep
+                    .entry(mesh.parts[t[0] as usize])
+                    .or_insert((0.0, f32::MAX));
+                part.0 += area as f32;
+                part.1 = part.1.min(lowest);
+            }
         }
         // Centre of mass of the tetrahedron the triangle makes with the origin.
         let (a, b, c) = (a.as_dvec3(), b.as_dvec3(), c.as_dvec3());
@@ -524,13 +634,15 @@ fn surface(
     } else {
         Vec3A::ZERO
     };
-    (
-        (hanging / total.max(1e-12)) as f32,
-        bed as f32,
+    Surface {
+        area: total as f32,
+        overhang_share: (hanging / total.max(1e-12)) as f32,
+        bed_area: bed as f32,
         bed_min,
         bed_max,
-        center,
-    )
+        center_of_mass: center,
+        steep,
+    }
 }
 
 struct Start {

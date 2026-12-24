@@ -386,6 +386,7 @@ async function showChecks(rev) {
     ['Thinnest wall', `${num(report.wall.min)}${report.wall.part ? ` in ${report.wall.part}` : ''}`],
     ['Overhang', `${percent(report.overhang.area_share)} of the surface`, report.overhang.area_share > 0.25],
     ['Starts in mid-air', report.overhang.island_count, report.overhang.island_count > 0],
+    ['Needs supports under', report.overhang.supports.length ? report.overhang.supports.map((s) => s.part).join(', ') : 'nothing'],
     ['Bed contact', `${percent(report.base.contact_share)} of the footprint`, report.base.contact_share < 0.03],
     ['Stands', report.base.stands ? 'yes' : 'no', !report.base.stands],
     ['Mirrored on X', report.symmetry.mirrored_x ? 'yes' : `no (off by ${num(report.symmetry.deviation)})`],

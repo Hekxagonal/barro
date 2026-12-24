@@ -512,6 +512,9 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
     for issue in &report.issues {
         eprintln!("to fix: {issue}");
     }
+    for note in &report.notes {
+        eprintln!("note: {note}");
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&report).unwrap_or_default()

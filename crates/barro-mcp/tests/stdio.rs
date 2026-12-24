@@ -208,6 +208,11 @@ fn an_agent_can_model_look_and_export() {
     let (error, text, _) = client.call("inspect", json!({"height_mm": 50}));
     assert!(!error && text.starts_with("1 thing to fix:"), "{text}");
     assert!(text.contains("flat_base"), "{text}");
+    // What the person who prints should know comes after what to fix.
+    assert!(
+        text.contains("\nnote: prints with supports under "),
+        "{text}"
+    );
     let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
     assert_eq!(report["size_mm"][1], 50.0);
     assert_eq!(report["pieces"].as_array().unwrap().len(), 1);

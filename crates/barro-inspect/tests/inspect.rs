@@ -26,6 +26,9 @@ fn sitting_ball() -> Node {
 fn a_sitting_ball_has_nothing_to_fix() {
     let report = measure(&sitting_ball(), Some(40.0));
     assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    // Its underside is steep everywhere: no supports.
+    assert!(report.notes.is_empty(), "{:#?}", report.notes);
+    assert!(report.overhang.supports.is_empty());
     assert!((report.size[1] - 1.6).abs() < 0.03, "{:?}", report.size);
     assert_eq!(report.size_mm.unwrap()[1], 40.0);
     assert_eq!(report.pieces.len(), 1);
@@ -186,6 +189,37 @@ fn an_arm_that_hangs_starts_in_mid_air() {
     );
     let report = measure(&Node::blend(sitting_ball(), up, 0.05), None);
     assert_eq!(report.overhang.island_count, 0, "{:#?}", report.overhang);
+}
+
+#[test]
+fn a_flat_underside_in_the_air_is_noted_as_needing_supports() {
+    // An arm straight out: nothing starts in mid-air, but its underside is flat.
+    let arm = Node::capsule(
+        Vec3::new(0.0, 0.6, 0.0),
+        Vec3::new(1.8, 0.6, 0.0),
+        0.2,
+        0.2,
+        1,
+    );
+    let node = Node::blend(sitting_ball(), arm, 0.05);
+    let report = measure(&node, Some(60.0));
+    assert_eq!(report.overhang.island_count, 0, "{:#?}", report.overhang);
+    assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    let support = &report.overhang.supports[0];
+    assert_eq!(support.part, "arm");
+    assert!(
+        support.area_mm2.unwrap() > 50.0 && support.height > 0.8,
+        "{support:?}"
+    );
+    assert!(
+        report.notes.len() == 1 && report.notes[0].contains("supports under `arm`"),
+        "{:#?}",
+        report.notes
+    );
+    // The same model without a height still names the part.
+    let report = measure(&node, None);
+    assert_eq!(report.overhang.supports[0].part, "arm");
+    assert!(report.overhang.supports[0].area_mm2.is_none());
 }
 
 #[test]

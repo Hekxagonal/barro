@@ -617,7 +617,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export.",
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects.",
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
@@ -654,6 +654,9 @@ impl Barro {
             };
             for issue in &report.issues {
                 out += &format!("\n- {issue}");
+            }
+            for note in &report.notes {
+                out += &format!("\nnote: {note}");
             }
             if params.height_mm.is_none() {
                 out += "\nnote: without `height_mm` sizes are in model units and thin walls are not checked";
