@@ -157,7 +157,7 @@ hand   = flat_base(line, y: 0)
 | separate pieces | move the named part until it overlaps its neighbour, and `blend` them |
 | nothing flat touches the bed / only a sliver | end with `flat_base()`, or cut higher with `flat_base(y: ...)`; give a round belly a foot or a base disc |
 | may tip over | widen what touches the bed, lower the heavy parts, or lean the pose back over the feet |
-| stands on the bed by a small patch of its own | a thin part that reaches the bed alone (a staff, a tail tip, toes): cut the base a little higher so its patch widens or joins the next one, thicken its end, or stand everything on a base disc; a brim is the choice of the person who prints |
+| stands on the bed by a small patch of its own / small patches each carry a part | a part that reaches the bed alone and goes far before it joins the rest (a staff, a tail lying low, toes, a paw under a long leg, the end of a tentacle): cut the base a little higher so its patch widens or joins the next one, thicken its end, or stand everything on a base disc; a brim is the choice of the person who prints |
 | walls as thin as … | thicken the named part (fins, ears, tails, fingers) or print taller |
 | would start printing in mid-air | connect the named part downwards (an arm resting on the hip, a chin on the chest), tilt it upwards from where it attaches, or tell the person it needs supports |
 | overhang over a quarter of the surface | prefer shapes that widen upwards slowly; a pose lying on its back or belly often prints better |

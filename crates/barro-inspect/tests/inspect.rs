@@ -222,7 +222,10 @@ fn a_thin_post_standing_alone_on_the_bed_is_reported() {
     assert_eq!(post.part.as_deref(), Some("arm"));
     // 0.16 wide at 37.5 mm a unit, joined about 1.1 above the bed.
     assert!(
-        (post.width_mm - 6.0).abs() < 1.2 && post.rises_mm > 25.0 && post.rises_mm < 50.0,
+        (post.width_mm - 6.0).abs() < 1.2
+            && post.rises_mm > 25.0
+            && post.rises_mm < 50.0
+            && post.reach_mm >= post.rises_mm,
         "{post:?}"
     );
     assert!(
@@ -390,5 +393,43 @@ fn a_model_that_is_not_printed_is_not_judged_for_printing() {
         shown.issues.len() == 1 && shown.issues[0].contains("separate pieces"),
         "{:#?}",
         shown.issues
+    );
+}
+
+#[test]
+fn a_small_foot_that_goes_far_before_it_joins_is_reported_though_it_rises_little() {
+    // A toe on the bed beside the body, held by a thin limb that lies low.
+    let toe = ball(1.6, -0.55, 0.0, 0.12, 1);
+    let limb = Node::capsule(
+        Vec3::new(1.6, -0.5, 0.0),
+        Vec3::new(0.7, -0.2, 0.0),
+        0.07,
+        0.07,
+        2,
+    );
+    let node = Node::flat_base(
+        Node::blend(
+            Node::blend(ball(0.0, 0.0, 0.0, 1.0, 0), limb, 0.02),
+            toe,
+            0.02,
+        ),
+        -0.6,
+    );
+    let report = measure(&node, Some(60.0));
+    assert_eq!(report.base.slender.len(), 1, "{:#?}", report.base);
+    let foot = &report.base.slender[0];
+    // The patch is about 8 mm across; the limb reaches the body within 15 mm
+    // of height, some 25 mm away.
+    assert!(
+        foot.width_mm > 5.0 && foot.width_mm < 11.0 && foot.rises_mm < 15.0 && foot.reach_mm > 15.0,
+        "{foot:?}"
+    );
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| i.contains("stands on the bed by a small patch") && i.contains("from it")),
+        "{:#?}",
+        report.issues
     );
 }

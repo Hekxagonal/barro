@@ -27,10 +27,27 @@ const MIN_SUPPORT_MM2: f32 = 10.0;
 /// is the round edge of what lies on the bed and prints without a support.
 const SUPPORT_FROM_MM: f32 = 2.0;
 
-/// How tall a post standing alone on the bed may be before the nozzle can
-/// knock it loose: its contact area times its narrow side, over this, all in
-/// millimetres. Measured against a slicer with square posts of 4 to 20 mm.
+/// How far a piece that stands on one patch may go from it, up and sideways,
+/// before the nozzle can knock it loose: the area of the patch times its
+/// narrow side, over this, all in millimetres. Measured against a slicer
+/// with square posts of 4 to 20 mm.
 const ADHESION_MM2: f32 = 42.0;
+
+/// The same for a patch among several, until its part joins the rest. The
+/// slicer is stricter with these. Measured against it with four models, each
+/// cut at two or three heights, and with test pieces. It refused feet up to
+/// 57 and let through feet from 68 on, with one exception this number leaves
+/// out: the tentacles of an octopus, refused at 70.
+const JOINED_ADHESION_MM2: f32 = 62.0;
+
+/// A patch that joins its neighbour within a layer or two of the printer is
+/// not on its own for the slicer: under this height, in millimetres, it is
+/// not looked at.
+const MIN_RISE_MM: f32 = 0.3;
+
+/// Side of the squares of the slice that finds what touches the bed, in
+/// millimetres.
+const FOOT_SLICE_MM: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -190,6 +207,9 @@ pub struct Slender {
     /// How far it rises before it joins another part that stands on the bed,
     /// or to its top.
     pub rises_mm: f32,
+    /// How far from the patch its part goes before that, up and sideways: a
+    /// tail that lies low goes far without rising.
+    pub reach_mm: f32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -311,12 +331,18 @@ pub fn inspect(
     let grid = Grid::sample(program, min, max, resolution.min(96));
     let islands = islands(program, &grid);
     let slender: Vec<(Foot, f32)> = mm_per_unit.map_or(Vec::new(), |scale| {
-        let mut slender: Vec<(Foot, f32)> = feet(&grid, &mesh, &positions, cell)
+        let mut slender: Vec<(Foot, f32)> = feet(program, &grid, FOOT_SLICE_MM / scale)
             .into_iter()
             .filter_map(|foot| {
                 let (width, rises) = (foot.width * scale, foot.rises * scale);
-                let limit = foot.area * scale * scale * width / ADHESION_MM2;
-                (rises > limit).then_some((foot, rises / limit.max(1e-6)))
+                let reach = foot.reach * scale;
+                let hold = if foot.alone {
+                    ADHESION_MM2
+                } else {
+                    JOINED_ADHESION_MM2
+                };
+                let limit = foot.area * scale * scale * width / hold;
+                (reach > limit && rises > MIN_RISE_MM).then_some((foot, reach / limit.max(1e-6)))
             })
             .collect();
         slender.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -394,18 +420,18 @@ pub fn inspect(
         }
         let what = if slender.len() == 1 {
             format!(
-                "{} stands on the bed by a small patch of its own, {:.1} mm wide, and rises {:.0} mm before it joins the rest",
+                "{} stands on the bed by a small patch of its own, {:.1} mm wide, and goes {:.0} mm from it before it joins the rest",
                 parts[0],
                 first.width * scale,
-                first.rises * scale
+                first.reach * scale
             )
         } else {
             format!(
-                "{} small patches on the bed ({}) each carry a part on their own: the worst is {:.1} mm wide and rises {:.0} mm before it joins the rest",
+                "{} small patches on the bed ({}) each carry a part on their own: the worst is {:.1} mm wide and its part goes {:.0} mm from it before it joins the rest",
                 slender.len(),
                 parts.join(", "),
                 first.width * scale,
-                first.rises * scale
+                first.reach * scale
             )
         };
         issues.push(format!(
@@ -525,6 +551,7 @@ pub fn inspect(
                         width_mm: round(foot.width * scale),
                         area_mm2: round(foot.area * scale * scale),
                         rises_mm: round(foot.rises * scale),
+                        reach_mm: round(foot.reach * scale),
                     }
                 })
                 .collect(),
@@ -796,10 +823,6 @@ impl Grid {
     fn first(&self) -> Option<usize> {
         (0..self.ny).find(|y| self.layer(*y).iter().any(|s| *s))
     }
-
-    fn center(&self, x: usize, y: usize, z: usize) -> Vec3A {
-        self.min + (Vec3A::new(x as f32, y as f32, z as f32) + 0.5) * self.cell
-    }
 }
 
 /// A cell of a layer, by its place along X and along Z.
@@ -814,12 +837,16 @@ struct Foot {
     area: f32,
     /// How far it rises before it joins another foot, or to its top.
     rises: f32,
+    /// How far from the patch the part goes before that: up and sideways.
+    reach: f32,
+    /// It is the only patch on the bed.
+    alone: bool,
 }
 
 /// Follows every patch of the first layer upwards, layer by layer, until it
 /// joins another one. The size of a patch comes from the mesh, which is finer
 /// than the cells.
-fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Foot> {
+fn feet(program: &Program, grid: &Grid, fine: f32) -> Vec<Foot> {
     const NONE: u32 = u32::MAX;
     let (nx, nz) = (grid.nx, grid.nz);
     let Some(first) = grid.first() else {
@@ -873,12 +900,17 @@ fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Fo
     }
     let mut joined: Vec<Option<usize>> = vec![None; count];
     let mut top = vec![first; count];
+    // The box, in cells, of all a group carries; `carried` keeps the one a
+    // patch had when it first met another.
+    let mut extent: Vec<[usize; 4]> = patches.iter().map(|cells| box_of(cells)).collect();
+    let mut carried: Vec<Option<[usize; 4]>> = vec![None; count];
     for y in first + 1..grid.ny {
         let mut merges: Vec<Vec<u32>> = Vec::new();
         let labels = {
             let below = &below;
             let group = &mut group;
             let top = &mut top;
+            let extent = &mut extent;
             label(y, &mut |cells| {
                 let mut under: Vec<u32> = Vec::new();
                 for (x, z) in cells {
@@ -900,6 +932,8 @@ fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Fo
                 }
                 if under.len() > 1 {
                     merges.push(under);
+                } else {
+                    extent[root as usize] = grow(extent[root as usize], box_of(cells));
                 }
                 root
             })
@@ -910,12 +944,14 @@ fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Fo
                 let root = find(&mut group, patch);
                 if roots.contains(&root) && joined[patch as usize].is_none() {
                     joined[patch as usize] = Some(y);
+                    carried[patch as usize] = Some(extent[root as usize]);
                 }
             }
             for r in &roots[1..] {
                 let (a, b) = (find(&mut group, roots[0]), find(&mut group, *r));
                 group[b as usize] = a;
                 top[a as usize] = top[a as usize].max(top[b as usize]);
+                extent[a as usize] = grow(extent[a as usize], extent[b as usize]);
             }
         }
         if labels.iter().all(|l| *l == NONE) {
@@ -924,7 +960,8 @@ fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Fo
         below = labels;
     }
 
-    // The flat triangles on the bed, each given to the patch above it.
+    // What touches the bed, from a fine slice just above it: two toes that
+    // the cells see as one foot are two patches here.
     let floor = grid.min.y;
     let first_labels = {
         let mut labels = vec![NONE; nx * nz];
@@ -935,67 +972,220 @@ fn feet(grid: &Grid, mesh: &Mesh, positions: &[Vec3A], mesh_cell: f32) -> Vec<Fo
         }
         labels
     };
-    let mut size = vec![(0.0f32, Vec3A::MAX, Vec3A::MIN); count];
-    for t in mesh.indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| positions[i as usize]);
-        let cross = (b - a).cross(c - a);
-        let area = cross.length() * 0.5;
-        if area <= 0.0 || cross.y / (2.0 * area) > -0.9 {
+    let flats = flats(program, grid, fine);
+
+    // The largest flat patch over a patch of cells is followed through the
+    // cells; a smaller one beside it, or one the cells do not see, is looked
+    // at on its own, close up.
+    let mut taken = vec![false; count];
+    flats
+        .iter()
+        .map(|flat| {
+            let at = (flat.inside - grid.min) / grid.cell;
+            let (x, z) = (
+                (at.x.max(0.0) as usize).min(nx - 1),
+                (at.z.max(0.0) as usize).min(nz - 1),
+            );
+            let cells = grid
+                .around(x, z)
+                .map(|(i, k)| first_labels[i + nx * k])
+                .find(|id| *id != NONE)
+                .filter(|id| !std::mem::replace(&mut taken[*id as usize], true));
+            let (rises, sideways) = match cells {
+                Some(id) => {
+                    let root = find(&mut group, id) as usize;
+                    let until = joined[id as usize].unwrap_or(top[root] + 1);
+                    let [x0, x1, z0, z1] = carried[id as usize].unwrap_or(extent[root]);
+                    let far = |from: f32, lo: usize, hi: usize, origin: f32| {
+                        (from - (origin + lo as f32 * grid.cell))
+                            .abs()
+                            .max((origin + (hi + 1) as f32 * grid.cell - from).abs())
+                    };
+                    (
+                        (until - first) as f32 * grid.cell,
+                        far(flat.inside.x, x0, x1, grid.min.x).hypot(far(
+                            flat.inside.z,
+                            z0,
+                            z1,
+                            grid.min.z,
+                        )),
+                    )
+                }
+                None => rise_of(program, floor, flat),
+            };
+            Foot {
+                at: Vec3A::new(flat.inside.x, floor + grid.cell * 0.5, flat.inside.z),
+                width: (flat.hi.x - flat.lo.x).min(flat.hi.z - flat.lo.z),
+                area: flat.area,
+                rises,
+                reach: rises.hypot(sideways),
+                alone: flats.len() == 1,
+            }
+        })
+        .collect()
+}
+
+/// The box of some cells of a layer: the least and the most along X, then
+/// along Z.
+fn box_of(cells: &[Cell]) -> [usize; 4] {
+    cells
+        .iter()
+        .fold([usize::MAX, 0, usize::MAX, 0], |b, (x, z)| {
+            [b[0].min(*x), b[1].max(*x), b[2].min(*z), b[3].max(*z)]
+        })
+}
+
+fn grow(a: [usize; 4], b: [usize; 4]) -> [usize; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+/// A patch of the model on the bed.
+struct Flat {
+    area: f32,
+    lo: Vec3A,
+    hi: Vec3A,
+    /// A point of the patch, the closest to its middle.
+    inside: Vec3A,
+}
+
+/// The patches of the model on the bed, the largest first: a slice just above
+/// the bed, in squares `fine` wide.
+fn flats(program: &Program, grid: &Grid, fine: f32) -> Vec<Flat> {
+    let size = Vec3A::new(grid.nx as f32, 0.0, grid.nz as f32) * grid.cell;
+    let fine = fine.max(size.max_element() / 1000.0);
+    let (nx, nz) = (
+        (size.x / fine).ceil() as usize + 1,
+        (size.z / fine).ceil() as usize + 1,
+    );
+    let point = |x: usize, z: usize| {
+        Vec3A::new(
+            grid.min.x + (x as f32 + 0.5) * fine,
+            grid.min.y + fine * 0.4,
+            grid.min.z + (z as f32 + 0.5) * fine,
+        )
+    };
+    let mut solid = vec![false; nx * nz];
+    solid.par_chunks_mut(nx).enumerate().for_each(|(z, row)| {
+        for (x, cell) in row.iter_mut().enumerate() {
+            *cell = program.eval(point(x, z)) < 0.0;
+        }
+    });
+    let mut flats = Vec::new();
+    let mut seen = vec![false; nx * nz];
+    for start in 0..nx * nz {
+        if !solid[start] || seen[start] {
             continue;
         }
-        if a.y.max(b.y).max(c.y) >= floor + mesh_cell * 0.3 {
-            continue;
+        let mut cells = Vec::new();
+        let mut queue = vec![(start % nx, start / nx)];
+        seen[start] = true;
+        while let Some((x, z)) = queue.pop() {
+            cells.push((x, z));
+            for (i, k) in [
+                (x.wrapping_sub(1), z),
+                (x + 1, z),
+                (x, z.wrapping_sub(1)),
+                (x, z + 1),
+            ] {
+                if i < nx && k < nz && solid[i + nx * k] && !seen[i + nx * k] {
+                    seen[i + nx * k] = true;
+                    queue.push((i, k));
+                }
+            }
         }
-        let at = ((a + b + c) / 3.0 - grid.min) / grid.cell;
-        let (x, z) = (
-            (at.x.max(0.0) as usize).min(nx - 1),
-            (at.z.max(0.0) as usize).min(nz - 1),
-        );
-        let Some(id) = grid
-            .around(x, z)
-            .map(|(i, k)| first_labels[i + nx * k])
-            .find(|id| *id != NONE)
+        let n = cells.len() as f32;
+        let (sx, sz) = cells
+            .iter()
+            .fold((0.0, 0.0), |(a, b), (x, z)| (a + *x as f32, b + *z as f32));
+        let far = |c: &Cell| (c.0 as f32 - sx / n).powi(2) + (c.1 as f32 - sz / n).powi(2);
+        let Some(middle) = cells
+            .iter()
+            .copied()
+            .min_by(|a, b| far(a).total_cmp(&far(b)))
         else {
             continue;
         };
-        let patch = &mut size[id as usize];
-        patch.0 += area;
-        for p in [a, b, c] {
-            patch.1 = patch.1.min(p);
-            patch.2 = patch.2.max(p);
-        }
+        let (lo, hi) = cells.iter().fold(
+            ((usize::MAX, usize::MAX), (0, 0)),
+            |(lo, hi): (Cell, Cell), (x, z)| {
+                ((lo.0.min(*x), lo.1.min(*z)), (hi.0.max(*x), hi.1.max(*z)))
+            },
+        );
+        flats.push(Flat {
+            area: n * fine * fine,
+            lo: point(lo.0, lo.1) - Vec3A::new(fine, 0.0, fine) * 0.5,
+            hi: point(hi.0, hi.1) + Vec3A::new(fine, 0.0, fine) * 0.5,
+            inside: point(middle.0, middle.1),
+        });
     }
+    // The largest first, in an order that does not change from run to run.
+    flats.sort_by(|a, b| {
+        b.area
+            .total_cmp(&a.area)
+            .then(a.inside.x.total_cmp(&b.inside.x))
+            .then(a.inside.z.total_cmp(&b.inside.z))
+    });
+    flats
+}
 
-    (0..count)
-        .filter_map(|id| {
-            let (area, lo, hi) = size[id];
-            if area <= 0.0 {
-                return None;
+/// How far a small patch rises as a thing of its own: slices are taken above
+/// it, an eighth of its width apart, until the material over its centre
+/// spreads well beyond the patch (it joined something) or ends. Looks no
+/// further than three times its width. Returns the height, and how far
+/// sideways the material went before that.
+fn rise_of(program: &Program, floor: f32, flat: &Flat) -> (f32, f32) {
+    let size = flat.hi - flat.lo;
+    let width = size.x.min(size.z).max(1e-5);
+    let reach = size.x.max(size.z);
+    let cell = width / 6.0;
+    let lo = Vec3A::new(flat.lo.x - reach, 0.0, flat.lo.z - reach);
+    let nx = (((size.x + 2.0 * reach) / cell).ceil() as usize + 1).min(160);
+    let nz = (((size.z + 2.0 * reach) / cell).ceil() as usize + 1).min(160);
+    let start = (
+        (((flat.inside.x - lo.x) / cell) as usize).min(nx - 1),
+        (((flat.inside.z - lo.z) / cell) as usize).min(nz - 1),
+    );
+    let mut sideways = 0.0f32;
+    for step in 1..=24 {
+        let height = step as f32 * width / 8.0;
+        let solid = |x: usize, z: usize| {
+            let p = Vec3A::new(
+                lo.x + (x as f32 + 0.5) * cell,
+                floor + height,
+                lo.z + (z as f32 + 0.5) * cell,
+            );
+            program.eval(p) < 0.0
+        };
+        if !solid(start.0, start.1) {
+            return (height, sideways);
+        }
+        let mut widest = 0.0f32;
+        let mut seen = vec![false; nx * nz];
+        let mut queue = vec![start];
+        seen[start.0 + nx * start.1] = true;
+        while let Some((x, z)) = queue.pop() {
+            if x == 0 || z == 0 || x == nx - 1 || z == nz - 1 {
+                return (height, sideways);
             }
-            let root = find(&mut group, id as u32) as usize;
-            let until = joined[id].unwrap_or(top[root] + 1);
-            let (sx, sz) = patches[id]
-                .iter()
-                .fold((0.0, 0.0), |(a, b), (x, z)| (a + *x as f32, b + *z as f32));
-            let n = patches[id].len() as f32;
-            let (cx, cz) = (sx / n, sz / n);
-            let (x, z) = patches[id].iter().copied().min_by(|a, b| {
-                let far =
-                    |c: &(usize, usize)| (c.0 as f32 - cx).powi(2) + (c.1 as f32 - cz).powi(2);
-                far(a).total_cmp(&far(b))
-            })?;
-            // The triangles at the rim of a patch are not flat and were left
-            // out: about one cell of the mesh all around.
-            let width = (hi.x - lo.x).min(hi.z - lo.z);
-            let grown = (width + mesh_cell) / width.max(mesh_cell);
-            Some(Foot {
-                at: grid.center(x, first, z),
-                width: width + mesh_cell,
-                area: area * grown * grown,
-                rises: (until - first) as f32 * grid.cell,
-            })
-        })
-        .collect()
+            widest =
+                widest.max((x as f32 - start.0 as f32).hypot(z as f32 - start.1 as f32) * cell);
+            for (i, k) in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                if !seen[i + nx * k] {
+                    seen[i + nx * k] = true;
+                    if solid(i, k) {
+                        queue.push((i, k));
+                    }
+                }
+            }
+        }
+        sideways = sideways.max(widest);
+    }
+    (3.0 * width, sideways)
 }
 
 /// Places where printing would start in the air: a patch of material in a
