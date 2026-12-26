@@ -30,6 +30,8 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 }
 
 const TAU = 6.2831853;
+// Where the flat top of a band ends: `LAYER_TOP` in `barro_sdf`.
+const LAYER_TOP = 0.6;
 
 // The colours of `barro_render::part_color`, in the same order.
 fn part_color(part: f32) -> vec3f {
@@ -174,6 +176,11 @@ fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
     let c = cos(s1);
     return vec4f(radius - (dx * c + dy * s), len + dy * c - dx * s, q.z, 1.0);
   }
+  if (code == 19) {
+    let long = len * s1;
+    let y = clamp(q.y, 0.0, long) / s1 + max(q.y - long, 0.0) + min(q.y, 0.0);
+    return vec4f(q.x, y, q.z, min(s1, 1.0));
+  }
   let scale = s1 + (to - s1) * clamp(q.y / len, 0.0, 1.0);
   return vec4f(q.x / scale, q.y, q.z / scale, scale);
 }
@@ -278,7 +285,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
         let d = stack[top - 1].w;
         stack[top - 1].w = max(d, -(d + h.z));
       }
-      case 9, 10, 11 {
+      case 9, 10, 11, 19 {
         let x = b.xyz;
         let y = c.xyz;
         let z = cross(x, y);
@@ -311,8 +318,14 @@ fn map(start: vec3f, band: f32) -> vec4f {
         }
         let t = sqrt(nearest) / h.z;
         if (t < 1.0) {
-          // Round at the stroke for a bump, pointed for a ridge or a groove.
+          // Round at the stroke for a bump, pointed for a ridge or a groove,
+          // flat with a soft edge for a band.
           let v = 1.0 - select(t * t, t, h.y > 0.5);
+          var shape = v * v;
+          if (h.y > 1.5) {
+            let e = max((t - LAYER_TOP) / (1.0 - LAYER_TOP), 0.0);
+            shape = 1.0 - e * e * (3.0 - 2.0 * e);
+          }
           // A stroke that fades grows from nothing at its two ends (`b` and
           // `c`), along its first and its last segment.
           var whole = 1.0;
@@ -326,7 +339,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
               stroke_end(p - c.xyz, back, b.w, reach),
             );
           }
-          stack[top - 1].w += h.w * v * v * whole;
+          stack[top - 1].w += h.w * shape * whole;
         }
       }
       case 15 {

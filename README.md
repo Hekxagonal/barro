@@ -25,7 +25,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist`, `taper` and `stretch`, the brushes `inflate`, `pinch`, `crease`, `layer` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
 - an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs and the parts that need supports (off for a scene that says `target display`), contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
@@ -56,7 +56,7 @@ mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -
 skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
 ```
 
-`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+`bend`, `twist`, `taper` and `stretch` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease`, `layer` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
 
 ### Junctions
 

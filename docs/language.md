@@ -112,9 +112,10 @@ tail   = sweep(from: (0, 0.2, 0), dir: back, len: 1.5, radius[0.2, 0.1])
 curled = bend(tail, angle: 40, towards: up)
 leg    = capsule(from: (1, 1, 0), to: (1, 0, 0), radius[0.2, 0.2])
 thin   = taper(leg, to: 0.6)
+long   = stretch(thin, by: 1.3)
 block  = ellipsoid(at: (2.5, 1, 0), size[0.5, 1, 0.25])
 turned = twist(block, angle: 30)
-all    = blend(curled, thin, turned, k: 0)
+all    = blend(curled, long, turned, k: 0)
 ```
 
 | Parameter | In | Means |
@@ -123,7 +124,8 @@ all    = blend(curled, thin, turned, k: 0)
 | `towards` | `bend` | The side the shape curls to. |
 | `to` | `taper` | How wide the tip becomes: `0.6` narrows it, `1.5` widens it. |
 | `from` | `taper` | How wide the start becomes. 1 when left out, which leaves it as it is. |
-| `axis` | all three | A direction to work along instead of the centre line, such as `axis: right`. |
+| `by` | `stretch` | How many times as long the shape becomes, from 0.25 to 4: `1.3` lengthens it, `0.8` shortens it. The start stays where it is, the end moves, and the width does not change. |
+| `axis` | all four | A direction to work along instead of the centre line, such as `axis: right`. |
 
 ## Brushes
 
@@ -134,7 +136,8 @@ head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
 cheek  = inflate(head, at: head.surface(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheek, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
 mouth  = crease(brow, spline[head.surface(-0.3, -0.4, 1), head.surface(0, -0.5, 1), head.surface(0.3, -0.4, 1)], r: 0.06, by: 0.02)
-seat   = flatten(mouth, at: head.bottom, r: 0.3, by: 0.05)
+band   = layer(mouth, from: head.local(-0.6, 0.7, 0.7), to: head.local(0.6, 0.7, 0.7), r: 0.1, by: 0.015)
+seat   = flatten(band, at: head.bottom, r: 0.3, by: 0.05)
 skin   = noise(seat, scale: 0.1, amp: 0.01)
 ```
 
@@ -143,6 +146,7 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | `inflate` | A soft bump: a cheek, a belly, a knuckle. |
 | `pinch` | A sharp ridge: a brow, a spine, the edge of a fin. |
 | `crease` | A sharp groove: a mouth, an eyelid, a joint, a gill. |
+| `layer` | A band with a flat top and a soft edge: a plate of a shell, a belt, a hem, a thick brow. With a negative `by`, a panel sunk to a flat bottom. |
 | `flatten` | Presses a flat spot. |
 
 | Parameter | Means |
@@ -152,7 +156,7 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | `spline[...]` | 2 to 12 points of a curved stroke, a smooth line through them laid on the surface: a smile, a gill, the line of a palm. |
 | `both_sides` | A word, not a value: the brush is repeated on the other side of X. For a brush that is all on one side, on a shape that is the same on both. |
 | `r` | How far the brush reaches from the dab or the stroke. |
-| `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` takes a negative one, for a dent. |
+| `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. For `layer`, whose edge is steep, 0.15 of `r` when left out and at most 0.2. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` and `layer` take a negative one, for a dent or a sunk panel. |
 
 A stroke fades out at its two ends, over a length of `r` (less on a short stroke, never on a dab), like a line drawn with a lifted hand. A line of a face looks right with a narrow brush and `by` at about a third of `r`.
 

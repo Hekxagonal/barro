@@ -181,6 +181,17 @@ The print checks only make sense for a piece that will be printed, so a scene ca
 - The description of `eval` had 4 characters left under the limit of the client, so its first sentence lost what the scene section of the language already says (redefining and `remove`).
 - The evaluation rounds do not use the line, so they are judged as pieces to print, as before.
 
+### More sculpting tools
+
+Started on 2026-12-26, from the brushes and modifiers of Blender (its official MCP server has no sculpting tool of its own: modelling there is Python). Three were built, the simple ones first; none has been through an evaluation round yet, so nothing says whether an agent uses them well.
+
+- **`layer`**: a brush that raises a band with a flat top and a soft edge, or sinks a panel with a negative `by`. A plate of a shell, a belt, a cuff: `inflate` always gives a round bump. Its edge is steep, so it moves the surface by 0.2 of its radius at most, half of what the other brushes take, and 0.15 when `by` is left out.
+- **`stretch`**: a fourth deformation along the centre line, `by` from 0.25 to 4. The start stays, the end moves, the width is kept, and `.end` and `.axis(t)` follow.
+- **Where each part is**: every entry of `parts` in the report of `inspect` now has `center`, the middle of the box of the part, beside `size`.
+- The sculpting section of the spec goes into the instructions of the server and was at the limit of 4096 characters: three sentences and the alignment of the comments were shortened to fit the two new lines. The next tool will need text moved out, not trimmed.
+- Checked in the viewer on a scene with both: Exact and Mesh draw the same band, plate, sunk panel and stretched neck.
+- Still to build, in this order: pulling a region (`grab`), limiting a brush to a shape, a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
+
 ### Smaller things noticed on the way
 
 - The viewer's shader takes a few seconds to compile on the first load of the page; the mesh shows until then.

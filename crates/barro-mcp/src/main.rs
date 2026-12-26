@@ -617,7 +617,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the place and size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
@@ -1486,7 +1486,8 @@ mod tests {
     #[test]
     fn everything_the_agent_reads_first_fits_the_client() {
         let length = |text: &str| text.encode_utf16().count();
-        assert!(length(&instructions()) <= CLIENT_LIMIT);
+        let whole = length(&instructions());
+        assert!(whole <= CLIENT_LIMIT, "the instructions are {whole} long");
         // Some versions of the client cut at half of it: the workflow survives.
         assert!(length(INTRO) <= CLIENT_LIMIT / 2);
         let mut descriptions = String::new();

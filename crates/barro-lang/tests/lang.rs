@@ -394,10 +394,12 @@ leg = capsule(from: (0.5, 1, 0), to: (0.5, 0, 0), radius[0.2, 0.2])
 head = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
 foot = ellipsoid(at: (0.5, 0, 0.1), size[0.25, 0.15, 0.4])
 rock = sphere(at: (3, 0, 0), r: 1)
+neck = sweep(from: (-2, 0, 0), dir: up, len: 0.6, radius[0.2, 0.15])
+shell = ellipsoid(at: (-4, 0.6, 0), size[0.9, 0.6, 0.8])
 ",
     );
     let lines: Vec<&str> = sculpting.lines().filter(|l| !l.trim().is_empty()).collect();
-    assert_eq!(lines.len(), 8);
+    assert_eq!(lines.len(), 10);
     for (i, line) in lines.iter().enumerate() {
         script += &format!("s{i} = {line}\n");
     }
@@ -1048,4 +1050,48 @@ fn target_is_a_statement() {
     assert_eq!(barro_lang::Target::from_name("game"), None);
     // The other two are parts, one of them named `target`.
     assert_eq!(parsed.definitions().len(), 2);
+}
+
+#[test]
+fn layer_raises_a_band_and_takes_half_the_depth_of_the_other_brushes() {
+    let shell = "shell = ellipsoid(at: (0, 0.6, 0), size[0.9, 0.6, 0.8])\n";
+    let m = model(&format!(
+        "{shell}band = layer(shell, from: shell.local(-0.5, 0.2, 0.9), to: shell.local(0.5, 0.2, 0.9), r: 0.15, by: 0.02)
+dip = layer(band, at: shell.top, r: 0.2, by: -0.03)
+plain = layer(dip, at: shell.local(1, 0, 0), r: 0.2)"
+    ));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    // Deeper than a fifth of its radius, the brush is widened and says so.
+    let m = model(&format!(
+        "{shell}deep = layer(shell, at: shell.top, r: 0.1, by: 0.04)"
+    ));
+    assert_eq!(m.warnings.len(), 1);
+    assert!(m.warnings[0].message.contains("0.2 of its radius"));
+    let e = errors(&format!("{shell}x = layer(shell, r: 0.1)"));
+    assert!(e[0].message.contains("needs one of"), "{}", e[0].message);
+}
+
+#[test]
+fn stretch_makes_a_limb_longer_and_its_end_follows() {
+    let neck = "neck = sweep(from: (0, 0, 0), dir: up, len: 1, radius[0.2, 0.15])\n";
+    let p = program(&format!(
+        "{neck}long = stretch(neck, by: 1.5)
+head = sphere(at: long.end, r: 0.2)
+all = blend(long, head, k: 0.05)"
+    ));
+    // The ball sits on the new tip, 1.5 up.
+    assert!(inside(&p, 0.0, 1.65, 0.0) && !inside(&p, 0.0, 1.75, 0.0));
+    assert!(inside(&p, 0.0, 0.75, 0.0));
+    let message = |line: &str| {
+        let e = errors(&format!("{neck}x = {line}"));
+        assert!(!e.is_empty(), "{line} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message("stretch(neck)").contains("needs `by`"));
+    assert!(message("stretch(neck, by: 9)").contains("from 0.25 to 4"));
+    assert!(message("stretch(neck, by: 0)").contains("from 0.25 to 4"));
 }

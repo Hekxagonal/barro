@@ -3,7 +3,7 @@
 use glam::{Vec3, Vec3A};
 
 use crate::fillet::{Curve, Fillet, REACH};
-use crate::{ops, Aabb, Brush, Local, Node, PartId, Soft, Spot, Warp};
+use crate::{ops, Aabb, Brush, Local, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -342,6 +342,7 @@ impl Program {
                         Warp::Twist { angle } => (9.0, angle, 0.0),
                         Warp::Bend { angle } => (10.0, angle, 0.0),
                         Warp::Taper { from, to } => (11.0, from, to),
+                        Warp::Stretch { by } => (19.0, by, 0.0),
                     };
                     (r[0], r[2], r[3], r[7]) = (code, len, s1, w);
                     v3(&mut r, 4, local.origin);
@@ -367,6 +368,7 @@ impl Program {
                         Brush::Flatten => (15.0, 0.0),
                         Brush::Inflate => (14.0, 0.0),
                         Brush::Pinch | Brush::Crease => (14.0, 1.0),
+                        Brush::Layer => (14.0, 2.0),
                     };
                     (r[2], r[3]) = (radius, amount);
                     // The segments go after the cones, in the same list.
@@ -661,8 +663,16 @@ impl Program {
                         let t = nearest.sqrt() / radius;
                         if t < 1.0 {
                             // Round at the stroke for a bump, pointed for a
-                            // ridge or a groove.
-                            let u = 1.0 - if brush == Brush::Inflate { t * t } else { t };
+                            // ridge or a groove, flat with a soft edge for a
+                            // band.
+                            let shape = match brush {
+                                Brush::Inflate => (1.0 - t * t).powi(2),
+                                Brush::Layer => {
+                                    let e = ((t - LAYER_TOP) / (1.0 - LAYER_TOP)).max(0.0);
+                                    1.0 - e * e * (3.0 - 2.0 * e)
+                                }
+                                _ => (1.0 - t).powi(2),
+                            };
                             let whole = if inv_fade > 0.0 {
                                 let (begin, end) = (
                                     &self.segments[first as usize],
@@ -685,7 +695,7 @@ impl Program {
                             } else {
                                 1.0
                             };
-                            *d += amount * u * u * whole;
+                            *d += amount * shape * whole;
                         }
                     }
                 }
@@ -802,8 +812,12 @@ impl Program {
                 len,
             } => {
                 let local = Local::new(*origin, *axis, *side);
-                if let Warp::Taper { from, to } = *warp {
-                    self.min_scale = self.min_scale.min(from.min(to));
+                match *warp {
+                    Warp::Taper { from, to } => {
+                        self.min_scale = self.min_scale.min(from.min(to));
+                    }
+                    Warp::Stretch { by } => self.min_scale = self.min_scale.min(by),
+                    _ => {}
                 }
                 self.ops.push(Op::Push {
                     local,
@@ -927,6 +941,8 @@ fn stretch(node: &Node) -> f32 {
                 Warp::Taper { from, to } => {
                     (1.0 + ((to - from) * reach.x / (len * from.min(to))).powi(2)).sqrt()
                 }
+                // The distance is already scaled where the shape is squeezed.
+                Warp::Stretch { .. } => 1.0,
             };
             own * stretch(a)
         }
@@ -957,6 +973,8 @@ fn push(brush: Brush, amount: f32, radius: f32) -> f32 {
         Brush::Pinch => -amount / (1.0 - ratio).powi(2),
         Brush::Crease => amount / (1.0 - ratio).powi(2),
         Brush::Flatten => amount,
+        // The top is flat: it moves by the amount, no more.
+        Brush::Layer => -amount,
     }
 }
 

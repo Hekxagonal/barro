@@ -324,6 +324,7 @@ fn parts_are_listed_with_their_share_of_the_height() {
     let report = inspect(&program, &names(), &parts, Options::default()).unwrap();
     assert_eq!(report.parts[0].name, "eye");
     assert_eq!(report.parts[0].height_share, 0.25);
+    assert_eq!(report.parts[0].center, [0.3, 0.5, 0.8]);
     let json = serde_json::to_string(&report).unwrap();
     assert!(
         json.contains("\"issues\":[]") && !json.contains("size_mm"),

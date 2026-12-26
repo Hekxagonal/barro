@@ -37,6 +37,9 @@ pub enum Warp {
     /// Scales the section across the axis, from `from` at the base to `to` at
     /// the tip. Both are more than zero.
     Taper { from: f32, to: f32 },
+    /// Makes the shape `by` times as long along the axis (more than zero):
+    /// the base stays, the tip moves, the section keeps its width.
+    Stretch { by: f32 },
 }
 
 /// What a [`Node::Brush`] does to the surface near its stroke.
@@ -50,7 +53,14 @@ pub enum Brush {
     Pinch,
     /// Cuts a sharp groove.
     Crease,
+    /// Raises a band with a flat top and a soft edge (a recess with a
+    /// negative amount).
+    Layer,
 }
+
+/// Where the flat top of a [`Brush::Layer`] ends, as a share of the radius of
+/// the brush: the edge comes down over the rest.
+pub const LAYER_TOP: f32 = 0.6;
 
 /// A shape, as a tree. Built by `barro-lang`, consumed by [`Program::compile`].
 #[derive(Clone, Debug, PartialEq)]
@@ -244,6 +254,10 @@ impl Warp {
                 let s = from + (to - from) * (c.y / len).clamp(0.0, 1.0);
                 Vec3A::new(c.x * s, c.y, c.z * s)
             }
+            Warp::Stretch { by } => {
+                let y = c.y.clamp(0.0, len) * by + (c.y - len).max(0.0) + c.y.min(0.0);
+                Vec3A::new(c.x, y, c.z)
+            }
         }
     }
 
@@ -292,6 +306,12 @@ impl Warp {
             Warp::Taper { from, to } => {
                 let s = from + (to - from) * (q.y / len).clamp(0.0, 1.0);
                 (Vec3A::new(q.x / s, q.y, q.z / s), s)
+            }
+            Warp::Stretch { by } => {
+                let long = len * by;
+                let y = q.y.clamp(0.0, long) / by + (q.y - long).max(0.0) + q.y.min(0.0);
+                // Squeezed, the shape is closer than the distance read there.
+                (Vec3A::new(q.x, y, q.z), by.min(1.0))
             }
         }
     }
@@ -499,6 +519,9 @@ impl Node {
                             Vec3A::new(high.x, max.y, high.z),
                         ))
                     }
+                    Warp::Stretch { .. } => {
+                        local.world_box(corners(warp.forward(min, *len), warp.forward(max, *len)))
+                    }
                     Warp::Bend { .. } => {
                         // The box bent, sampled finely along the axis.
                         const STEPS: usize = 32;
@@ -528,7 +551,7 @@ impl Node {
             } => {
                 let bounds = a.bounds();
                 let grows = match brush {
-                    Brush::Inflate | Brush::Pinch => amount.max(0.0),
+                    Brush::Inflate | Brush::Pinch | Brush::Layer => amount.max(0.0),
                     Brush::Flatten | Brush::Crease => 0.0,
                 };
                 if grows == 0.0 {

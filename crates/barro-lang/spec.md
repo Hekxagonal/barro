@@ -40,24 +40,26 @@ Without `k`, `blend` and `carve` pick a small fillet. Without `y`, `flat_base` c
 
 ## Sculpting
 
-These change a shape that already exists. Each takes one shape and gives a new one, so give the result a new name.
+Each takes one shape that exists and gives a new one: give the result a new name.
 
 ```
-bend(tail, angle: 40, towards: up)          # curve it into an arc: the base stays, the tip moves
-twist(body, angle: 30)                      # turn the top against the base, in degrees (a round limb looks the same)
-taper(leg, to: 0.6)                         # narrow towards the tip (to: 1.5 widens)
-inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)     # soft bump: cheek, belly, knuckle (by: -0.05 dents)
-pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)    # sharp ridge: brow, spine, fin edge
-crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)    # sharp groove: mouth, eyelid, joint, gill
-flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)     # press a flat spot
-noise(rock, scale: 0.1, amp: 0.01)          # fine relief all over: skin, bark, stone
+bend(tail, angle: 40, towards: up)  # curve it into an arc: the base stays, the tip moves
+twist(body, angle: 30)  # turn the top against the base, in degrees (a round limb looks the same)
+taper(leg, to: 0.6)  # narrow towards the tip (to: 1.5 widens)
+stretch(neck, by: 1.3)  # longer, as wide as before (by: 0.8 shortens)
+inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)  # soft bump: cheek, belly, knuckle (by: -0.05 dents)
+pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)  # sharp ridge: brow, spine, fin edge
+crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)  # sharp groove: mouth, eyelid, joint, gill
+layer(shell, at: shell.top, r: 0.3, by: 0.03)  # flat top, soft edge: plate, belt, cuff (by: -0.03 sinks a panel)
+flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)  # press a flat spot
+noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
 ```
 
-`bend`, `twist` and `taper` work along the centre line of a `sweep` or `capsule`, from its start to its end, and from bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow the limb.
+The first four work along the centre line of a `sweep` or `capsule`, start to end, and bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow it.
 
-A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r` (a deeper one widens the brush and says so); a line of a face wants a third. A brush works on one side: add `both_sides` to repeat it on the other. `by` is positive for every brush: `crease` sinks and `pinch` raises on their own.
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. A brush works on one side: add `both_sides` to repeat it on the other. `crease` sinks and `pinch` raises on their own: their `by` is positive.
 
-Brushes chain, each over the result of the one before. Prefer them to more small shapes for what belongs to the surface, like the features of a face:
+Brushes chain, each over the result of the one before. Prefer them to small shapes for what belongs to the surface, like a face:
 
 ```
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])

@@ -40,10 +40,12 @@ const OPERATIONS: &[&str] = &[
     "twist",
     "bend",
     "taper",
+    "stretch",
     "inflate",
     "flatten",
     "pinch",
     "crease",
+    "layer",
     "noise",
 ];
 const ANCHORS: &[&str] = &[
@@ -389,7 +391,7 @@ impl<'a> Builder<'a> {
                     i,
                     &expr.span,
                     Diagnostic::error(format!(
-                        "more than {MAX_WARPS} deformations (twist, bend, taper, mirror) inside each other"
+                        "more than {MAX_WARPS} deformations (twist, bend, taper, stretch, mirror) inside each other"
                     ))
                     .help("deform the finished shape once instead of each piece on the way"),
                 );
@@ -990,7 +992,7 @@ impl<'a> Builder<'a> {
                 let removes = match &shape.node {
                     Node::Brush { brush, amount, .. } => match brush {
                         Brush::Crease | Brush::Flatten => true,
-                        Brush::Inflate => *amount < 0.0,
+                        Brush::Inflate | Brush::Layer => *amount < 0.0,
                         Brush::Pinch => false,
                     },
                     _ => false,
@@ -1011,8 +1013,10 @@ impl<'a> Builder<'a> {
                 let frame = shape.frame.union(&shape.frame.mirrored_x(), node.bounds());
                 Some(Shape { node, frame })
             }
-            "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
-            "inflate" | "flatten" | "pinch" | "crease" => self.brush(&mut args, expr, def),
+            "twist" | "bend" | "taper" | "stretch" => self.warp(&mut args, expr, def),
+            "inflate" | "flatten" | "pinch" | "crease" | "layer" => {
+                self.brush(&mut args, expr, def)
+            }
             "noise" => self.noise(&mut args, expr, def),
             other => {
                 let all: Vec<&str> = SHAPES.iter().chain(OPERATIONS).copied().collect();
@@ -1128,17 +1132,21 @@ impl<'a> Builder<'a> {
         let example = match kind {
             "twist" => "twist(body, angle: 30)",
             "bend" => "bend(tail, angle: 40, towards: up)",
+            "stretch" => "stretch(neck, by: 1.3)",
             _ => "taper(leg, to: 0.6)",
         };
         let axis = args.take("axis");
         let (angle, towards, from, to) = match kind {
             "twist" => (args.take("angle"), None, None, None),
             "bend" => (args.take("angle"), args.take("towards"), None, None),
+            "stretch" => (None, None, None, None),
             _ => (None, None, args.take("from"), args.take("to")),
         };
+        let by = args.take("by");
         let accepted: &[&str] = match kind {
             "twist" => &["angle", "axis"],
             "bend" => &["angle", "towards", "axis"],
+            "stretch" => &["by", "axis"],
             _ => &["to", "from", "axis"],
         };
         self.finish(args, accepted, def);
@@ -1153,7 +1161,7 @@ impl<'a> Builder<'a> {
                 .map(|d| Some((d, value))),
             None => Some(None),
         };
-        let degrees = if kind == "taper" {
+        let degrees = if kind == "taper" || kind == "stretch" {
             Some(0.0)
         } else {
             match angle {
@@ -1193,7 +1201,37 @@ impl<'a> Builder<'a> {
         } else {
             None
         };
+        let longer = if kind == "stretch" {
+            match by {
+                Some(value) => match self.number(value, def) {
+                    Some(by) if (0.25..=4.0).contains(&by) => Some(by),
+                    Some(by) => {
+                        self.error(
+                            def,
+                            &value.span,
+                            Diagnostic::error(format!("a stretch by {by} is out of range")).help(
+                                "`by` goes from 0.25 to 4: 1 keeps the length, 1.5 makes it half as long again, 0.5 halves it",
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                },
+                None => {
+                    self.error(
+                        def,
+                        &function.span,
+                        Diagnostic::error("`stretch` needs `by` (how many times as long)")
+                            .help(format!("example: {example}; `by: 0.8` makes it shorter")),
+                    );
+                    None
+                }
+            }
+        } else {
+            Some(1.0)
+        };
         let (shape, axis, towards, degrees) = (shape?, axis?, towards?, degrees?);
+        let longer = longer?;
 
         // The axis: the centre line of a limb, or the height of anything else.
         let bounds = shape.frame.bounds;
@@ -1278,6 +1316,7 @@ impl<'a> Builder<'a> {
                 }
                 Warp::Bend { angle }
             }
+            "stretch" => Warp::Stretch { by: longer },
             _ => {
                 let (from, to) = scales?;
                 Warp::Taper { from, to }
@@ -1286,6 +1325,7 @@ impl<'a> Builder<'a> {
         let unchanged = match warp {
             Warp::Twist { angle } | Warp::Bend { angle } => angle.abs() < 1e-5,
             Warp::Taper { from, to } => from == 1.0 && to == 1.0,
+            Warp::Stretch { by } => by == 1.0,
         };
         if unchanged || len < 1e-6 {
             return Some(shape);
@@ -1313,8 +1353,8 @@ impl<'a> Builder<'a> {
         Some(Shape { node, frame })
     }
 
-    /// `inflate`, `flatten`, `pinch` and `crease`: the surface moved near a
-    /// dab or a stroke, which is laid on the surface.
+    /// `inflate`, `flatten`, `pinch`, `crease` and `layer`: the surface moved
+    /// near a dab or a stroke, which is laid on the surface.
     fn brush(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         let function = args.function;
         let kind = function.node.as_str();
@@ -1322,6 +1362,7 @@ impl<'a> Builder<'a> {
             "inflate" => (Brush::Inflate, "inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)"),
             "flatten" => (Brush::Flatten, "flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)"),
             "pinch" => (Brush::Pinch, "pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)"),
+            "layer" => (Brush::Layer, "layer(shell, from: shell.local(-0.5, 0.2, 0.9), to: shell.local(0.5, 0.2, 0.9), r: 0.15, by: 0.02)"),
             _ => (Brush::Crease, "crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)"),
         };
         let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
@@ -1374,7 +1415,11 @@ impl<'a> Builder<'a> {
         };
         let (shape, through, mut radius, amount) = (shape?, ends?, radius?, amount?);
         let reach = shape.frame.bounds.size().max_element();
+        // How far the surface may move, as a share of the radius: the edge of
+        // a band is steep, so it gets half of what the others get.
+        let most = if brush == Brush::Layer { 0.2 } else { 0.4 };
         let amount = match amount {
+            None if brush == Brush::Layer => 0.15 * radius,
             None => 0.25 * radius,
             Some((amount, value)) => {
                 let problem = if amount == 0.0 {
@@ -1382,7 +1427,7 @@ impl<'a> Builder<'a> {
                         "`by` cannot be zero: the brush would change nothing".to_string(),
                         format!("leave `by` out to move the surface by a quarter of `r`, or write `by: {:.3}`", 0.25 * radius),
                     ))
-                } else if amount < 0.0 && brush != Brush::Inflate {
+                } else if amount < 0.0 && brush != Brush::Inflate && brush != Brush::Layer {
                     // What the brush does already has a direction: say which,
                     // and which brush goes the other way.
                     let (does, other) = match brush {
@@ -1406,19 +1451,19 @@ impl<'a> Builder<'a> {
                     self.error(def, &value.span, Diagnostic::error(message).help(help));
                     return None;
                 }
-                if amount.abs() > 0.4 * radius + 1e-6 {
+                if amount.abs() > most * radius + 1e-6 {
                     // Steeper than this the surface would fold: the brush is
                     // made as wide as its depth needs, and says so.
-                    let wide = amount.abs() / 0.4;
+                    let wide = amount.abs() / most;
                     self.warn(
                         def,
                         &value.span,
                         Diagnostic::warning(format!(
-                            "the brush was widened from `r: {radius}` to `r: {wide:.3}`: it cannot move the surface by more than 0.4 of its radius"
+                            "the brush was widened from `r: {radius}` to `r: {wide:.3}`: it cannot move the surface by more than {most} of its radius"
                         ))
                         .help(format!(
                             "to keep it {radius} wide, use `by: {:.3}` at most",
-                            0.4 * radius
+                            most * radius
                         )),
                     );
                     radius = wide;

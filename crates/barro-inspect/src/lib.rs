@@ -223,6 +223,8 @@ pub struct Symmetry {
 #[derive(Clone, Debug, Serialize)]
 pub struct PartSize {
     pub name: String,
+    /// Middle of the box of the part, in model units: where it is.
+    pub center: [f32; 3],
     pub size: [f32; 3],
     /// Height of the part over the height of the model.
     pub height_share: f32,
@@ -564,6 +566,7 @@ pub fn inspect(
             .iter()
             .map(|part| PartSize {
                 name: part.name.clone(),
+                center: round3(Vec3A::from(part.bounds.center())),
                 size: round3(Vec3A::from(part.bounds.size())),
                 height_share: round(part.bounds.size().y / model_height),
             })

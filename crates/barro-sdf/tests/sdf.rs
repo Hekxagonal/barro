@@ -1179,3 +1179,95 @@ fn the_leading_part_is_the_one_of_the_nearest_shape() {
     let middle = scene.leading_part(Vec3A::new(0.0, 0.5, 0.0));
     assert!(middle == Some(3) || middle == Some(7));
 }
+
+#[test]
+fn a_layer_raises_a_flat_band_and_sinks_a_flat_recess() {
+    let ball = || Node::sphere(Vec3::ZERO, 1.0, 0);
+    let at = vec![Vec3::new(0.0, 0.0, 1.0)];
+    let raised = Program::compile(&Node::brush(
+        ball(),
+        Brush::Layer,
+        at.clone(),
+        0.4,
+        0.05,
+        Vec3::Z,
+    ));
+    // Over the flat top the surface is the ball's, 0.05 further out.
+    for x in [0.0f32, 0.1, 0.2] {
+        let p = Vec3A::new(x, 0.0, 1.0 - x * x).normalize() * 1.05;
+        assert!(raised.eval(p).abs() < 2e-3, "{} at x = {x}", raised.eval(p));
+    }
+    // Past the edge nothing moved.
+    let out = Vec3A::new(0.6, 0.0, 0.8);
+    assert!(raised.eval(out).abs() < 1e-5);
+    assert!(raised.bounds().max.z >= 1.05);
+    assert!((raised.moved() - 0.05).abs() < 1e-6);
+
+    let sunk = Program::compile(&Node::brush(ball(), Brush::Layer, at, 0.4, -0.05, Vec3::Z));
+    assert!(sunk.eval(Vec3A::new(0.0, 0.0, 0.95)).abs() < 2e-3);
+}
+
+#[test]
+fn a_stretch_moves_the_tip_and_keeps_the_base_and_the_width() {
+    let limb = || {
+        Node::capsule(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            0.2,
+            0.2,
+            0,
+        )
+    };
+    for by in [1.5f32, 0.5] {
+        let node = Node::warp(limb(), Warp::Stretch { by }, Vec3::ZERO, UP, SIDE, 1.0);
+        // The tip of the centre line goes where the anchors will say.
+        assert!((node.moved(Vec3::new(0.0, 1.0, 0.0)).y - by).abs() < 1e-6);
+        assert_eq!(node.moved(Vec3::new(0.0, -0.1, 0.0)).y, -0.1);
+        let program = Program::compile(&node);
+        // As wide as before half way up, the round ends where they were and
+        // `by` further.
+        assert!(program.eval(Vec3A::new(0.2, by * 0.5, 0.0)).abs() < 1e-5);
+        assert!(program.eval(Vec3A::new(0.0, by + 0.2, 0.0)).abs() < 1e-5);
+        assert!(program.eval(Vec3A::new(0.0, -0.2, 0.0)).abs() < 1e-5);
+        let bounds = program.bounds();
+        assert!(bounds.max.y >= by + 0.2 - 1e-5 && bounds.max.y < by + 0.3);
+        // The distance never promises more room than there is.
+        for p in scattered(3000, 2.5) {
+            let d = program.eval(p) * program.step_scale();
+            if d <= 0.0 {
+                continue;
+            }
+            for q in scattered(4, 1.0) {
+                let step = q.normalize_or_zero() * d;
+                assert!(program.eval(p + step) > -1e-5, "{by}: {d} from {p}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_safe_step_never_crosses_a_band() {
+    let node = Node::brush(
+        Node::sphere(Vec3::ZERO, 1.0, 0),
+        Brush::Layer,
+        vec![Vec3::new(-0.5, 0.0, 0.87), Vec3::new(0.5, 0.0, 0.87)],
+        0.25,
+        0.05,
+        Vec3::Z,
+    );
+    let program = Program::compile(&node);
+    let (scale, moved) = (program.step_scale(), program.moved());
+    let mut steps = 0;
+    for p in scattered(6000, 1.6) {
+        let safe = (program.eval(p) - 2.0 * moved) * scale;
+        if safe <= 0.0 {
+            continue;
+        }
+        for q in scattered(6, 1.0) {
+            let step = q.normalize_or_zero() * safe;
+            assert!(program.eval(p + step) > 0.0, "{safe} from {p}");
+            steps += 1;
+        }
+    }
+    assert!(steps > 3000);
+}
