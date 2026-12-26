@@ -185,7 +185,7 @@ cargo fmt --all
 
 ### Releasing
 
-A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and then, in a job of its own that can be run again alone, publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow only builds. Publishing to npm uses no token: the package `barro-mcp` on npmjs.com has this repository and the file `release.yml` as its trusted publisher, with `npm publish` allowed, so renaming the workflow or moving the repository means setting that again.
+A tag `v<version>` on `main` runs `.github/workflows/release.yml`: it builds `barro` and `barro-mcp` for the four targets, puts them in a GitHub release with their checksums and the skill, and then, in a job of its own that can be run again alone, publishes `npm/` as `barro-mcp` with those checksums inside. The tag, `version` in `Cargo.toml` and `version` in `npm/package.json` must be the same, and `CHANGELOG.md` needs a section for it: that section is the text of the release. Started by hand, the workflow builds and asks npm whether it trusts it (`npm-trust`, the job that shows a wrong setting before the release does), and publishes nothing. Publishing to npm uses no token: the package `barro-mcp` on npmjs.com has this repository and the file `release.yml` as its trusted publisher, with `npm publish` allowed, so renaming the workflow or moving the repository means setting that again.
 
 What the tests cover, by crate:
 

@@ -53,7 +53,7 @@ Checked on Windows against a local stand-in for the release: download, checksum,
 
 Still open:
 
-- A release published without a token: the workflow no longer reads `NPM_TOKEN` and counts on the trusted publisher that the owner sets for `barro-mcp` on npmjs.com (repository `Hekxagonal/barro`, workflow `release.yml`, `npm publish` allowed). It is only proved by the next release.
+- A release published without a token: the workflow no longer reads `NPM_TOKEN` and counts on the trusted publisher that the owner sets for `barro-mcp` on npmjs.com (repository `Hekxagonal/barro`, workflow `release.yml`, `npm publish` allowed). A run of the workflow started by hand now asks npm for that permission and publishes nothing (the job `npm-trust`): on 2026-12-26 npm answered that it trusts the workflow for `barro-mcp`. The publication itself is only proved by the next release.
 - The macOS and Linux binaries were never run by a person; the workflow runs each one on its runner except the macOS x64 one, which is cross-built.
 - Release 1.0.
 

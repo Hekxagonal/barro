@@ -2,7 +2,8 @@ name: Release
 
 # A tag `v<version>` builds the binaries, publishes them in a GitHub release
 # and publishes the npm package that downloads them. Run by hand it only
-# builds, to try the matrix without publishing anything.
+# builds and asks npm whether it would accept the package from here, to try both
+# without publishing anything.
 on:
   push:
     tags: ['v*']
@@ -71,6 +72,18 @@ jobs:
           name: binaries-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
+
+  # Only by hand. It has to be in this file: npm trusts the workflow by its name.
+  npm-trust:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: npm trusts this workflow
+        run: node .github/npm-trust.mjs
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
