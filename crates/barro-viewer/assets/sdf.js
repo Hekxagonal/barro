@@ -3,6 +3,8 @@
 // runs the program is sdf.wgsl.
 
 const MAGIC = 0x46445342; // "BSDF"
+// How long a band of a picture should keep the GPU, in milliseconds.
+const BAND_MS = 100;
 const MODES = { clay: 0, parts: 1, silhouette: 2, curvature: 3 };
 
 export const isProgram = (buffer) => buffer.byteLength >= 64 && new DataView(buffer).getUint32(0, true) === MAGIC;
@@ -54,7 +56,7 @@ export async function createGpu() {
     console.error(error);
     return null;
   }
-  const gpu = { device, format, pipeline, lost: false };
+  const gpu = { device, format, pipeline, lost: false, queue: Promise.resolve() };
   device.lost.then(() => {
     gpu.lost = true;
   });
@@ -70,7 +72,12 @@ export async function createRenderer(canvas, shared) {
   const { device, format, pipeline } = gpu;
   const context = canvas.getContext('webgpu');
   if (!context) return null;
-  context.configure({ device, format, alphaMode: 'premultiplied' });
+  context.configure({
+    device,
+    format,
+    alphaMode: 'premultiplied',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST,
+  });
 
   const uniforms = new Float32Array(44);
   const uniformBuffer = device.createBuffer({
@@ -90,6 +97,61 @@ export async function createRenderer(canvas, shared) {
     return buffer;
   }
 
+  let target = null; // the picture being made, copied to the canvas when whole
+  let current = 0; // the last picture asked for: an older one gives up
+  let busy = false;
+
+  async function drawBands(turn, values, width, height) {
+    if (turn !== current || gpu.lost) return false;
+    if (target?.width !== width || target?.height !== height) {
+      target?.destroy();
+      target = device.createTexture({
+        size: [width, height],
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      });
+    }
+    device.queue.writeBuffer(uniformBuffer, 0, values);
+    // Thinner bands than this take as long: the slowest pixel sets the time.
+    const least = Math.ceil(height / 16);
+    let rows = least;
+    for (let y = 0; y < height; ) {
+      const band = Math.min(rows, height - y);
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: target.createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: y === 0 ? 'clear' : 'load',
+            storeOp: 'store',
+          },
+        ],
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.setScissorRect(0, y, width, band);
+      pass.draw(3);
+      pass.end();
+      const sent = performance.now();
+      device.queue.submit([encoder.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      if (turn !== current || gpu.lost) return false;
+      y += band;
+      const took = Math.max(performance.now() - sent, 1);
+      rows = Math.max(least, Math.round(band * Math.min(4, Math.max(0.25, BAND_MS / took))));
+    }
+    // Resizing a canvas clears it, so only now that there is something to show.
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const encoder = device.createCommandEncoder();
+    encoder.copyTextureToTexture({ texture: target }, { texture: context.getCurrentTexture() }, [width, height]);
+    device.queue.submit([encoder.finish()]);
+    return true;
+  }
+
   return {
     get lost() {
       return gpu.lost;
@@ -102,6 +164,8 @@ export async function createRenderer(canvas, shared) {
       const ops = view.getUint32(8, true);
       const records = view.getUint32(12, true);
       const header = new Float32Array(buffer, 16, 12);
+      current++; // a picture of the old program gives up
+      busy = false;
       for (const old of buffers) old.destroy();
       buffers = [
         storage(new Float32Array(buffer, 64, ops * 16)),
@@ -125,14 +189,29 @@ export async function createRenderer(canvas, shared) {
       return true;
     },
 
+    // Whether a picture is being drawn or waits for its turn.
+    get busy() {
+      return busy;
+    },
+
+    // Gives up the picture being drawn; the canvas keeps the last whole one.
+    cancel() {
+      current++;
+      busy = false;
+    },
+
     // Draws what `camera` (a three.js perspective camera) sees, into a canvas
-    // of `width` by `height` pixels.
+    // of `width` by `height` pixels. A new call takes the place of the one
+    // before. Resolves to true once the picture is on the canvas, to false
+    // when it was given up.
+    //
+    // The picture is made in bands, each sent when the one before is done:
+    // a model with many parts can take a second, and one long piece of work
+    // would hold the whole screen and pile up behind a moving camera.
     render(camera, mode, width, height) {
-      if (!bindGroup || gpu.lost) return;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
+      const turn = ++current;
+      busy = false;
+      if (!bindGroup || gpu.lost) return Promise.resolve(false);
       camera.updateMatrixWorld();
       const world = camera.matrixWorld.elements;
       const unproject = camera.matrixWorld.clone().multiply(camera.projectionMatrixInverse);
@@ -143,24 +222,21 @@ export async function createRenderer(canvas, shared) {
       uniforms.set([-world[8], -world[9], -world[10]], 28);
       const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
       uniforms.set([width, height, pixel, 0], 40);
-      device.queue.writeBuffer(uniformBuffer, 0, uniforms);
-
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: context.getCurrentTexture().createView(),
-            clearValue: { r: 0, g: 0, b: 0, a: 0 },
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, bindGroup);
-      pass.draw(3);
-      pass.end();
-      device.queue.submit([encoder.finish()]);
+      busy = true;
+      const values = uniforms.slice();
+      // The canvases of a page share the device: one draws at a time.
+      const job = gpu.queue.then(() => drawBands(turn, values, width, height));
+      const settled = job
+        .catch((error) => {
+          console.error(error);
+          return false;
+        })
+        .then((done) => {
+          if (turn === current) busy = false;
+          return done;
+        });
+      gpu.queue = settled;
+      return settled;
     },
   };
 }
