@@ -6,6 +6,8 @@
 // field runs on the GPU (sdf.js), which shows the true surface as soon as the
 // eval ends. Mesh: the triangles the engine sends a moment later, the only
 // way without WebGPU, and the one used for the wireframe and for comparing.
+// While the camera moves, Exact shows the mesh too: walking the rays again for
+// every step of a drag is more than a GPU can do for a model with many parts.
 
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
@@ -41,7 +43,9 @@ grid.material.opacity = 0.6;
 const axes = new THREE.AxesHelper(1);
 scene.add(grid, axes);
 
-const CLAY = new THREE.Color(0xcda88f);
+// The clay of sdf.wgsl, in linear light: the mesh stands in for the exact
+// surface while the camera moves, and must not change colour.
+const CLAY = new THREE.Color().setRGB(0.72, 0.58, 0.49);
 const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0 });
 const wireMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, wireframe: true, transparent: true, opacity: 0.22 });
 const inkMaterial = new THREE.MeshBasicMaterial({ color: 0x000000 });
@@ -53,7 +57,26 @@ model.visible = wire.visible = other.visible = false;
 scene.add(model, wire, other);
 
 const controls = new OrbitControls(camera, canvas);
-controls.addEventListener('change', draw);
+controls.addEventListener('change', () => {
+  if (held) moving = true;
+  // The exact picture is of the old camera: the mesh stands in for it.
+  if (exact && meshReady()) standIn(true);
+  draw();
+});
+controls.addEventListener('start', () => {
+  held = true;
+  clearTimeout(settling);
+});
+controls.addEventListener('end', () => {
+  held = false;
+  clearTimeout(settling);
+  // The wheel ends after every notch: wait for the last one.
+  settling = setTimeout(() => {
+    if (!moving) return;
+    moving = false;
+    draw();
+  }, SETTLE_MS);
+});
 
 // The GPU renderer, when this browser has one; `exact` says it is in use.
 const sdfCanvas = $('canvas-sdf');
@@ -61,6 +84,46 @@ let gpu = null;
 let exact = false;
 // Rays cost more than triangles: this many pixels at most, stretched to fit.
 const EXACT_PIXELS = 1.4e6;
+// The same while the camera moves and there is no mesh to show yet.
+const MOVING_PIXELS = 0.06e6;
+const SETTLE_MS = 150;
+let held = false; // the person has hold of the camera
+let moving = false; // and it moved; stays on until it settles
+let settling = 0;
+let coarse = false; // the picture being drawn is one of a moving camera
+let again = false; // the camera moved on while it was drawn
+let meshRev = 0; // the revision whose mesh is in `model`
+
+const meshReady = () => meshRev === (shown ?? live) && model.geometry.userData.empty === false;
+
+// Shows the mesh in place of the exact picture, or takes it away.
+function standIn(on) {
+  model.visible = on;
+  sdfCanvas.hidden = on;
+}
+
+function drawExact() {
+  if (moving && meshReady()) {
+    standIn(true);
+    gpu.cancel();
+    return;
+  }
+  // Without a mesh, coarse pictures follow the camera, each drawn whole.
+  if (moving && coarse && gpu.busy) {
+    again = true;
+    return;
+  }
+  coarse = moving;
+  again = false;
+  const scale = Math.min(1, Math.sqrt((moving ? MOVING_PIXELS : EXACT_PIXELS) / (canvas.width * canvas.height)));
+  const size = [canvas.width, canvas.height].map((n) => Math.max(1, Math.round(n * scale)));
+  gpu.render(camera, mode(), ...size).then((done) => {
+    if (!done || !exact) return;
+    standIn(false);
+    renderer.render(scene, camera);
+    if (again) draw();
+  });
+}
 
 let pending = false;
 function draw() {
@@ -68,11 +131,8 @@ function draw() {
   pending = true;
   requestAnimationFrame(() => {
     pending = false;
+    if (exact) drawExact();
     renderer.render(scene, camera);
-    if (exact) {
-      const scale = Math.min(1, Math.sqrt(EXACT_PIXELS / (canvas.width * canvas.height)));
-      gpu.render(camera, mode(), Math.max(1, Math.round(canvas.width * scale)), Math.max(1, Math.round(canvas.height * scale)));
-    }
   });
 }
 
@@ -217,12 +277,32 @@ function fitGrid(radius) {
   axes.scale.setScalar(Math.max(radius * 0.35, 0.1));
 }
 
+// Puts the mesh of a revision in `model`, for when the camera moves.
+async function prepareMesh(rev) {
+  if (meshRev === rev) return;
+  const buffer = await frameOf(rev).catch(() => null);
+  if (!buffer || !exact || meshRev === rev || rev !== (shown ?? live)) return;
+  const geometry = geometryOf(buffer);
+  if (!geometry) return;
+  setMesh(rev, geometry);
+  if (moving) draw();
+}
+
+function setMesh(rev, geometry) {
+  model.geometry.dispose();
+  model.geometry = wire.geometry = geometry;
+  meshRev = rev;
+}
+
 function showExact(rev, program) {
   const info = describe(program);
   gpu.setProgram(program);
   exact = !info.empty;
-  sdfCanvas.hidden = !exact;
-  model.visible = other.visible = false;
+  other.visible = false;
+  // The mesh, when it is already here, shows until the exact picture is done.
+  standIn(exact && meshReady());
+  if (!exact) sdfCanvas.hidden = true;
+  else prepareMesh(rev);
   $('caption').hidden = true;
   $('hint').hidden = !info.empty;
   $('hint').textContent = 'The scene is empty.';
@@ -251,6 +331,7 @@ async function show() {
   const [main, side] = await Promise.all([frameOf(rev), compared ? frameOf(compared) : null]);
   if (turn !== showing) return;
   exact = false;
+  gpu?.cancel();
   sdfCanvas.hidden = true;
   const geometry = main && geometryOf(main);
   if (!geometry) {
@@ -258,8 +339,7 @@ async function show() {
     $('hint').hidden = !rev;
     return;
   }
-  model.geometry.dispose();
-  model.geometry = wire.geometry = geometry;
+  setMesh(rev, geometry);
   const empty = geometry.userData.empty;
   model.visible = !empty;
   $('hint').hidden = !empty;
@@ -544,8 +624,12 @@ function connect() {
         return;
       }
       keep(rev, event.data);
-      // The exact surface is already on screen; the mesh changes nothing.
-      if (exact && !compared) return;
+      // The exact surface is already on screen; the mesh waits for the camera
+      // to move.
+      if (exact && !compared) {
+        if (rev === (shown ?? live)) prepareMesh(rev);
+        return;
+      }
       // Following the newest: show it. Looking at an older one: stay there.
       if (shown === null || compared === rev) show();
       return;

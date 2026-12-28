@@ -1,6 +1,6 @@
 # Status
 
-Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-23; update it when a phase moves.
+Where the work stands against the plan in [planejamento.md](planejamento.md), what is still open and what the agent evaluation has shown so far. Last updated on 2026-12-28; update it when a phase moves.
 
 ## Phases
 
@@ -202,6 +202,16 @@ Started on 2026-12-26, from the brushes and modifiers of Blender (its official M
 - The curvature view of the exact surface takes out what the field does along the normal and divides by its slope, so a deformation that scales distances (`grab`, `taper`, `bend`) does not colour the surface by itself.
 - Checked in the viewer on a scene with both: Exact and Mesh draw the same, in colour, clay and curvature. The ring around a strong grab in the curvature view is real: the pull fades to nothing with a smooth slope but not a smooth curvature.
 - Still to build, in this order: a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
+
+### Turning a model without stutter
+
+Reported by the owner on 2026-12-28: turning a model in the viewer or on the grading page stuttered, with the GPU at 100%. Exact walked the rays of the whole picture again for every step of the drag and sent each picture without waiting for the one before, so several piled up on the GPU; the grading page did that for every card on screen.
+
+- While the camera moves, the mesh stands in for the exact surface; the exact one is drawn when the camera settles. Until the mesh arrives, coarse exact pictures follow the camera.
+- `sdf.js` draws a picture in bands, each sent when the one before is done, and gives it up when a newer one is asked for. The canvases of a page take turns.
+- The mesh now has the clay of the shader, so the colour does not jump when one takes the place of the other.
+- Measured in Edge on an RTX 3050 Laptop, dragging for 4 s at about 1.4 million pixels: the wizard went from 3 pictures in the whole drag, each about 4 s late, to one for every step of the drag, with the GPU mostly under 30%. The exact picture is there about 1.7 s after the release (the wizard and the dragon), 0.4 s for two spheres.
+- The exact picture itself costs what it did, about 1 s of GPU for the wizard; in clay about two thirds of it is `openness`. A shader written out for one model instead of running the bytecode took 50 s to compile, and a stack without colours saved 8%: neither was kept.
 
 ### Smaller things noticed on the way
 
