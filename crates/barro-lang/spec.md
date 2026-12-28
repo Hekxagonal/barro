@@ -20,14 +20,23 @@ sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
 
 ```
 blend(a, b, c, k: 0.15)     # smooth union; k is the fillet radius, k: 0 is a hard junction
-blend(body, arm, k: 0.07, at: arm.start, r: 0.2)     # smooth only near a point
-blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])     # its own k at each point
-blend(head, body, k: 0.2, inward)     # the curve goes into the parts: a groove
 carve(a, b, k: 0.03)        # a without b (eye sockets, mouths, holes)
 mirror_x(a)                 # a plus its copy on the other side of X
 flat_base(a, y: 0.05)       # cut flat at height y, for the print bed
 hollow(a, wall: 0.08)       # keep only a shell that thick
 a |> blend(b, k: 0.1)       # blend(a, b, k: 0.1)
+```
+
+Without `k`, `blend` and `carve` pick a small fillet. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
+
+## Junctions
+
+A `blend` whose fillet changes from place to place: soft near one point only (`at`, `r`), its own `k` at each point (`k[...]`), or a groove between two rounded parts (`inward`).
+
+```
+blend(body, arm, k: 0.07, at: arm.start, r: 0.2)     # smooth only near a point
+blend(wall, drop, k[(drop.top, 0.5), (drop.bottom, 0.05)])     # its own k at each point
+blend(head, body, k: 0.2, inward)     # the curve goes into the parts: a groove
 ```
 
 Use `at` and `r` for a limb that lies along the body: soft at the shoulder only. `r` is two to three times `k`.
@@ -36,9 +45,9 @@ Use `k[...]` when one side flows and the other folds: a snout, a cheek, a hangin
 
 `inward` sets rounded parts off from each other, as in a caterpillar. Also for one point: `(drop.bottom, 0.2, inward)`. Too large a `k` cuts them apart.
 
-Without `k`, `blend` and `carve` pick a small fillet. Without `y`, `flat_base` cuts a thin slice off the bottom. `hollow` goes last, over the finished model; a carved detail deeper than the wall opens a hole into the hollow.
+## Deformations
 
-## Sculpting
+`bend`, `twist`, `taper`, `stretch`: curve, turn, narrow or lengthen a whole part along its line. `grab`: pull a region of the joined model, a snout out or a cheek down.
 
 Each takes one shape that exists and gives a new one: give the result a new name.
 
@@ -46,18 +55,33 @@ Each takes one shape that exists and gives a new one: give the result a new name
 bend(tail, angle: 40, towards: up)  # curve it into an arc: the base stays, the tip moves
 twist(body, angle: 30)  # turn the top against the base, in degrees (a round limb looks the same)
 taper(leg, to: 0.6)  # narrow towards the tip (to: 1.5 widens)
-stretch(neck, by: 1.3)  # longer, as wide as before (by: 0.8 shortens)
-inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)  # soft bump: cheek, belly, knuckle (by: -0.05 dents)
-pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)  # sharp ridge: brow, spine, fin edge
-crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)  # sharp groove: mouth, eyelid, joint, gill
-layer(shell, at: shell.top, r: 0.3, by: 0.03)  # flat top, soft edge: plate, belt, cuff (by: -0.03 sinks a panel)
-flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)  # press a flat spot
-noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
+stretch(neck, by: 1.3)  # longer (by: 0.8 shortens)
+grab(head, at: head.front, r: 0.3, by: front * 0.1)  # pull a region: snout out, cheek down
 ```
 
-The first four work along the centre line of a `sweep` or `capsule`, start to end, and bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow it.
+The first four work along the centre line of a `sweep` or `capsule`, start to end, and bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow it. Deform a part before joining it: bending the joined body moves everything in it.
 
-A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. A brush works on one side: add `both_sides` to repeat it on the other. `crease` sinks and `pinch` raises on their own: their `by` is positive.
+`grab` works on the joined model: what is within `r` of `at` moves along `by`, all of it at `at` and nothing at `r`, and the rest stays. `by` is a direction times a length, at most 0.4 of `r` (a longer pull widens the grab and says so). It works on one side: add `both_sides` to repeat it on the other.
+
+A part takes eight of these, one inside the other, `mirror_x` included.
+
+## Brushes
+
+`inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part.
+
+Each takes one shape that exists and gives a new one: give the result a new name.
+
+```
+inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)  # soft bump: cheek, belly, knuckle (by: -0.05 dents)
+pinch(head, at: head.top, r: 0.08, by: 0.03)  # sharp ridge: brow, spine, fin edge
+crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.015)  # sharp groove: mouth, eyelid, joint, gill
+layer(shell, at: shell.top, r: 0.3, by: 0.03)  # flat-topped band: plate, belt (by: -0.03 sinks a panel)
+flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)  # press a flat spot
+```
+
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. `crease` sinks and `pinch` raises on their own: their `by` is positive.
+
+A brush works on one side: add `both_sides` to repeat it on the other. On a joined model a stroke runs over every part it meets: `within: body` keeps it inside that part, so a gill stops where the fin begins.
 
 Brushes chain, each over the result of the one before. Prefer them to small shapes for what belongs to the surface, like a face:
 
@@ -67,6 +91,18 @@ cheeks = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05, bot
 brow   = pinch(cheeks, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
 face   = crease(brow, spline[head.local(-0.3, -0.4, 0.95), head.local(0, -0.5, 0.95), head.local(0.3, -0.4, 0.95)], r: 0.06, by: 0.02)
 ```
+
+## Relief
+
+`noise`: fine relief all over a shape, for skin, bark or stone; `within:` keeps it to one part.
+
+It takes one shape that exists and gives a new one: give the result a new name.
+
+```
+noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
+```
+
+`scale` is the size of the bumps and `amp` their height, at most half of `scale`. It comes last, small, and only where the subject calls for it. `within: body` keeps the relief off the other parts of a joined model: it is gone one `scale` outside that part.
 
 ## Anchors
 

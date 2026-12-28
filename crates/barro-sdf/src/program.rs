@@ -3,7 +3,7 @@
 use glam::{Vec3, Vec3A};
 
 use crate::fillet::{Curve, Fillet, REACH};
-use crate::{ops, Aabb, Brush, Local, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
+use crate::{ops, Aabb, Brush, Local, Mask, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -173,6 +173,13 @@ enum Op {
     PushMirror,
     /// Back to the point before the matching push.
     Pop,
+    /// Takes the top of the stack as the mask of the brush or relief that
+    /// comes next: whole where the distance is under `grow`, nothing
+    /// `1 / inv_fade` further.
+    Mask {
+        grow: f32,
+        inv_fade: f32,
+    },
     /// Moves the surface of the top of the stack near a stroke: `count`
     /// segments of the program, starting at `first`.
     Brush {
@@ -221,6 +228,8 @@ pub struct Program {
     moved: f32,
     /// Smallest scale of a taper: distances inside it are that much bigger.
     min_scale: f32,
+    /// How far outside a mask a brush still works, at most.
+    reach: f32,
 }
 
 impl Program {
@@ -237,6 +246,7 @@ impl Program {
             max_k: 0.0,
             moved: 0.0,
             min_scale: 1.0,
+            reach: 0.0,
         };
         assert!(root.warps() <= MAX_WARPS, "too many nested deformations");
         program.emit(root);
@@ -269,6 +279,8 @@ impl Program {
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
+    /// | 19, 20 | stretch, grab | length or radius, `by` | origin | side | axis |
+    /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         for op in &self.ops {
@@ -343,12 +355,14 @@ impl Program {
                         Warp::Bend { angle } => (10.0, angle, 0.0),
                         Warp::Taper { from, to } => (11.0, from, to),
                         Warp::Stretch { by } => (19.0, by, 0.0),
+                        Warp::Grab { by } => (20.0, by, 0.0),
                     };
                     (r[0], r[2], r[3], r[7]) = (code, len, s1, w);
                     v3(&mut r, 4, local.origin);
                     v3(&mut r, 8, local.x);
                     v3(&mut r, 12, local.y);
                 }
+                Op::Mask { grow, inv_fade } => (r[0], r[2], r[3]) = (21.0, grow, inv_fade),
                 Op::PushMirror => r[0] = 12.0,
                 Op::Pop => r[0] = 13.0,
                 Op::Brush {
@@ -404,7 +418,7 @@ impl Program {
             record
         });
         Bytecode {
-            slack: (1.25 * self.max_k + self.moved) / self.min_scale,
+            slack: (1.25 * self.max_k + self.moved + self.reach) / self.min_scale,
             min_scale: self.min_scale,
             ops,
             cones: self
@@ -508,10 +522,13 @@ impl Program {
         mix: impl Fn(T, T, f32) -> T,
     ) -> (f32, T) {
         // A sweep farther than this cannot change any value below `band`.
-        let far = (band + 1.25 * self.max_k + self.moved) / self.min_scale;
+        let far = (band + 1.25 * self.max_k + self.moved + self.reach) / self.min_scale;
         let mut p = p;
-        // The point and the scale of distances before each open warp.
-        let mut warps = [(Vec3A::ZERO, 1.0f32); MAX_WARPS];
+        // The point and the scale of distances before each open warp, and
+        // how far the point is from what the warp moves.
+        let mut warps = [(Vec3A::ZERO, 1.0f32, (0.0f32, 0.0f32, 0.0f32)); MAX_WARPS];
+        // How much of the next brush or relief its mask lets through.
+        let mut weight = 1.0f32;
         let mut open = 0;
         let share = |k: f32, gap: f32| {
             if k > 0.0 {
@@ -612,21 +629,35 @@ impl Program {
                     stack[top - 1].0 = d.max(-(d + wall));
                 }
                 Op::Push { local, len, warp } => {
-                    let (q, scale) = warp.inverse(local.to_local(p), len);
-                    warps[open] = (p, scale);
+                    let at = local.to_local(p);
+                    let (q, scale) = warp.inverse(at, len);
+                    warps[open] = (p, scale, warp.slack(at, q, len, scale));
                     open += 1;
                     p = local.to_world(q);
                 }
                 Op::PushMirror => {
-                    warps[open] = (p, 1.0);
+                    warps[open] = (p, 1.0, (0.0, 0.0, 0.0));
                     open += 1;
                     p.x = -p.x;
                 }
                 Op::Pop => {
                     open -= 1;
-                    let (before, scale) = warps[open];
+                    let (before, scale, (free, squeeze, grows)) = warps[open];
                     p = before;
-                    stack[top - 1].0 *= scale;
+                    let d = &mut stack[top - 1].0;
+                    // Nothing moved within `free` of here: that much of the
+                    // distance read is true. The rest is squeezed as it is
+                    // here, and more the further it goes, up to the most the
+                    // warp does.
+                    let near = d.abs().min(free);
+                    let rest = d.abs() - near;
+                    let squeeze = (squeeze + grows * rest).min(1.0 - scale);
+                    *d = (near + rest * (1.0 - squeeze)).copysign(*d);
+                }
+                Op::Mask { grow, inv_fade } => {
+                    top -= 1;
+                    let e = ((stack[top].0 - grow) * inv_fade).clamp(0.0, 1.0);
+                    weight = 1.0 - e * e * (3.0 - 2.0 * e);
                 }
                 Op::Brush {
                     brush,
@@ -650,7 +681,7 @@ impl Program {
                             let high = high.max(0.0);
                             let fade = 1.0 - high * high * (3.0 - 2.0 * high);
                             let soft = (1.0 - t * t) * (1.0 - t * t) * fade;
-                            *d += soft * (d.max(above + amount) - *d);
+                            *d += weight * soft * (d.max(above + amount) - *d);
                         }
                     } else {
                         let nearest = self.segments[first as usize..(first + count) as usize]
@@ -695,9 +726,10 @@ impl Program {
                             } else {
                                 1.0
                             };
-                            *d += amount * shape * whole;
+                            *d += weight * amount * shape * whole;
                         }
                     }
+                    weight = 1.0;
                 }
                 Op::Noise {
                     inv_scale,
@@ -707,14 +739,29 @@ impl Program {
                     let d = &mut stack[top - 1].0;
                     // Too far for the relief to matter, or to change the sign.
                     if d.abs() <= far {
-                        *d += amp * ops::noise(p * inv_scale, seed);
+                        *d += weight * amp * ops::noise(p * inv_scale, seed);
                     } else {
                         *d -= amp.abs().copysign(*d);
                     }
+                    weight = 1.0;
                 }
             }
         }
         stack[0]
+    }
+
+    /// The mask of the brush or relief that comes next, which moves the
+    /// surface by `grow` at most: whole up to there outside the mask, so that
+    /// a mask that ends at the surface does not cut what was raised.
+    fn mask(&mut self, within: &Option<Mask>, grow: f32) {
+        if let Some(mask) = within {
+            self.emit(&mask.shape);
+            self.ops.push(Op::Mask {
+                grow,
+                inv_fade: 1.0 / mask.fade,
+            });
+            self.reach = self.reach.max(grow + mask.fade);
+        }
     }
 
     fn emit(&mut self, node: &Node) {
@@ -817,6 +864,10 @@ impl Program {
                         self.min_scale = self.min_scale.min(from.min(to));
                     }
                     Warp::Stretch { by } => self.min_scale = self.min_scale.min(by),
+                    Warp::Grab { .. } => {
+                        let scale = warp.inverse(Vec3A::ZERO, *len).1;
+                        self.min_scale = self.min_scale.min(scale);
+                    }
                     _ => {}
                 }
                 self.ops.push(Op::Push {
@@ -840,8 +891,10 @@ impl Program {
                 amount,
                 normal,
                 fade,
+                within,
             } => {
                 self.emit(a);
+                self.mask(within, push(*brush, *amount, *radius).abs());
                 let first = self.segments.len() as u32;
                 let segment = |from: Vec3, to: Vec3| {
                     let along = Vec3A::from(to - from);
@@ -876,8 +929,10 @@ impl Program {
                 scale,
                 amp,
                 seed,
+                within,
             } => {
                 self.emit(a);
+                self.mask(within, amp.abs());
                 self.ops.push(Op::Noise {
                     inv_scale: 1.0 / scale,
                     amp: *amp,
@@ -942,7 +997,7 @@ fn stretch(node: &Node) -> f32 {
                     (1.0 + ((to - from) * reach.x / (len * from.min(to))).powi(2)).sqrt()
                 }
                 // The distance is already scaled where the shape is squeezed.
-                Warp::Stretch { .. } => 1.0,
+                Warp::Stretch { .. } | Warp::Grab { .. } => 1.0,
             };
             own * stretch(a)
         }

@@ -190,7 +190,18 @@ Started on 2026-12-26, from the brushes and modifiers of Blender (its official M
 - **Where each part is**: every entry of `parts` in the report of `inspect` now has `center`, the middle of the box of the part, beside `size`.
 - The sculpting section of the spec goes into the instructions of the server and was at the limit of 4096 characters: three sentences and the alignment of the comments were shortened to fit the two new lines. The next tool will need text moved out, not trimmed.
 - Checked in the viewer on a scene with both: Exact and Mesh draw the same band, plate, sunk panel and stretched neck.
-- Still to build, in this order: pulling a region (`grab`), limiting a brush to a shape, a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
+- **`grab`** (2026-12-26): pulls what is within `r` of a point along a direction, whole at the point and nothing at `r`, on a model that is already joined; `both_sides` repeats it. A pull is at most 0.4 of `r`. No formula gives the way back, so the engine and the shader both find it in four corrections. The distance read through a grab is scaled only as much as it has to be and smoothly: a plain scale inside the region left a faint ring on the surface at its edge.
+- **`within: part`** (2026-12-26): keeps a brush or `noise` inside one part of a joined model. The mask is whole up to as far as the brush moves the surface, then fades over half an `r` (one `scale` for `noise`), so a mask that ends at the surface does not cut what was raised. It costs a second evaluation of that part. A stroke that never enters its mask is an error.
+- **`guide`, a seventh tool** (2026-12-27): the server's instructions and the description of `eval` were both at the 4096 characters the client keeps, so no operation could be added. Now the description of `eval` has only the core of the reference (shapes, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow`, anchors, scene, example: about 3350 characters) and the instructions list four groups, one line each (about 2560 in all): `junctions` (`at` and `r`, `k[...]`, `inward`), `deformations`, `brushes` and `relief`. `guide(topic)` returns the section of `spec.md` of that group, whole; the answer of a tool is not cut. `spec.md` is still the one source, and `barro spec` prints all of it.
+- So that an agent that never calls `guide` does not stop sculpting: the line of each group names its operations and what they are for; step 3 of the instructions asks to read a group before its first operation; an error on a line that uses a group not read yet ends with `guide(topic: "...")`; and once in a session, an `eval` that leaves one joined model of 8 shapes or more with no sculpting says that the surface is sculpted and points to the brushes. The session keeps which groups were read.
+- `barro eval-report` has two new columns: `guides` (groups read) and `sculpted` (sculpting operations in the scene left). `eval/run.py` allows the new tool.
+- Counted in a round on 2026-12-28, under "The round with `guide`" below; the shape was not graded. A round with an older engine needs a `--skill` file that carries the texts of the groups.
+- Each `grab` is one of the eight deformations a part may have inside each other. Several in one instruction would lift that; not done.
+- To fit the two in the instructions of the server, the one-line examples of `pinch`, `twist`, `stretch` and `layer` were shortened and one clause of the intro, which the answer of `eval` already says, was removed.
+- The shader of the exact surface stopped building on an Intel GPU (Direct3D answered `DEVICE_REMOVED` when the pipeline was made, and the viewer fell back to the mesh without a word on the page). Every call of `map` is a copy of the whole field in the compiled shader, and there were 15. Now there are 6: the normal and the curvature sample in a loop, and colour and curvature share one sample. The pipeline is made in about 1 s where it took 7 to 9. Keep the calls of `map` few; a new one is a reason to test on an integrated GPU.
+- The curvature view of the exact surface takes out what the field does along the normal and divides by its slope, so a deformation that scales distances (`grab`, `taper`, `bend`) does not colour the surface by itself.
+- Checked in the viewer on a scene with both: Exact and Mesh draw the same, in colour, clay and curvature. The ring around a strong grab in the curvature view is real: the pull fades to nothing with a smooth slope but not a smooth curvature.
+- Still to build, in this order: a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
 
 ### Smaller things noticed on the way
 
@@ -572,6 +583,24 @@ A fresh session of Fable 5.2 graded the same three sheets with the same scale, w
 - Flaws it named most: parts that look stuck on (thighs, side fins, base of the thumb), pinches where fins and tails join, bare primitives (disc tails, cone eyes, oval caps, cylinder wrists), ears of the wrong animal.
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
+
+#### The round with `guide`
+
+On 2026-12-28, with the engine of the working tree (`layer`, `stretch`, `grab`, `within` and `guide`), requests 1, 2, 3 and 6 of `eval/requests-cartoon-2.txt`, `--skill` and `--model claude-sonnet-5-6`. The pair is the same four sessions of `s56-sonnet`. A first try, `guide-sonnet`, ran with `--model sonnet`, which is Sonnet 5.5 on this machine: it is not part of the pair (10 of 12 scripts, 3.0 evals a session, 0.38 USD in all).
+
+| Round | Scripts without error | Evals per session | Guides read | Sculpting operations left | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `s56-sonnet`, the four | 26 of 27 | 6.8 | no such tool | 7, 2, 1, 8 | 5725 | 0.17 |
+| `guide-sonnet56` | 26 of 30 | 7.5 | 0, 1, 1, 1 | 6, 2, 1, 12 | 6928 | 0.24 |
+
+All four exported; no folder has a line with `truncated`. The round cost 0.95 USD.
+
+- **Sculpting did not drop.** Each scene has the same operations as its pair (creases on the mouse and the turtle, `pinch` and `noise` on the monster, one `inflate` on the octopus). None of the new operations was used.
+- **Three of four sessions read one group,** and each read the one it then used: `relief`, `deformations`, `brushes`. The mouse read none and sculpted from the skill. No session read a group before its first eval of the masses except the octopus.
+- **Junctions as before:** no `k[...]` and no `inward` in either round on these requests; `at` and `r` in two scenes here and one there.
+- **Two of the four failed scripts are what the instructions used to say up front:** a negative `by` for `crease`, by a session that had not read `brushes`, and a `both_sides` on the middle line, by one that had. The other two have nothing to do with the groups (a point times a point, `to` in a `sweep`). One round of four is too few to say the rate went down.
+- `eval/run.py` now gives the skill to a session from a file: with the new paragraphs it no longer fits a command line of Windows.
+- The shape is not graded yet: the two rounds are ready for the grading page.
 
 ## Checks at the last update
 

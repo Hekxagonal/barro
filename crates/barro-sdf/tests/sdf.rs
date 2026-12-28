@@ -1271,3 +1271,138 @@ fn a_safe_step_never_crosses_a_band() {
     }
     assert!(steps > 3000);
 }
+
+fn grabbed(by: f32) -> Node {
+    // A ball with its front pulled forward.
+    Node::warp(
+        Node::sphere(Vec3::ZERO, 1.0, 0),
+        Warp::Grab { by },
+        Vec3::new(0.0, 0.0, 1.0),
+        Vec3::Z,
+        Vec3::X,
+        0.6,
+    )
+}
+
+#[test]
+fn a_grab_pulls_what_is_near_and_leaves_the_rest() {
+    let node = grabbed(0.2);
+    let program = Program::compile(&node);
+    // The middle of the region went the whole way, and an anchor there too.
+    assert!(program.eval(Vec3A::new(0.0, 0.0, 1.2)).abs() < 1e-4);
+    assert_eq!(
+        node.moved(Vec3::new(0.0, 0.0, 1.0)),
+        Vec3::new(0.0, 0.0, 1.2)
+    );
+    // Beyond the region nothing moved.
+    for p in [
+        Vec3A::new(0.0, 1.0, 0.0),
+        Vec3A::new(0.0, 0.0, -1.0),
+        Vec3A::new(0.8, 0.0, 0.6),
+    ] {
+        assert!(program.eval(p).abs() < 1e-5, "{p}");
+    }
+    assert!(node.bounds().max.z >= 1.2 && node.bounds().max.z < 1.25);
+    // A point of the shape, moved, is on the surface: the way back finds it.
+    for p in scattered(500, 1.0) {
+        let on = p.normalize_or_zero();
+        if on == Vec3A::ZERO {
+            continue;
+        }
+        let there = Vec3A::from(node.moved(on.into()));
+        assert!(program.eval(there).abs() < 2e-3, "{on} -> {there}");
+    }
+}
+
+#[test]
+fn a_safe_step_never_crosses_a_grabbed_surface() {
+    // The most a grab pulls, and one over another.
+    let twice = Node::warp(
+        grabbed(0.24),
+        Warp::Grab { by: 0.2 },
+        Vec3::new(0.9, 0.3, 0.2),
+        Vec3::new(0.6, 0.8, 0.0),
+        Vec3::Z,
+        0.5,
+    );
+    for node in [grabbed(0.24), grabbed(0.1), twice] {
+        let program = Program::compile(&node);
+        let scale = program.step_scale();
+        let mut steps = 0;
+        for p in scattered(8000, 1.8) {
+            let safe = program.eval(p) * scale;
+            if safe <= 0.0 {
+                continue;
+            }
+            for q in scattered(6, 1.0) {
+                let step = q.normalize_or_zero() * safe;
+                assert!(
+                    program.eval(p + step) > -1e-5,
+                    "a step of {safe} from {p} went inside"
+                );
+                steps += 1;
+            }
+        }
+        assert!(steps > 5000);
+        // Far from the grab the distance is the true one, not a scaled one.
+        let far = Vec3A::new(0.0, 0.0, -3.0);
+        assert!((program.eval(far) - 2.0).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn a_brush_and_a_relief_stay_within_their_mask() {
+    // Two balls side by side, a groove across both, kept to the left one.
+    let pair = || {
+        Node::blend(
+            Node::sphere(Vec3::new(-0.6, 0.0, 0.0), 1.0, 0),
+            Node::sphere(Vec3::new(0.6, 0.0, 0.0), 1.0, 1),
+            0.0,
+        )
+    };
+    let left = || Node::sphere(Vec3::new(-0.6, 0.0, 0.0), 1.0, 0);
+    let stroke = vec![Vec3::new(-1.0, 0.0, 0.92), Vec3::new(1.0, 0.0, 0.92)];
+    let open = Program::compile(&Node::brush(
+        pair(),
+        Brush::Crease,
+        stroke.clone(),
+        0.1,
+        0.03,
+        Vec3::Z,
+    ));
+    let kept = Program::compile(
+        &Node::brush(pair(), Brush::Crease, stroke, 0.1, 0.03, Vec3::Z).within(left(), 0.05),
+    );
+    let plain = Program::compile(&pair());
+    // On the left ball the groove is as deep as without a mask.
+    let on_left = Vec3A::new(-0.9, 0.0, (1.0f32 - 0.09).sqrt());
+    assert!(open.eval(on_left) > 0.02);
+    assert_eq!(kept.eval(on_left), open.eval(on_left));
+    // On the right one, away from the left, it is not there.
+    let on_right = Vec3A::new(1.0, 0.0, (1.0f32 - 0.16).sqrt());
+    assert!(open.eval(on_right) > 0.02);
+    assert_eq!(kept.eval(on_right), plain.eval(on_right));
+    // Same number of stack slots at the end, and the bytecode says so.
+    assert_eq!(
+        kept.bytecode().ops.len(),
+        open.bytecode().ops.len() + 2 * 16
+    );
+
+    // A relief only on the left ball.
+    let rough = Program::compile(&Node::noise(pair(), 0.1, 0.02, 3).within(left(), 0.1));
+    assert_eq!(rough.eval(on_right), plain.eval(on_right));
+    let moved = scattered(400, 1.0)
+        .map(|p| Vec3A::new(-0.6, 0.0, 0.0) + p.normalize_or_zero())
+        .filter(|p| p.x < -0.6 && (rough.eval(*p) - plain.eval(*p)).abs() > 1e-3)
+        .count();
+    assert!(moved > 50, "{moved}");
+    // A point far from everything still gets a distance that is never too
+    // large, with the mask counted in.
+    for p in scattered(2000, 3.0) {
+        let (near, exact) = (kept.eval_near(p, 0.05), kept.eval(p));
+        assert!(near.abs() <= exact.abs() + 1e-5 && (near < 0.0) == (exact < 0.0));
+        if exact.abs() < 0.05 {
+            assert_eq!(near, exact);
+        }
+    }
+}

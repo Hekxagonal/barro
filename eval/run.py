@@ -29,7 +29,7 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TOOLS = ",".join(f"mcp__barro__{t}" for t in ("eval", "view", "inspect", "history", "export", "reference"))
+TOOLS = ",".join(f"mcp__barro__{t}" for t in ("eval", "view", "inspect", "history", "export", "reference", "guide"))
 PROMPT = (
     "Model {request} with the Barro tools, to be 3D printed {height} mm tall. {pictures}"
     "Work as the server's instructions say, export it as 3MF when it is ready, "
@@ -117,8 +117,11 @@ def main() -> int:
             "--no-session-persistence",
         ]
         if args.skill:
+            # From a file: the skill is longer than a command line of Windows may be.
             skill = args.skill.read_text(encoding="utf-8")
-            command += ["--append-system-prompt", skill.split("---", 2)[2]]
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "skill.md").write_text(skill.split("---", 2)[2], encoding="utf-8")
+            command += ["--append-system-prompt-file", str(out / "skill.md")]
         if args.dry_run:
             print(" ".join(json.dumps(part) if " " in part else part for part in command[:5]), *(part or '""' for part in ISOLATION), "...")
             continue
