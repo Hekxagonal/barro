@@ -156,7 +156,7 @@ Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `gra
 
 ## Brushes
 
-They move the surface of one shape in one place. A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
+They move the surface of one shape in one place. `flatten` is a dab only; any other brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
 
 ```barro
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])

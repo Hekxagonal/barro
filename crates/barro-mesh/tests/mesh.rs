@@ -881,3 +881,45 @@ mod in_place {
         std::fs::remove_dir_all(&folder).ok();
     }
 }
+
+#[test]
+fn an_export_says_when_the_grid_broke_the_model_into_pieces() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    // A ball with a hair that ends thinner than a coarse cell.
+    let hair = Node::sweep(
+        vec![
+            (Vec3::new(0.0, 0.9, 0.0), 0.05),
+            (Vec3::new(0.3, 1.9, 0.0), 0.012),
+            (Vec3::new(0.35, 2.1, 0.0), 0.02),
+            (Vec3::new(0.4, 2.3, 0.0), 0.004),
+        ],
+        1,
+    );
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let program = Program::compile(&Node::blend(ball.clone(), hair, 0.0));
+    let folder = std::env::temp_dir().join(format!("barro-loose-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let options = |resolution| ExportOptions {
+        format: Format::Stl,
+        height_mm: 100.0,
+        resolution,
+        cell_mm: None,
+        max_triangles: None,
+    };
+    let coarse = export(&program, &folder.join("coarse.stl"), options(120)).unwrap();
+    // Every piece is closed, which is all that `watertight` says.
+    assert!(coarse.watertight && coarse.pieces > 1, "{}", coarse.pieces);
+    let said = coarse.loose().expect("loose pieces are told");
+    assert!(
+        said.contains(&format!("in {} separate pieces", coarse.pieces))
+            && said.contains("a smaller cell keeps whole"),
+        "{said}"
+    );
+    let fine = export(&program, &folder.join("fine.stl"), options(900)).unwrap();
+    assert_eq!((fine.pieces, fine.loose()), (1, None));
+    // A cavity is not a piece: a hollow ball is one solid.
+    let shell = Program::compile(&Node::hollow(ball, 0.2));
+    let hollow = export(&shell, &folder.join("hollow.stl"), options(80)).unwrap();
+    assert_eq!(hollow.pieces, 1);
+    std::fs::remove_dir_all(&folder).ok();
+}

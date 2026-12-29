@@ -56,7 +56,7 @@ mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -
 skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
 ```
 
-`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease`, `layer` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. `grab` pulls what is near a point along a direction, and `within: part` keeps a brush or a relief inside one part of a joined model. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease`, `layer` and `flatten` work at a point (`at:`) and, all but `flatten`, along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. `grab` pulls what is near a point along a direction, and `within: part` keeps a brush or a relief inside one part of a joined model. A brush deeper than 0.4 of its reach is widened, and the answer says so.
 
 ### Junctions
 
@@ -100,7 +100,7 @@ The server carries the language reference in its instructions and in the descrip
 - `view` returns one image with the four views; `focus` draws them close around one part, in place on the model, to check a small feature; `mode` picks `silhouette`, `parts` or `curvature` instead of the lit surface.
 - `inspect` measures the model and lists what to fix before printing.
 - `history` lists the revisions, compares two of them with an image, and goes back to one.
-- `export` writes the mesh and reports its size in millimetres and whether it is watertight.
+- `export` writes the mesh and reports its size in millimetres, whether it is watertight and whether it came out in more than one piece.
 - `reference` takes pictures of what the model should be: a sheet of 3D renders of one object from the front, a side and the back, on a plain background, as a PNG or JPEG file on the machine of the server. Called with the file alone it shows the figures it found and the check the agent has to make; called again with `checked: true` and the view of each figure it sets them and returns their proportions. With three or four views set, `view` with `mode: "match"` lays the outline of the model over each one and lists where they differ, by height and by part.
 - `grade`, only with `--viewer`, asks the person to grade models: it takes up to 48 models (a name, an optional `group` and a `.barro` file, or a script) and up to 8 grades (a name and an optional description), puts them on the [grading page](#grading-page) and returns its address; called again without models it waits for the answer and returns the grades, the notes and the comment.
 

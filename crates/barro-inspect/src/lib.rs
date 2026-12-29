@@ -129,6 +129,10 @@ pub struct Piece {
     pub part: Option<String>,
     /// Distance to the largest piece. Zero for the largest piece itself.
     pub gap: f32,
+    /// The model joins it to the largest piece with something thinner than a
+    /// cell of this check: the mesh of the check broke it off, not the model.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thin_link: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -295,19 +299,28 @@ pub fn inspect(
     let mut pieces: Vec<&Solid> = solids.iter().filter(|s| s.volume > 0.0).collect();
     pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
     let solid_volume: f64 = pieces.iter().map(|s| s.volume).sum();
+    let main = (pieces.len() > 1).then(|| Near::new(&positions, &pieces[0].vertices, cell));
     let piece_reports: Vec<Piece> = pieces
         .iter()
         .enumerate()
-        .map(|(i, solid)| Piece {
-            volume_share: round((solid.volume / solid_volume.max(1e-12)) as f32),
-            center: round3((solid.min + solid.max) * 0.5),
-            size: round3(solid.max - solid.min),
-            part: name_of(solid.part),
-            gap: if i == 0 {
+        .map(|(i, solid)| {
+            let gap = if i == 0 {
                 0.0
             } else {
-                round(gap(&positions, &pieces[0].vertices, &solid.vertices))
-            },
+                gap(&positions, &pieces[0].vertices, &solid.vertices)
+            };
+            Piece {
+                volume_share: round((solid.volume / solid_volume.max(1e-12)) as f32),
+                center: round3((solid.min + solid.max) * 0.5),
+                size: round3(solid.max - solid.min),
+                part: name_of(solid.part),
+                gap: round(gap),
+                thin_link: i > 0
+                    && i <= MOST_WALKS
+                    && main.as_ref().is_some_and(|main| {
+                        joined_thinly(program, &mesh, &positions, &solid.vertices, main, cell)
+                    }),
+            }
         })
         .collect();
 
@@ -387,9 +400,11 @@ pub fn inspect(
 
     let on_bed = bed_area / footprint;
     let mut issues = Vec::new();
-    if pieces.len() > 1 {
+    let apart = piece_reports[1..].iter().filter(|p| !p.thin_link).count();
+    if apart > 0 {
         let loose: Vec<String> = piece_reports[1..]
             .iter()
+            .filter(|p| !p.thin_link)
             .take(4)
             .map(|p| {
                 format!(
@@ -403,10 +418,33 @@ pub fn inspect(
             .collect();
         issues.push(format!(
             "the model is {} separate pieces: {} not touching the main one. Move them closer or join them with `blend`",
-            pieces.len(),
+            apart + 1,
             loose.join(", ")
         ));
     }
+    // What the mesh of this check broke off is not loose in the model.
+    let mut broken: Vec<String> = Vec::new();
+    for piece in piece_reports[1..].iter().filter(|p| p.thin_link) {
+        let name = piece
+            .part
+            .as_ref()
+            .map_or("a part".to_string(), |n| format!("`{n}`"));
+        if !broken.contains(&name) {
+            broken.push(name);
+        }
+    }
+    let fragments = piece_reports.len() - 1 - apart;
+    let broken = (fragments > 0).then(|| {
+        format!(
+            "{} of {} {} thinner than a cell of this check ({}), so its mesh shows {} apart from the model, which does join {}. An export with a cell under half that thickness keeps the model whole; for a print, thicken the part there",
+            if fragments == 1 { "a stretch" } else { "stretches" },
+            broken.join(", "),
+            if fragments == 1 { "is" } else { "are" },
+            round(cell),
+            if fragments == 1 { "a fragment".to_string() } else { format!("{fragments} fragments") },
+            if fragments == 1 { "it" } else { "them" },
+        )
+    });
     if !options.print {
         // Nothing below is a defect of a model that is not printed.
     } else if bed_area <= 0.0 {
@@ -491,6 +529,7 @@ pub fn inspect(
     }
 
     let mut notes = Vec::new();
+    notes.extend(broken);
     let named: Vec<String> = supports
         .iter()
         .filter_map(|s| name_of(s.0))
@@ -656,6 +695,108 @@ fn solids(mesh: &Mesh, positions: &[Vec3A]) -> Vec<Solid> {
             .map_or(0, |(part, _)| part);
     }
     solids
+}
+
+/// Loose pieces looked into, to tell a fragment from a part that is apart.
+const MOST_WALKS: usize = 24;
+
+/// The vertices of a piece, to ask whether a point is close to it.
+struct Near {
+    cell: f32,
+    buckets: HashMap<[i32; 3], Vec<Vec3A>>,
+}
+
+impl Near {
+    fn new(positions: &[Vec3A], vertices: &[u32], cell: f32) -> Near {
+        let mut buckets: HashMap<[i32; 3], Vec<Vec3A>> = HashMap::new();
+        for v in vertices {
+            let p = positions[*v as usize];
+            buckets.entry(Near::key(p, cell)).or_default().push(p);
+        }
+        Near { cell, buckets }
+    }
+
+    fn key(p: Vec3A, cell: f32) -> [i32; 3] {
+        (p / cell).floor().as_ivec3().to_array()
+    }
+
+    /// Whether a vertex is within `reach` of `p`.
+    fn within(&self, p: Vec3A, reach: f32) -> bool {
+        let [x, y, z] = Near::key(p, self.cell);
+        let ring = (reach / self.cell).ceil() as i32;
+        (-ring..=ring).any(|i| {
+            (-ring..=ring).any(|j| {
+                (-ring..=ring).any(|k| {
+                    self.buckets
+                        .get(&[x + i, y + j, z + k])
+                        .is_some_and(|bucket| {
+                            bucket.iter().any(|q| q.distance_squared(p) < reach * reach)
+                        })
+                })
+            })
+        })
+    }
+}
+
+/// Whether the model joins a loose piece to the main one with something the
+/// mesh of the check is too coarse to show, such as the thin end of a tube.
+///
+/// Walks from inside the piece through the inside of the model, in steps of
+/// an eighth of a cell, and says yes when the walk comes to the main piece.
+/// A piece that is apart keeps the walk inside itself.
+fn joined_thinly(
+    program: &Program,
+    mesh: &Mesh,
+    positions: &[Vec3A],
+    piece: &[u32],
+    main: &Near,
+    cell: f32,
+) -> bool {
+    /// Most steps of one walk: a fragment and the thin stretch beside it.
+    const BUDGET: usize = 400_000;
+    let step = cell / 8.0;
+    // There when it is beside the main piece and has left its own behind: a
+    // piece that is apart by a hair is beside the main one only where it is
+    // beside itself too.
+    let own = Near::new(positions, piece, cell);
+    let there = |p: Vec3A| main.within(p, 0.25 * cell) && !own.within(p, cell);
+    let origin = positions[piece[0] as usize];
+    let at = |node: [i32; 3]| origin + Vec3A::from(node.map(|c| c as f32)) * step;
+    let mut seen: std::collections::HashSet<[i32; 3]> = std::collections::HashSet::new();
+    let mut queue: std::collections::VecDeque<[i32; 3]> = std::collections::VecDeque::new();
+    // Start just under the surface of the piece, at a few of its vertices.
+    for v in piece.iter().step_by((piece.len() / 32).max(1)) {
+        let (p, n) = (
+            positions[*v as usize],
+            Vec3A::from(mesh.normals[*v as usize]),
+        );
+        let node = ((p - n * step - origin) / step)
+            .round()
+            .as_ivec3()
+            .to_array();
+        if program.eval(at(node)) < 0.9 * step && seen.insert(node) {
+            queue.push_back(node);
+        }
+    }
+    while let Some(node) = queue.pop_front() {
+        if there(at(node)) {
+            return true;
+        }
+        if seen.len() > BUDGET {
+            return false;
+        }
+        for (axis, way) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
+            let mut next = node;
+            next[axis] += way;
+            // Within a step of the inside will do: a stretch thinner than
+            // the steps has no point of the lattice inside it.
+            if !seen.contains(&next) && program.eval(at(next)) < 0.9 * step {
+                seen.insert(next);
+                queue.push_back(next);
+            }
+        }
+    }
+    false
 }
 
 /// Smallest distance between two sets of vertices, on a sample of each.

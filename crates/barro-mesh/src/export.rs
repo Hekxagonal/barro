@@ -80,6 +80,9 @@ pub struct Report {
     pub open_edges: usize,
     /// Edges where the closed surface touches itself. Slicers usually cope.
     pub pinched_edges: usize,
+    /// Solid pieces in the file. More than one is parts that do not touch,
+    /// or a part thinner than a cell of the grid, which the grid breaks up.
+    pub pieces: usize,
     /// Width (X), depth (Z of the model) and height (Y of the model) of the
     /// mesh, in millimetres. The height is the one asked for, less what the
     /// grid lost of a tip thinner than its cells.
@@ -88,6 +91,19 @@ pub struct Report {
     /// of the surface. It does not change with the resolution.
     pub mm_per_unit: f32,
     pub bytes: u64,
+}
+
+impl Report {
+    /// What to tell whoever asked for the file when it is not one solid: a
+    /// closed mesh in loose pieces is not what "watertight" promises.
+    pub fn loose(&self) -> Option<String> {
+        (self.pieces > 1).then(|| {
+            format!(
+                "in {} separate pieces: parts that do not touch, or one thinner than a cell of the grid, which a smaller cell keeps whole",
+                self.pieces
+            )
+        })
+    }
 }
 
 /// A mesh ready to write, and how clean it is.
@@ -161,6 +177,7 @@ impl Built {
             watertight: self.open_edges == 0 && self.pinched_edges == 0,
             open_edges: self.open_edges,
             pinched_edges: self.pinched_edges,
+            pieces: self.mesh.solids(),
             size_mm: [
                 (max[0] - min[0]) * mm_per_unit,
                 (max[2] - min[2]) * mm_per_unit,

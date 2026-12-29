@@ -435,6 +435,14 @@ fn describe_revision(revision: &Revision) -> String {
 
 /// Says in a few words whether the mesh is ready to slice.
 fn closure(report: &barro_mesh::export::Report) -> String {
+    let loose = report
+        .loose()
+        .map(|loose| format!(", {loose}"))
+        .unwrap_or_default();
+    closed(report) + &loose
+}
+
+fn closed(report: &barro_mesh::export::Report) -> String {
     if report.open_edges > 0 {
         format!(
             "NOT watertight: {} open edges, a slicer may refuse it",

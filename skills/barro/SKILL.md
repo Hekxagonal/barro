@@ -178,6 +178,7 @@ hand   = flat_base(line, y: 0)
 | It says | Do |
 | --- | --- |
 | separate pieces | move the named part until it overlaps its neighbour, and `blend` them |
+| a note of stretches thinner than a cell, or an export "in N separate pieces" | nothing is out of place: a part there is thinner than the grid. Thicken it for a print, or export with a smaller cell |
 | nothing flat touches the bed / only a sliver | end with `flat_base()`, or cut higher with `flat_base(y: ...)`; give a round belly a foot or a base disc |
 | may tip over | widen what touches the bed, lower the heavy parts, or lean the pose back over the feet |
 | stands on the bed by a small patch of its own / small patches each carry a part | a part that reaches the bed alone and goes far before it joins the rest (a staff, a tail lying low, toes, a paw under a long leg, the end of a tentacle): cut the base a little higher so its patch widens or joins the next one, thicken its end, or stand everything on a base disc; a brim is the choice of the person who prints |

@@ -405,7 +405,11 @@ fn a_coil_says_how_to_fix() {
     assert!(
         message(&coil("turns: 0, amplitude: 0.1")).contains("from -10 to 10 and not zero, got 0")
     );
-    assert!(message(&coil("turns: 14, amplitude: 0.1")).contains("make two sweeps"));
+    let many = message(&coil("turns: 14, amplitude: 0.1"));
+    assert!(many.contains("got 14") && many.contains("do not fit in one sweep"));
+    // It does not send anyone to chain two coils: the second would start
+    // beside the end of the first, with its turn begun again.
+    assert!(!many.contains(".end"), "{many}");
     assert!(message(&coil("turns: 2, amplitude: 0")).contains("at least one above"));
     assert!(message(&coil("turns: 2, amplitude[0.1, -0.1]")).contains("amplitude[0, 0.1, 0.04]"));
     assert!(message(&coil("turns: 2, amplitude: up")).contains("expected a number"));

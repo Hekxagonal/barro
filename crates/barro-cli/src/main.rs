@@ -836,7 +836,7 @@ fn scale_text(mm_per_unit: f32) -> String {
 /// The size of a mesh that was written, its triangles and whether it is closed.
 fn mesh_line(report: &Report) -> String {
     format!(
-        "{:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {}",
+        "{:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {}{}",
         report.size_mm[0],
         report.size_mm[1],
         report.size_mm[2],
@@ -854,7 +854,11 @@ fn mesh_line(report: &Report) -> String {
                 "closed, {} edges where the surface touches itself",
                 report.pinched_edges
             )
-        }
+        },
+        report
+            .loose()
+            .map(|loose| format!(", {loose}"))
+            .unwrap_or_default()
     )
 }
 

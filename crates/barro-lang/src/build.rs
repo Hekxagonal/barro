@@ -1207,7 +1207,7 @@ impl<'a> Builder<'a> {
                     spline::MOST_TURNS,
                     count
                 ))
-                .help("a negative number winds the other way; for more turns, make two sweeps, the second from the `.end` of the first"),
+                .help("a negative number winds the other way; more turns than that do not fit in one sweep, and a second sweep does not carry the coil on, so make the tube thicker or the line shorter instead"),
             );
             return None;
         }
@@ -1586,7 +1586,7 @@ impl<'a> Builder<'a> {
             }
             _ => {
                 let message = if brush == Brush::Flatten {
-                    "`flatten` needs `at` (the middle of the flat area)".to_string()
+                    "`flatten` needs `at` (the middle of the flat area): it is a dab only, with no stroke".to_string()
                 } else {
                     format!("`{kind}` needs one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]` (a curved one)")
                 };

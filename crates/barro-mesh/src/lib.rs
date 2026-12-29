@@ -311,6 +311,38 @@ impl Mesh {
             .sum()
     }
 
+    /// Solid pieces of the mesh: surfaces that share no vertex with each
+    /// other and enclose a volume. A cavity inside a solid is not one.
+    pub fn solids(&self) -> usize {
+        let mut parent: Vec<u32> = (0..self.positions.len() as u32).collect();
+        fn find(parent: &mut [u32], mut i: u32) -> u32 {
+            while parent[i as usize] != i {
+                parent[i as usize] = parent[parent[i as usize] as usize];
+                i = parent[i as usize];
+            }
+            i
+        }
+        for t in self.indices.as_chunks::<3>().0 {
+            let a = find(&mut parent, t[0]);
+            for &v in &t[1..] {
+                let b = find(&mut parent, v);
+                parent[b as usize] = a;
+            }
+        }
+        let mut volumes: std::collections::HashMap<u32, f64> = std::collections::HashMap::new();
+        for t in self.indices.as_chunks::<3>().0 {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| {
+                let p = self.positions[i as usize];
+                [p[0] as f64, p[1] as f64, p[2] as f64]
+            });
+            *volumes.entry(find(&mut parent, t[0])).or_default() +=
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
+                    / 6.0;
+        }
+        volumes.values().filter(|volume| **volume > 0.0).count()
+    }
+
     /// True when the mesh is a closed, consistently oriented 2-manifold: every
     /// edge is used by exactly two triangles, once in each direction.
     pub fn is_watertight(&self) -> bool {

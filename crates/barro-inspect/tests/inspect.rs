@@ -461,3 +461,57 @@ fn the_scale_of_a_thin_part_is_the_one_of_its_true_height() {
     // Enough digits to put the piece back where it was.
     assert!((scale - 200.0 / height).abs() < 0.05, "{scale}");
 }
+
+#[test]
+fn a_fragment_the_mesh_broke_off_is_not_a_loose_piece() {
+    // A ball with a long hair whose far half is thinner than a cell of the
+    // check: the mesh loses stretches of it and keeps fragments.
+    let hair = Node::sweep(
+        vec![
+            (Vec3::new(0.0, 0.9, 0.0), 0.05),
+            (Vec3::new(0.3, 1.9, 0.0), 0.012),
+            (Vec3::new(0.35, 2.1, 0.0), 0.02),
+            (Vec3::new(0.4, 2.3, 0.0), 0.004),
+        ],
+        1,
+    );
+    let node = Node::blend(sitting_ball(), hair, 0.0);
+    let report = measure(&node, None);
+    assert!(report.pieces.len() > 1, "the mesh of the check is whole");
+    assert!(
+        report.pieces[1..].iter().all(|p| p.thin_link),
+        "{:#?}",
+        report.pieces
+    );
+    // Nothing tells the agent to move a part that is where it should be.
+    assert!(
+        !report.issues.iter().any(|i| i.contains("separate pieces")),
+        "{:#?}",
+        report.issues
+    );
+    let note = report
+        .notes
+        .iter()
+        .find(|n| n.contains("thinner than a cell"));
+    let note = note.unwrap_or_else(|| panic!("{:#?}", report.notes));
+    assert!(
+        note.contains("`arm`") && note.contains("keeps the model whole"),
+        "{note}"
+    );
+
+    // A part that is apart is still one, beside a fragment or alone.
+    let apart = Node::blend(node, ball(1.5, 0.0, 0.0, 0.3, 2), 0.0);
+    let report = measure(&apart, None);
+    let loose: Vec<_> = report.pieces.iter().filter(|p| !p.thin_link).collect();
+    assert_eq!(loose.len(), 2, "{:#?}", report.pieces);
+    assert!(
+        report.issues[0].contains("2 separate pieces") && report.issues[0].contains("`fin`"),
+        "{:#?}",
+        report.issues
+    );
+    // Also a small one a cell and a half from the model: close is not joined.
+    let bead = Node::blend(sitting_ball(), ball(1.05, 0.0, 0.0, 0.03, 2), 0.0);
+    let report = measure(&bead, None);
+    assert_eq!(report.pieces.len(), 2);
+    assert!(!report.pieces[1].thin_link && report.issues[0].contains("`fin`"));
+}

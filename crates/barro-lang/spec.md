@@ -89,7 +89,7 @@ layer(shell, at: shell.top, r: 0.3, by: 0.03)  # flat-topped band: plate, belt (
 flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)  # press a flat spot
 ```
 
-A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. `crease` sinks and `pinch` raises on their own: their `by` is positive.
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points); `flatten` is a dab only. A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. `crease` sinks and `pinch` raises on their own: their `by` is positive.
 
 A brush works on one side: add `both_sides` to repeat it on the other. On a joined model a stroke runs over every part it meets: `within: body` keeps it inside that part, so a gill stops where the fin begins.
 
@@ -135,7 +135,7 @@ sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, am
 sweep(spline[(1, 0, 0), (1, 0.5, 0.1), (1, 1, 0)], radius: 0.04, turns: 5, amplitude: 0.2)  # a spring
 ```
 
-The points, or `from`, `dir` and `len`, give the line the tube goes around. `turns` is how many times it goes around from start to end, 10 at most and not a whole number if you like; a negative number winds the other way. `amplitude` is how far from the line it goes: one value all along, or a profile like `radius[...]`. A profile that starts at 0 begins on the line, for a coil that grows out of a body; one that ends small tightens towards the tip.
+The points, or `from`, `dir` and `len`, give the line the tube goes around. `turns` is how many times it goes around from start to end, 10 at most and it need not be whole; a negative number winds the other way. `amplitude` is how far from the line it goes: one value all along, or a profile like `radius[...]`. A profile that starts at 0 begins on the line, for a coil that grows out of a body; one that ends small tightens towards the tip.
 
 The coil starts above the line, or in front of a line that starts upright. Turns stay apart while the length of the line divided by `turns` is more than twice the radius; closer ones join into one ribbed body, and a warning says so.
 
