@@ -120,6 +120,13 @@ pub enum Node {
         strands: Vec<u32>,
         part: PartId,
     },
+    /// Triangles with a thickness: every point nearer a triangle than the
+    /// radius there, which is given at each corner and goes evenly between
+    /// them. A band is rows of them. At least one.
+    Shell {
+        triangles: Vec<[(Vec3, f32); 3]>,
+        part: PartId,
+    },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
     /// hard union, and a negative one turns the fillet into the shapes, a
     /// groove between the two. `soft` says where it is; when it changes from
@@ -423,6 +430,11 @@ impl Node {
         }
     }
 
+    pub fn shell(triangles: Vec<[(Vec3, f32); 3]>, part: PartId) -> Self {
+        debug_assert!(!triangles.is_empty());
+        Node::Shell { triangles, part }
+    }
+
     pub fn blend(a: Node, b: Node, k: f32) -> Self {
         Node::Blend {
             a: Box::new(a),
@@ -570,6 +582,12 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
+            Node::Shell { triangles, .. } => triangles
+                .iter()
+                .flatten()
+                .map(|(p, r)| ball(*p, *r))
+                .reduce(|a, b| a.union(&b))
+                .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
             // The fillet of a smooth union bulges at most k/6 beyond the hard
             // union; a groove only takes off.
             Node::Blend { a, b, k, soft } => {
@@ -698,6 +716,13 @@ impl Node {
             } => Node::Sweep {
                 points: points.iter().map(|(p, r)| (flip(p), *r)).collect(),
                 strands: strands.clone(),
+                part: *part,
+            },
+            Node::Shell { triangles, part } => Node::Shell {
+                triangles: triangles
+                    .iter()
+                    .map(|corners| corners.map(|(p, r)| (flip(&p), r)))
+                    .collect(),
                 part: *part,
             },
             Node::Blend { a, b, k, soft } => Node::Blend {

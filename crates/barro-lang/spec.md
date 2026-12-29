@@ -174,7 +174,7 @@ sweep(spline[(0, 1, 0), (0.3, 0.5, 0.1), (0.2, 0, 0)], radius: 0.02, width[0.2, 
 sweep(from: (1, 1, 0), dir: down, len: 1, radius: 0.02, width: 0.2, towards: right, twist: 180)  # a ribbon that turns over
 ```
 
-`width` is at most 20 times the radius. A band lies with its width towards `towards`; one that waves `flat` waves in the plane of its width, so for a band flat on a head give `towards` along the surface.
+A band lies with its width towards `towards`; one that waves `flat` waves in the plane of its width, so for a band flat on a head give `towards` along the surface.
 
 A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
 

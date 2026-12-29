@@ -86,7 +86,7 @@ pig  = blend(body, tail, k: 0.04)
 | `vary` | `sweep`, `lock` | With `copies`: how much each copy differs from the others, 0 to 1; 0 when left out. It moves a copy within its place in the fan (up to 0.4 of a step at 1), leans it (up to 0.12 of its length each way), shortens it (up to 35%), scales its radius and width (25%), the amplitude (40%) and the turns (30%), and shifts the phase (up to half a turn). `on` is applied to each copy after that. |
 | `seed` | `sweep`, `lock` | With `copies`: a whole number from 0 to 65535 that picks the draw of `vary`; the same seed gives the same copies. 0 when left out. |
 
-| `width` | `sweep` | Makes the sweep a band, one flat body with round edges: its width from edge to edge, one value or a profile, and `radius` is then half its thickness. At most 20 times the radius; no wider than the thickness, it is the tube. It lies with its width towards `towards`, and takes the coil, `on` and `copies` as a lock does. It is built of tubes side by side, close enough that the face between two dips by a sixtieth of the radius. |
+| `width` | `sweep` | Makes the sweep a band, one flat body with round edges: its width from edge to edge, one value or a profile, and `radius` is then half its thickness. No wider than the thickness, it is the tube. It lies with its width towards `towards`, and takes the coil, `on` and `copies` as a lock does. Its face is straight across, and in three lanes that bend around the shape when it lies on one. All the copies of a band are at most 24000 triangles. |
 | `twist` | `sweep` | With `width`: degrees the band turns over about its line from start to end. |
 
 A lock, for hair, a ribbon or a tassel:

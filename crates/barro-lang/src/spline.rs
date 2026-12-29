@@ -90,23 +90,6 @@ pub struct Ribbon {
     pub band: bool,
 }
 
-/// How far apart the strands of a band are at most, in radii: the face
-/// between two of them dips by a sixtieth of the radius and turns by ten degrees.
-const BAND_STEP: f32 = 0.35;
-
-/// How many strands make a band of this width, edge to edge, and these
-/// radii, both spread along the length, a smooth body.
-pub fn band_strands(width: &[f32], radii: &[f32]) -> usize {
-    let most = (0..=64)
-        .map(|i| {
-            let t = i as f32 / 64.0;
-            let radius = radius_at(radii, t).max(1e-6);
-            (radius_at(width, t) - 2.0 * radius).max(0.0) / (BAND_STEP * radius)
-        })
-        .fold(0.0, f32::max);
-    most.ceil() as usize + 1
-}
-
 /// The spheres of one tube, in order: centre and radius.
 pub type Chain = Vec<(Vec3, f32)>;
 
@@ -129,29 +112,13 @@ pub fn ribbon(
     keep: Option<Keep>,
 ) -> (Chain, Vec<Chain>) {
     let (fine, across) = stepped(points, radii, coil);
-    let last = fine.len() - 1;
-    let heading =
-        |i: usize| (fine[(i + 1).min(last)].0 - fine[i.saturating_sub(1)].0).normalize_or_zero();
     let least = least(points, radii);
-    let strand = |share: f32| -> Vec<(Vec3, f32)> {
-        let moved: Vec<(Vec3, f32)> = fine
-            .iter()
-            .enumerate()
-            .map(|(i, (point, radius))| {
-                let t = i as f32 / last as f32;
-                let (along, angle) = (heading(i), ribbon.twist * t);
-                let side = across[i] * angle.cos() + along.cross(across[i]) * angle.sin();
-                let wide = radius_at(&ribbon.width, t).max(0.0);
-                let wide = if ribbon.band {
-                    (wide - 2.0 * radius).max(0.0)
-                } else {
-                    wide
-                };
-                let at = *point + side * (wide * share);
-                (keep.map_or(at, |keep| keep(at, *radius)), *radius)
-            })
-            .collect();
-        cones(&moved, least, MOST_STRAND)
+    let strand = |share: f32| {
+        cones(
+            &beside(&fine, &across, ribbon, keep, share),
+            least,
+            MOST_STRAND,
+        )
     };
     let strands = (0..ribbon.strands)
         .map(|i| {
@@ -164,6 +131,104 @@ pub fn ribbon(
         .collect();
     (strand(0.0), strands)
 }
+
+/// The line of a ribbon that is `share` of its width (-0.5 to 0.5) to the
+/// side of its middle, at every step of `fine`.
+fn beside(
+    fine: &[(Vec3, f32)],
+    across: &[Vec3],
+    ribbon: &Ribbon,
+    keep: Option<Keep>,
+    share: f32,
+) -> Chain {
+    let last = fine.len() - 1;
+    let heading =
+        |i: usize| (fine[(i + 1).min(last)].0 - fine[i.saturating_sub(1)].0).normalize_or_zero();
+    fine.iter()
+        .enumerate()
+        .map(|(i, (point, radius))| {
+            let t = i as f32 / last as f32;
+            let (along, angle) = (heading(i), ribbon.twist * t);
+            let side = across[i] * angle.cos() + along.cross(across[i]) * angle.sin();
+            let wide = radius_at(&ribbon.width, t).max(0.0);
+            let wide = if ribbon.band {
+                (wide - 2.0 * radius).max(0.0)
+            } else {
+                wide
+            };
+            let at = *point + side * (wide * share);
+            (keep.map_or(at, |keep| keep(at, *radius)), *radius)
+        })
+        .collect()
+}
+
+/// A triangle of a band: each corner and the radius there.
+pub type Triangle = [(Vec3, f32); 3];
+
+/// A band on the curve through `points`, as [`ribbon`] takes it: its middle,
+/// which is where it is anchored, and the triangles of its face, `lanes`
+/// side by side across it. One lane is a face that is straight across; more
+/// let it bend across, around a shape it lies on.
+pub fn band(
+    points: &[Vec3],
+    radii: &[f32],
+    coil: Option<&Coil>,
+    ribbon: &Ribbon,
+    keep: Option<Keep>,
+    lanes: usize,
+) -> (Chain, Vec<Triangle>) {
+    let (fine, across) = stepped(points, radii, coil);
+    let lines: Vec<Chain> = (0..=lanes)
+        .map(|k| beside(&fine, &across, ribbon, keep, k as f32 / lanes as f32 - 0.5))
+        .collect();
+    let middle = beside(&fine, &across, ribbon, keep, 0.0);
+    // A row of triangles ends where an edge or the middle has turned enough,
+    // or the profile has, and no row is longer than a twelfth of the band.
+    let last = fine.len() - 1;
+    let turn = |line: &Chain, i: usize| {
+        let before = (line[i].0 - line[i - 1].0).normalize_or_zero();
+        let after = (line[i + 1].0 - line[i].0).normalize_or_zero();
+        before.dot(after).clamp(-1.0, 1.0).acos()
+    };
+    let steepness = |i: usize| {
+        let step = (middle[i + 1].0 - middle[i].0).length().max(1e-12);
+        ((middle[i + 1].1 - middle[i].1) / step).atan()
+    };
+    let rows = |most_turn: f32| {
+        let mut rows = vec![0];
+        let (mut turned, mut since) = (0.0f32, 0);
+        for i in 1..last {
+            let bend = turn(&lines[0], i)
+                .max(turn(&lines[lanes], i))
+                .max(turn(&middle, i));
+            turned += bend + (steepness(i) - steepness(i - 1)).abs();
+            since += 1;
+            if turned >= most_turn || since * 12 >= last {
+                rows.push(i);
+                (turned, since) = (0.0, 0);
+            }
+        }
+        rows.push(last);
+        rows
+    };
+    let mut cuts = rows(MOST_TURN);
+    if cuts.len() > MOST_ROWS + 1 {
+        cuts = (0..=MOST_ROWS).map(|i| i * last / MOST_ROWS).collect();
+    }
+    let mut triangles = Vec::with_capacity(2 * lanes * (cuts.len() - 1));
+    for row in cuts.windows(2) {
+        for lane in lines.windows(2) {
+            let (a, b) = (lane[0][row[0]], lane[1][row[0]]);
+            let (c, d) = (lane[1][row[1]], lane[0][row[1]]);
+            triangles.push([a, b, c]);
+            triangles.push([a, c, d]);
+        }
+    }
+    (cones(&middle, least(points, radii), MOST_STRAND), triangles)
+}
+
+/// Most rows of triangles along a band.
+const MOST_ROWS: usize = 160;
 
 /// Fewest cones of the curve through `points` with the profile `radii`.
 fn least(points: &[Vec3], radii: &[f32]) -> usize {

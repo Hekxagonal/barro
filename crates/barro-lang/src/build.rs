@@ -77,8 +77,8 @@ const LOCK: &[&str] = &["strands", "width", "twist"];
 const FAN: [&str; 6] = ["copies", "around", "axis", "spread", "vary", "seed"];
 /// Most copies of one line.
 const MOST_COPIES: usize = 64;
-/// Most tubes side by side in a band, a `sweep` with a width.
-const MOST_BAND: usize = 64;
+/// Most triangles of one part: the faces of every copy of a band.
+const MOST_TRIANGLES: usize = 24_000;
 /// Most tubes of one part: the strands of every copy of a lock.
 const MOST_CHAINS: usize = 384;
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
@@ -1230,25 +1230,12 @@ impl<'a> Builder<'a> {
             }
         }
         let mut ribbon = if lock || band { Some(ribbon?) } else { None };
-        if let (Some(ribbon), Some(width), true) = (&mut ribbon, width, band) {
+        if let (Some(ribbon), true) = (&mut ribbon, band) {
             ribbon.band = true;
-            ribbon.strands = spline::band_strands(&ribbon.width, &radii);
-            if ribbon.strands > MOST_BAND {
-                let thin = radii.iter().copied().fold(f32::MAX, f32::min);
-                self.error(
-                    def,
-                    &width.span,
-                    Diagnostic::error(format!(
-                        "this band is too wide for how thin it is: it would take {} tubes side by side, and a band has {MOST_BAND}",
-                        ribbon.strands
-                    ))
-                    .help(format!(
-                        "`radius` is half its thickness, {thin} at its thinnest: keep `width` under 20 times the radius, or use a `lock`, whose strands leave grooves"
-                    )),
-                );
-                return None;
-            }
+            ribbon.strands = 1;
         }
+        // A band that lies on a shape bends across to follow it.
+        let lanes = if lying.is_some() { 3 } else { 1 };
         let radii = match &ribbon {
             Some(ribbon) if radii.is_empty() => {
                 // A little more than half the way to the next strand, so that
@@ -1264,30 +1251,15 @@ impl<'a> Builder<'a> {
                 self.error(
                     def,
                     &copies.span,
-                    Diagnostic::error(if band {
-                        format!(
-                            "{} copies of this band are {} tubes side by side, {each} in each, and one part takes {MOST_CHAINS}",
-                            fan.count,
-                            fan.count * each
-                        )
-                    } else {
-                        format!(
-                            "{} copies of {each} strands are {} strands, and one part takes {MOST_CHAINS}",
-                            fan.count,
-                            fan.count * each
-                        )
-                    })
-                    .help(if band {
-                        format!(
-                            "at most {} copies of this band, or more of one that is narrower or thicker",
-                            MOST_CHAINS / each
-                        )
-                    } else {
-                        format!(
-                            "at most {} copies of this lock, or fewer and thicker strands in each",
-                            MOST_CHAINS / each
-                        )
-                    }),
+                    Diagnostic::error(format!(
+                        "{} copies of {each} strands are {} strands, and one part takes {MOST_CHAINS}",
+                        fan.count,
+                        fan.count * each
+                    ))
+                    .help(format!(
+                        "at most {} copies of this lock, or fewer and thicker strands in each",
+                        MOST_CHAINS / each
+                    )),
                 );
                 return None;
             }
@@ -1295,10 +1267,17 @@ impl<'a> Builder<'a> {
                         radii: &[f32],
                         coil: Option<&spline::Coil>,
                         ribbon: Option<&spline::Ribbon>| match ribbon {
-                Some(ribbon) => spline::ribbon(points, radii, coil, ribbon, keep),
+                Some(ribbon) if ribbon.band => {
+                    let (middle, face) = spline::band(points, radii, coil, ribbon, keep, lanes);
+                    (middle, Vec::new(), face)
+                }
+                Some(ribbon) => {
+                    let (middle, strands) = spline::ribbon(points, radii, coil, ribbon, keep);
+                    (middle, strands, Vec::new())
+                }
                 None => {
                     let chain = spline::wound(points, radii, coil, keep);
-                    (chain.clone(), vec![chain])
+                    (chain.clone(), vec![chain], Vec::new())
                 }
             };
             // The side a coil starts on, or the strands lie towards, turns
@@ -1328,7 +1307,7 @@ impl<'a> Builder<'a> {
             );
             let wound = coil.is_some() || ribbon.is_some();
             // It is anchored along the line as it is written.
-            let (middle, _) = make(&points, &radii, coil.as_ref(), ribbon.as_ref());
+            let (middle, _, _) = make(&points, &radii, coil.as_ref(), ribbon.as_ref());
             let whole = fan.spread.abs() >= std::f32::consts::TAU - 1e-4;
             let step = if whole {
                 fan.spread / fan.count as f32
@@ -1336,6 +1315,7 @@ impl<'a> Builder<'a> {
                 fan.spread / (fan.count - 1) as f32
             };
             let mut chains = Vec::with_capacity(fan.count * each);
+            let mut face = Vec::new();
             for i in 0..fan.count {
                 let roll = |channel: u32| fan.vary * chance(fan.seed, i as u32, channel);
                 // A whole turn starts on the line; a fan has it in its middle.
@@ -1378,10 +1358,43 @@ impl<'a> Builder<'a> {
                     towards: Some(turn(side)),
                     phase: carrier.phase + std::f32::consts::PI * roll(8),
                 });
-                chains.extend(make(&line, &radii, coil.as_ref(), ribbon.as_ref()).1);
+                let (_, strands, triangles) = make(&line, &radii, coil.as_ref(), ribbon.as_ref());
+                chains.extend(strands);
+                face.extend(triangles);
+            }
+            if face.len() > MOST_TRIANGLES {
+                self.error(
+                    def,
+                    &copies.span,
+                    Diagnostic::error(format!(
+                        "{} copies of this band are {} triangles, and one part takes {MOST_TRIANGLES}",
+                        fan.count,
+                        face.len()
+                    ))
+                    .help(format!(
+                        "about {} copies of it fit; a band that waves or turns less, or does not lie on a shape, takes fewer triangles",
+                        fan.count * MOST_TRIANGLES / face.len()
+                    )),
+                );
+                return None;
+            }
+            if band {
+                let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
+                let node = Node::shell(face, part);
+                let mut frame = Frame::of_chain(&node, all);
+                frame.axis = Some(Arc::new(middle));
+                return Some(Shape { node, frame });
             }
             let all: Vec<(Vec3, f32)> = chains.iter().flatten().copied().collect();
             let node = Node::strands(chains, part);
+            let mut frame = Frame::of_chain(&node, all);
+            frame.axis = Some(Arc::new(middle));
+            return Some(Shape { node, frame });
+        }
+        if let Some(ribbon) = ribbon.as_ref().filter(|ribbon| ribbon.band) {
+            let (middle, face) = spline::band(&points, &radii, coil.as_ref(), ribbon, keep, lanes);
+            let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
+            let node = Node::shell(face, part);
             let mut frame = Frame::of_chain(&node, all);
             frame.axis = Some(Arc::new(middle));
             return Some(Shape { node, frame });

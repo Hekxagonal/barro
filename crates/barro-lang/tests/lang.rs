@@ -934,12 +934,24 @@ fn a_sweep_with_a_width_is_a_flat_band() {
         format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
     };
     let down = "b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.01";
-    assert!(message(&format!("{down}, width: 0.5)")).contains("too wide for how thin"));
+    // However wide for its thickness, it is one shell of triangles: two
+    // for a straight band, more where it turns.
+    let wide = model(&format!("{down}, width: 3, towards: right)"));
+    let Some(barro_sdf::Node::Shell { triangles, .. }) = &wide.nodes[0] else {
+        panic!("a band is a shell");
+    };
+    assert!(triangles.len() <= 24, "{}", triangles.len());
+    let Some(barro_sdf::Node::Shell { triangles, .. }) =
+        &model(&format!("{down}, width: 0.2, towards: right, twist: 360)")).nodes[0]
+    else {
+        panic!("a band is a shell");
+    };
+    assert!(triangles.len() > 60, "{}", triangles.len());
     assert!(message(&format!("{down}, twist: 90)")).contains("has no `width`"));
     assert!(message(&format!("{down}, width: 0.1, strands: 3)")).contains("strands"));
     assert!(message(&format!("{down}, width: -1)")).contains("`width`"));
     assert!(message(&format!(
-        "{down}, width: 0.2, copies: 40, around: (1, 0, 0))"
+        "ball = sphere(at: (0, 0, 0), r: 0.5)\n{down}, width: 0.2, turns: 9, amplitude: 0.3, on: ball, copies: 64, around: (1, 0, 0))"
     ))
     .contains("copies of this band"));
 }

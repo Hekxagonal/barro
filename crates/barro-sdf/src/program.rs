@@ -100,6 +100,73 @@ impl Cone {
     }
 }
 
+/// A triangle with a radius at each corner: the piece of a shell.
+#[derive(Clone, Copy, Debug)]
+struct Tri {
+    corners: [Vec3A; 3],
+    radii: [f32; 3],
+}
+
+impl Tri {
+    /// Each corner and its radius.
+    fn numbers(&self) -> [f32; 12] {
+        let mut out = [0.0; 12];
+        for i in 0..3 {
+            out[4 * i..4 * i + 3].copy_from_slice(&self.corners[i].to_array());
+            out[4 * i + 3] = self.radii[i];
+        }
+        out
+    }
+
+    /// How far `p` is from the nearest point of the triangle, less the
+    /// radius there. A triangle with no area is the tube along its edges.
+    #[inline]
+    fn distance(&self, p: Vec3A) -> f32 {
+        let [a, b, c] = self.corners;
+        let [ra, rb, rc] = self.radii;
+        let (ab, ac, ap) = (b - a, c - a, p - a);
+        let n = ab.cross(ac);
+        let n2 = n.length_squared();
+        if n2 > 1e-14 {
+            // Over the face, the nearest point is straight below.
+            let wc = ab.cross(ap).dot(n) / n2;
+            let wb = ap.cross(ac).dot(n) / n2;
+            if wb >= 0.0 && wc >= 0.0 && wb + wc <= 1.0 {
+                let radius = ra + (rb - ra) * wb + (rc - ra) * wc;
+                return ap.dot(n).abs() / n2.sqrt() - radius;
+            }
+        }
+        // Beside it, on the nearest of its edges: the square of the distance
+        // and the radius at the nearest point of each.
+        let edge = |a: Vec3A, b: Vec3A, ra: f32, rb: f32| {
+            let along = b - a;
+            let len2 = along.length_squared();
+            let t = if len2 > 1e-12 {
+                ((p - a).dot(along) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            ((p - (a + along * t)).length_squared(), ra + (rb - ra) * t)
+        };
+        let mut near = edge(a, b, ra, rb);
+        for other in [edge(b, c, rb, rc), edge(c, a, rc, ra)] {
+            if other.0 < near.0 {
+                near = other;
+            }
+        }
+        near.0.sqrt() - near.1
+    }
+
+    fn around(&self) -> (Vec3A, Vec3A) {
+        let ball = |i: usize| {
+            let r = Vec3A::splat(self.radii[i]);
+            (self.corners[i] - r, self.corners[i] + r)
+        };
+        let (a, b, c) = (ball(0), ball(1), ball(2));
+        (a.0.min(b.0).min(c.0), a.1.max(b.1).max(c.1))
+    }
+}
+
 /// One straight piece of the stroke of a brush.
 #[derive(Clone, Copy, Debug)]
 struct Segment {
@@ -134,6 +201,16 @@ enum Op {
         max: Vec3A,
         /// Where its boxes start in the program: one for every [`GROUP`]
         /// cones, in their order.
+        boxes: u32,
+        part: PartId,
+    },
+    /// Union of `count` triangles of the program, starting at `first`, with
+    /// a box for every [`GROUP`] of them as a sweep has.
+    Shell {
+        first: u32,
+        count: u32,
+        min: Vec3A,
+        max: Vec3A,
         boxes: u32,
         part: PartId,
     },
@@ -223,6 +300,8 @@ pub struct Sample {
 pub struct Program {
     ops: Vec<Op>,
     cones: Vec<Cone>,
+    /// The triangles of the shells.
+    tris: Vec<Tri>,
     /// The box around each group of cones of a sweep.
     boxes: Vec<(Vec3A, Vec3A)>,
     segments: Vec<Segment>,
@@ -247,6 +326,7 @@ impl Program {
         let mut program = Program {
             ops: Vec::new(),
             cones: Vec::new(),
+            tris: Vec::new(),
             boxes: Vec::new(),
             segments: Vec::new(),
             pins: Vec::new(),
@@ -288,7 +368,8 @@ impl Program {
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
-    /// | 20 | grab (19 is free) | radius, `by` | origin | side | axis |
+    /// | 19 | shell | first triangle, count | box min | box max | |
+    /// | 20 | grab | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
@@ -329,6 +410,21 @@ impl Program {
                     ..
                 } => {
                     (r[0], r[1], r[2], r[3]) = (4.0, part as f32, first as f32, count as f32);
+                    v3(&mut r, 4, min);
+                    v3(&mut r, 8, max);
+                }
+                Op::Shell {
+                    first,
+                    count,
+                    min,
+                    max,
+                    part,
+                    ..
+                } => {
+                    // The triangles go last in the list, after the pins.
+                    let first =
+                        (self.cones.len() + self.segments.len() + self.pins.len()) as u32 + first;
+                    (r[0], r[1], r[2], r[3]) = (19.0, part as f32, first as f32, count as f32);
                     v3(&mut r, 4, min);
                     v3(&mut r, 8, max);
                 }
@@ -436,6 +532,7 @@ impl Program {
                 .flat_map(Cone::numbers)
                 .chain(segments)
                 .chain(pins)
+                .chain(self.tris.iter().flat_map(Tri::numbers))
                 .collect(),
         }
     }
@@ -597,8 +694,49 @@ impl Program {
                             if outside > 0.0 && outside >= nearest {
                                 continue;
                             }
+                            // Farther than matters, its box will do.
+                            if outside > far {
+                                nearest = nearest.min(outside);
+                                continue;
+                            }
                             for cone in group {
                                 nearest = nearest.min(cone.distance(p));
+                            }
+                        }
+                        nearest
+                    };
+                    stack[top] = (distance, leaf(part));
+                    top += 1;
+                }
+                Op::Shell {
+                    first,
+                    count,
+                    min,
+                    max,
+                    boxes,
+                    part,
+                } => {
+                    // As a sweep: the box when far, and a group of triangles
+                    // only when its box is nearer than the nearest so far.
+                    let outside = (min - p).max(p - max).max(Vec3A::ZERO).length();
+                    let distance = if outside > far {
+                        outside
+                    } else {
+                        let tris = &self.tris[first as usize..(first + count) as usize];
+                        let boxes = &self.boxes[boxes as usize..];
+                        let mut nearest = f32::MAX;
+                        for (group, (min, max)) in tris.chunks(GROUP).zip(boxes) {
+                            let outside = (*min - p).max(p - *max).max(Vec3A::ZERO).length();
+                            if outside > 0.0 && outside >= nearest {
+                                continue;
+                            }
+                            // Farther than matters, its box will do.
+                            if outside > far {
+                                nearest = nearest.min(outside);
+                                continue;
+                            }
+                            for tri in group {
+                                nearest = nearest.min(tri.distance(p));
                             }
                         }
                         nearest
@@ -849,6 +987,30 @@ impl Program {
                     part: *part,
                 });
             }
+            Node::Shell { triangles, part } => {
+                let first = self.tris.len() as u32;
+                self.tris.extend(triangles.iter().map(|corners| Tri {
+                    corners: corners.map(|(p, _)| Vec3A::from(p)),
+                    radii: corners.map(|(_, r)| r),
+                }));
+                let bounds = node.bounds();
+                let boxes = self.boxes.len() as u32;
+                for group in self.tris[first as usize..].chunks(GROUP) {
+                    let all = group.iter().map(Tri::around);
+                    self.boxes.push(
+                        all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                            .expect("a group has a triangle"),
+                    );
+                }
+                self.ops.push(Op::Shell {
+                    first,
+                    boxes,
+                    count: self.tris.len() as u32 - first,
+                    min: bounds.min.into(),
+                    max: bounds.max.into(),
+                    part: *part,
+                });
+            }
             Node::Blend { a, b, k, soft } => {
                 // Emitting the deeper side first keeps the stack shallow (a
                 // chain of any length needs two slots).
@@ -994,6 +1156,19 @@ impl Program {
 fn stretch(node: &Node) -> f32 {
     match node {
         Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } => 1.0,
+        // The radius of a shell changes from corner to corner, and the field
+        // with it: by as much as its steepest edge.
+        Node::Shell { triangles, .. } => {
+            let steepest = triangles
+                .iter()
+                .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                .filter_map(|(a, b)| {
+                    let len = (b.0 - a.0).length();
+                    (len > 1e-6).then(|| (b.1 - a.1).abs() / len)
+                })
+                .fold(0.0, f32::max);
+            1.0 + steepest.min(4.0)
+        }
         // An estimate that can be this much over the distance.
         Node::Ellipsoid { .. } => 1.0 / 0.7,
         Node::Blend { a, b, k, soft } => {
