@@ -27,7 +27,7 @@ Model a **cartoon** unless the person asks for something realistic: a big head, 
 
 1. **Decide the pose and the size first.** Which way does it face (+Z is the front)? What sits on the bed (the lowest part, cut by `flat_base`)? Pick the total height in your own units (2 or 3 is comfortable) and derive everything from the tables below.
 2. **Main masses only.** Three to six parts: torso, head, limbs as plain `sweep`s or `ellipsoid`s, joined by `blend`. No face, no fingers. `eval` it.
-3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now. Detail never rescues a bad silhouette.
+3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now: a limb that is too short or too long with `stretch`, a mass that should stick out or hang with `grab` (see the recipes). Detail never rescues a bad silhouette.
 4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one, or a `blend` with `at:` and `r:` that is soft in one place. One that should flow above and fold below needs `k[...]`. A warning that the fillet is too wide means the parts have lost their shape: lower `k`. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
@@ -115,6 +115,29 @@ puff   = ellipsoid(at: head.local(0.2, -0.38, 0.86), size[0.075, 0.06, 0.06])
 nose   = sphere(at: head.surface(0, -0.2, 1), r: 0.03)
 eye    = ellipsoid(at: head.surface(0.45, 0.15, 1), size[0.04, 0.06, 0.03])
 rabbit = blend(head, mirror_x(ear), k: 0.04) |> blend(mirror_x(puff), k: 0.03) |> blend(nose, k: 0.008) |> blend(mirror_x(eye), k: 0.006)
+```
+
+A shell with plates. Each plate is a `layer`, a raised patch with a flat top, not grooves drawn around it; `within: shell` stops a plate where the head or a leg begins. A belt, a cuff or the segments of a belly are the same brush along a stroke (`from:`, `to:` or `spline[...]`):
+
+```
+shell  = ellipsoid(at: (0, 0.45, 0), size[0.6, 0.4, 0.7])
+head   = sphere(at: shell.local(0, -0.1, 1.2), r: 0.22)
+turtle = blend(shell, head, k: 0.08)
+crown  = layer(turtle, at: shell.top, r: 0.26, by: 0.035, within: shell)
+plate  = layer(crown, at: shell.surface(0, 0.6, 0.75), r: 0.21, by: 0.03, within: shell)
+sides  = layer(plate, at: shell.surface(0.75, 0.6, 0.25), r: 0.21, by: 0.03, both_sides, within: shell)
+plated = layer(sides, at: shell.surface(0.65, 0.6, -0.55), r: 0.21, by: 0.03, both_sides, within: shell)
+```
+
+A proportion that the views show to be off is fixed in place, without working out new coordinates: `stretch` makes a limb longer or shorter and what sits at its end follows; `grab` pulls a region of the joined model, as a thumb would in clay:
+
+```
+body   = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.42, 0.6])
+neck   = stretch(sweep(from: body.local(0, 0.5, 0.7), dir: up, len: 0.4, radius[0.17, 0.13]), by: 1.5)
+head   = sphere(at: neck.end + up * 0.12, r: 0.28)
+joined = blend(body, neck, head, k: 0.1)
+snout  = grab(joined, at: head.front, r: 0.24, by: front * 0.09)
+figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)
 ```
 
 A mushroom. The stem widens into a foot, the cap is hollowed from below with `carve`, and the spots are balls set a third of their radius into the cap with the fourth number of `surface`, of two or three sizes, all around. Join the stem with a plain `blend`: `inward` cuts a groove where the stem should flow into the cap:

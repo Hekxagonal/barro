@@ -195,7 +195,7 @@ Started on 2026-12-26, from the brushes and modifiers of Blender (its official M
 - **`guide`, a seventh tool** (2026-12-27): the server's instructions and the description of `eval` were both at the 4096 characters the client keeps, so no operation could be added. Now the description of `eval` has only the core of the reference (shapes, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow`, anchors, scene, example: about 3350 characters) and the instructions list four groups, one line each (about 2560 in all): `junctions` (`at` and `r`, `k[...]`, `inward`), `deformations`, `brushes` and `relief`. `guide(topic)` returns the section of `spec.md` of that group, whole; the answer of a tool is not cut. `spec.md` is still the one source, and `barro spec` prints all of it.
 - So that an agent that never calls `guide` does not stop sculpting: the line of each group names its operations and what they are for; step 3 of the instructions asks to read a group before its first operation; an error on a line that uses a group not read yet ends with `guide(topic: "...")`; and once in a session, an `eval` that leaves one joined model of 8 shapes or more with no sculpting says that the surface is sculpted and points to the brushes. The session keeps which groups were read.
 - `barro eval-report` has two new columns: `guides` (groups read) and `sculpted` (sculpting operations in the scene left). `eval/run.py` allows the new tool.
-- Counted in a round on 2026-12-28, under "The round with `guide`" below; the shape was not graded. A round with an older engine needs a `--skill` file that carries the texts of the groups.
+- Counted in a round on 2026-12-28, under "The round with `guide` and the examples" below. A round with an older engine needs a `--skill` file that carries the texts of the groups.
 - Each `grab` is one of the eight deformations a part may have inside each other. Several in one instruction would lift that; not done.
 - To fit the two in the instructions of the server, the one-line examples of `pinch`, `twist`, `stretch` and `layer` were shortened and one clause of the intro, which the answer of `eval` already says, was removed.
 - The shader of the exact surface stopped building on an Intel GPU (Direct3D answered `DEVICE_REMOVED` when the pipeline was made, and the viewer fell back to the mesh without a word on the page). Every call of `map` is a copy of the whole field in the compiled shader, and there were 15. Now there are 6: the normal and the curvature sample in a loop, and colour and curvature share one sample. The pipeline is made in about 1 s where it took 7 to 9. Keep the calls of `map` few; a new one is a reason to test on an integrated GPU.
@@ -594,23 +594,23 @@ A fresh session of Fable 5.2 graded the same three sheets with the same scale, w
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
 
-#### The round with `guide`
+#### The round with `guide` and the examples
 
-On 2026-12-28, with the engine of the working tree (`layer`, `stretch`, `grab`, `within` and `guide`), requests 1, 2, 3 and 6 of `eval/requests-cartoon-2.txt`, `--skill` and `--model claude-sonnet-5-6`. The pair is the same four sessions of `s56-sonnet`. A first try, `guide-sonnet`, ran with `--model sonnet`, which is Sonnet 5.5 on this machine: it is not part of the pair (10 of 12 scripts, 3.0 evals a session, 0.38 USD in all).
+A first round on 2026-12-28 (`guide-sonnet56`, deleted) had `guide` read in three of four sessions and none of `layer`, `stretch`, `grab` or `within` used: the turtle read `brushes` and still drew its plates with eleven creases. The four were named in one sentence of the skill, with no scene that used them. The reference and the skill then got two scenes each: a shell with plates (`layer`, `within`) and a neck, a muzzle and a belly fixed in place (`stretch`, `grab`).
+
+The round after that, `examples-sonnet56`: the engine of the working tree, requests 1, 2, 3 and 6 of `eval/requests-cartoon-2.txt`, `--skill` and `--model claude-sonnet-5-6` (the alias `sonnet` is Sonnet 5.5 on this machine). The pair is the same four sessions of `s56-sonnet`.
 
 | Round | Scripts without error | Evals per session | Guides read | Sculpting operations left | Tokens written | USD per session |
 | --- | --- | --- | --- | --- | --- | --- |
 | `s56-sonnet`, the four | 26 of 27 | 6.8 | no such tool | 7, 2, 1, 8 | 5725 | 0.17 |
-| `guide-sonnet56` | 26 of 30 | 7.5 | 0, 1, 1, 1 | 6, 2, 1, 12 | 6928 | 0.24 |
+| `examples-sonnet56` | 24 of 25 | 6.2 | 0, 2, 2, 0 | 6, 1, 2, 6 | 7020 | 0.24 |
 
-All four exported; no folder has a line with `truncated`. The round cost 0.95 USD.
+All four exported; no folder has a line with `truncated`. The round cost 0.96 USD.
 
-- **Sculpting did not drop.** Each scene has the same operations as its pair (creases on the mouse and the turtle, `pinch` and `noise` on the monster, one `inflate` on the octopus). None of the new operations was used.
-- **Three of four sessions read one group,** and each read the one it then used: `relief`, `deformations`, `brushes`. The mouse read none and sculpted from the skill. No session read a group before its first eval of the masses except the octopus.
-- **Junctions as before:** no `k[...]` and no `inward` in either round on these requests; `at` and `r` in two scenes here and one there.
-- **Two of the four failed scripts are what the instructions used to say up front:** a negative `by` for `crease`, by a session that had not read `brushes`, and a `both_sides` on the middle line, by one that had. The other two have nothing to do with the groups (a point times a point, `to` in a `sweep`). One round of four is too few to say the rate went down.
-- `eval/run.py` now gives the skill to a session from a file: with the new paragraphs it no longer fits a command line of Windows.
-- The shape is not graded yet: the two rounds are ready for the grading page.
+- **The turtle used `layer` and `within`:** seven plates, five lines, each `within: shell`, from the scene of the skill and with no `guide` read. Its pair drew grooves.
+- **The octopus used `grab`** on the head in its first scripts, after reading `deformations`, and left it out of the scene it exported.
+- **`stretch` was not used,** and the mouse and the monster used none of the four.
+- **Graded by the owner on the page, blind, against `s56-sonnet`:** shape 5.00 and finish 5.00 for `examples-sonnet56`, 4.50 and 4.75 for `s56-sonnet`. The whole difference is the mouse of `s56-sonnet` (3 and 4: its hands melted); the other three requests got 5 and 5 on both sides, and the note on the turtle with plates was that the new tool was put to good use. With every other grade at the top, these four requests no longer tell the two rounds apart.
 
 ## Checks at the last update
 

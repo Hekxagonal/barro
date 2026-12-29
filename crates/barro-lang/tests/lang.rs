@@ -432,6 +432,15 @@ shell = ellipsoid(at: (-4, 0.6, 0), size[0.9, 0.6, 0.8])
     let m = model(block("## Brushes", 3));
     assert_eq!(m.roots, ["face"]);
     assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    // And the two scenes that show the operations an agent reaches for last.
+    for (section, nth, root) in [
+        ("## Deformations", 3, "figure"),
+        ("## Brushes", 5, "plated"),
+    ] {
+        let m = model(block(section, nth));
+        assert_eq!(m.roots, [root]);
+        assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    }
 }
 
 #[test]
@@ -445,7 +454,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
         .step_by(2)
         .filter(|block| !block.starts_with("text"))
         .collect();
-    assert_eq!(scripts.len(), 8);
+    assert_eq!(scripts.len(), 10);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");

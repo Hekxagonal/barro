@@ -65,6 +65,17 @@ The first four work along the centre line of a `sweep` or `capsule`, start to en
 
 A part takes eight of these, one inside the other, `mirror_x` included.
 
+When a view shows a proportion that is off, `stretch` and `grab` fix it without placing any part again:
+
+```
+body   = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.42, 0.6])
+neck   = stretch(sweep(from: body.local(0, 0.5, 0.7), dir: up, len: 0.4, radius[0.17, 0.13]), by: 1.5)    # too short: longer
+head   = sphere(at: neck.end + up * 0.12, r: 0.28)    # sits at the end of the longer neck
+joined = blend(body, neck, head, k: 0.1)
+snout  = grab(joined, at: head.front, r: 0.24, by: front * 0.09)    # the face out into a muzzle
+figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)    # a belly that hangs
+```
+
 ## Brushes
 
 `inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part.
@@ -90,6 +101,18 @@ head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
 cheeks = inflate(head, at: head.local(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheeks, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
 face   = crease(brow, spline[head.local(-0.3, -0.4, 0.95), head.local(0, -0.5, 0.95), head.local(0.3, -0.4, 0.95)], r: 0.06, by: 0.02)
+```
+
+What is raised with a flat top is a `layer`, one for each plate, not grooves drawn around it. A shell, with `within` so that no plate runs onto the head:
+
+```
+shell  = ellipsoid(at: (0, 0.45, 0), size[0.6, 0.4, 0.7])
+head   = sphere(at: shell.local(0, -0.1, 1.2), r: 0.22)
+turtle = blend(shell, head, k: 0.08)
+crown  = layer(turtle, at: shell.top, r: 0.26, by: 0.035, within: shell)
+plate  = layer(crown, at: shell.surface(0, 0.6, 0.75), r: 0.21, by: 0.03, within: shell)
+sides  = layer(plate, at: shell.surface(0.75, 0.6, 0.25), r: 0.21, by: 0.03, both_sides, within: shell)
+plated = layer(sides, at: shell.surface(0.65, 0.6, -0.55), r: 0.21, by: 0.03, both_sides, within: shell)
 ```
 
 ## Relief
