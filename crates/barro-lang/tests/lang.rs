@@ -597,6 +597,114 @@ fn a_lock_is_strands_side_by_side_on_one_line() {
 }
 
 #[test]
+fn a_line_lies_on_a_shape_it_is_told_to() {
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let chain = |source: &str| {
+        let m = model(source);
+        let node = m.nodes.iter().flatten().find_map(|node| match node {
+            barro_sdf::Node::Sweep { points, .. } => Some(points.clone()),
+            barro_sdf::Node::Capsule { a, b, ra, rb, .. } => Some(vec![(*a, *ra), (*b, *rb)]),
+            _ => None,
+        });
+        node.expect("a sweep")
+    };
+    // A line straight through the ball goes over it instead: no point of it
+    // is nearer the middle than the ball and half the tube, and it bulges
+    // one way only, without a kink.
+    let through = "s = sweep(spline[(-2, 0.1, 0), (2, 0.1, 0)], radius: 0.1";
+    assert_eq!(chain(&format!("{ball}{through})")).len(), 2);
+    let over = chain(&format!("{ball}{through}, on: ball)"));
+    assert!(
+        over.len() > 12,
+        "it takes cones to go round: {}",
+        over.len()
+    );
+    let nearest = over
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    // The corner where it meets the ball is cut by a cone, a hair inside.
+    assert!(nearest > 1.05 - 5e-3, "{nearest}");
+    assert!(over.iter().any(|(p, _)| p.length() < 1.05 + 2e-3));
+    assert!(over
+        .iter()
+        .all(|(p, _)| p.y >= 0.1 - 1e-4 && p.z.abs() < 1e-3));
+    assert_eq!((over[0].0.x, over[over.len() - 1].0.x), (-2.0, 2.0));
+    // `lift` is how far the centre stays out.
+    let lifted = chain(&format!("{ball}{through}, on: ball, lift: 0.3)"));
+    let nearest = lifted
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 1.3).abs() < 5e-3, "{nearest}");
+    let sunk = chain(&format!("{ball}{through}, on: ball, lift: 0)"));
+    let nearest = sunk
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 1.0).abs() < 5e-3, "{nearest}");
+    // A line that is already out is left as it was.
+    let out = "s = sweep(spline[(-2, 1.5, 0), (0, 1.6, 0), (2, 1.5, 0)], radius: 0.1";
+    assert_eq!(
+        chain(&format!("{ball}{out})")),
+        chain(&format!("{ball}{out}, on: ball)"))
+    );
+
+    // Every strand of a lock is kept out, so the lock wraps the shape, and
+    // a coil that would go into it is pressed against it.
+    for rest in [
+        "strands: 6, width: 0.6, radius: 0.03, towards: front",
+        "strands: 3, width: 0.2, radius: 0.03, turns: 3, amplitude: 0.3",
+    ] {
+        let lock =
+            format!("{ball}l = lock(spline[(-1.5, 0.2, 0), (0, 0.9, 0), (1.5, 0.2, 0)], {rest}");
+        let free = chain(&format!("{lock})"));
+        assert!(
+            free.iter().any(|(p, _)| p.length() < 0.95),
+            "{rest} goes in"
+        );
+        let held = chain(&format!("{lock}, on: ball)"));
+        assert!(
+            held.iter().all(|(p, _)| p.length() > 1.015 - 5e-3),
+            "{rest}"
+        );
+    }
+    // It lies on what the shape is by then, a joined and sculpted one too.
+    let joined = "a = sphere(at: (0, 0, 0), r: 1)\nb = sphere(at: (1.2, 0, 0), r: 0.8)\nbody = blend(a, b, k: 0.3)\n";
+    let on = program(&format!(
+        "{joined}s = sweep(spline[(-2, 0.3, 0), (3, 0.3, 0)], radius: 0.05, on: body)"
+    ));
+    let body = program(joined);
+    let m = model(&format!(
+        "{joined}s = sweep(spline[(-2, 0.3, 0), (3, 0.3, 0)], radius: 0.05, on: body)"
+    ));
+    let points = m.nodes.iter().flatten().find_map(|node| match node {
+        barro_sdf::Node::Sweep { points, .. } => Some(points.clone()),
+        _ => None,
+    });
+    for (p, _) in points.expect("a sweep") {
+        assert!(body.eval(Vec3A::from(p)) > 0.025 - 6e-3, "{p}");
+    }
+    assert!(inside(&on, 0.0, 1.03, 0.0));
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message(&format!("{through}, lift: 0.1)")).contains("this one has no `on`"));
+    assert!(
+        message(&format!("{ball}{through}, on: ball, lift: -0.1)")).contains("out of the shape")
+    );
+    assert!(message(&format!("{ball}{through}, on: 3)")).contains("expected a shape"));
+    assert!(message(&format!("{through}, on: nothing)")).contains("nothing"));
+}
+
+#[test]
 fn a_coil_says_how_to_fix() {
     let message = |source: &str| {
         let e = errors(source);

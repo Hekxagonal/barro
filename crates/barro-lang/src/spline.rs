@@ -34,8 +34,12 @@ pub const MOST_TURNS: f32 = 10.0;
 /// Samples a curve through `points` (at least two, no two in a row equal),
 /// with the radii of `radii` (at least one) spread evenly along its length.
 pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
-    wound(points, radii, None)
+    wound(points, radii, None, None)
 }
+
+/// Moves the centre of a tube, given with its radius there, to where it may
+/// be: out of a shape the tube lies on.
+pub type Keep<'a> = &'a dyn Fn(Vec3, f32) -> Vec3;
 
 /// Length of the curve through `points`.
 pub fn length(points: &[Vec3]) -> f32 {
@@ -44,15 +48,25 @@ pub fn length(points: &[Vec3]) -> f32 {
 }
 
 /// [`sample`], with the tube wound around the curve when there is a `coil`.
-pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, f32)> {
+pub fn wound(
+    points: &[Vec3],
+    radii: &[f32],
+    coil: Option<&Coil>,
+    keep: Option<Keep>,
+) -> Vec<(Vec3, f32)> {
     let spans = points.len() - 1;
     let knots = radii.len().saturating_sub(1);
     // A straight sweep with at most two radii is exactly one capsule.
-    if spans == 1 && knots <= 1 && coil.is_none() {
+    if spans == 1 && knots <= 1 && coil.is_none() && keep.is_none() {
         let last = radii[radii.len() - 1];
         return vec![(points[0], radii[0]), (points[1], last)];
     }
-    let (fine, _) = stepped(points, radii, coil);
+    let (mut fine, _) = stepped(points, radii, coil);
+    if let Some(keep) = keep {
+        for (point, radius) in &mut fine {
+            *point = keep(*point, *radius);
+        }
+    }
     let most = if coil.is_some() {
         MOST_COILED
     } else {
@@ -92,6 +106,7 @@ pub fn ribbon(
     radii: &[f32],
     coil: Option<&Coil>,
     ribbon: &Ribbon,
+    keep: Option<Keep>,
 ) -> (Chain, Vec<Chain>) {
     let (fine, across) = stepped(points, radii, coil);
     let last = fine.len() - 1;
@@ -106,10 +121,8 @@ pub fn ribbon(
                 let t = i as f32 / last as f32;
                 let (along, angle) = (heading(i), ribbon.twist * t);
                 let side = across[i] * angle.cos() + along.cross(across[i]) * angle.sin();
-                (
-                    *point + side * (radius_at(&ribbon.width, t).max(0.0) * share),
-                    *radius,
-                )
+                let at = *point + side * (radius_at(&ribbon.width, t).max(0.0) * share);
+                (keep.map_or(at, |keep| keep(at, *radius)), *radius)
             })
             .collect();
         cones(&moved, least, MOST_STRAND)

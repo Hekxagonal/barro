@@ -160,7 +160,14 @@ The line is given as for a `sweep`: `spline[...]`, or `from`, `dir` and `len`. `
 
 `turns`, `amplitude`, `flat`, `towards` and `phase` are those of a coiled `sweep` (the guide of "coils"), for the whole lock: with `flat` it waves as a ribbon in the plane of the wave and keeps its width round every bend; without, it winds as a ringlet, its strands along the line it goes around. With no `turns` the strands lie towards `towards`, or up, or front for a line that starts upright. `twist: 180` turns the ribbon over about its line from start to end.
 
-A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. Nothing keeps it off the head: give its line points on or just outside the surface, `head.surface(0.4, 0.8, 0.7) + front * 0.03`, and look from the side. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
+`on: head` lays it on a shape: wherever a strand would be in `head`, it goes out to its surface, so a few points near the head are enough and the lock wraps it; where the line is clear of the head it hangs as given. `lift` is how far the centre of a strand stays out, half its radius when left out (half sunk, so it joins the head); `lift: 0.03` clears it. A `sweep` takes `on` and `lift` too: a strap, a vein, a seam. The shape is as it is on that line of the script, joined and sculpted or not; give points near its surface, not deep in it, where the way out is not clear.
+
+```
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+lock(spline[head.top, (0.7, 0.3, 0.6), (0.75, -0.9, 0.5)], strands: 6, width[0.1, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: front, on: head)
+```
+
+A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
 
 ## Anchors
 

@@ -66,6 +66,8 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `width` | `lock` | From the first strand to the last, across the line. One value, or a profile spread evenly from start to end like `radius[...]`: no value below zero and at least one above. A small last value gathers the strands into a tip. It has to be given. |
 | `radius[...]` | `lock` | The thickness of each strand, as for a sweep. Left out, 0.6 of the distance between two strands where the lock is widest, so that neighbours touch and leave a groove. |
 | `twist` | `lock` | Degrees the ribbon turns over about its line from start to end. |
+| `on` | `sweep`, `lock` | A shape the line lies on: wherever the centre of the tube, or of a strand, would be inside it or nearer than `lift`, it is moved out to that distance, the way the shape's field grows. Where the line is clear of the shape it stays as given. The shape is what its name stands for on that line of the script. |
+| `lift` | `sweep`, `lock` | How far the centre of the tube stays out of the shape of `on`, zero or more. Left out, half the radius there, so the tube is half sunk and joins the shape. It needs `on`. |
 
 `lock` takes its line as a `sweep` does, and `turns`, `amplitude`, `flat`, `towards` and `phase` with the same meaning, for the whole lock: a flat wave is a ribbon in the plane of the wave, a coil is a ringlet with its strands along the line it goes around, and with no `turns` the strands lie towards `towards`. It is one part, anchored along its middle.
 

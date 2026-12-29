@@ -1060,6 +1060,7 @@ impl<'a> Builder<'a> {
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
         let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
         let (towards, phase) = (args.take("towards"), args.take("phase"));
+        let (on, lift) = (args.take("on"), args.take("lift"));
         let flat = args.take_word(FLAT).then_some(&function.span);
         // The strands of a lock are as thick as their spacing when no radius
         // is given.
@@ -1086,6 +1087,8 @@ impl<'a> Builder<'a> {
                 "amplitude",
                 "towards",
                 "phase",
+                "on",
+                "lift",
             ]
             .iter()
             .chain(if lock { LOCK } else { &[] })
@@ -1172,7 +1175,25 @@ impl<'a> Builder<'a> {
                 return None;
             }
         };
-        let (radii, coil) = (radii?, coil?);
+        let lying = self.lying(on, lift, def);
+        let (radii, coil, lying) = (radii?, coil?, lying?);
+        // The line is kept out of the shape it lies on: a point that is in
+        // it, or nearer than asked, goes out along the way the field grows.
+        let keep = lying.as_ref().map(|(field, lift, fine)| {
+            move |at: Vec3, radius: f32| -> Vec3 {
+                let want = lift.unwrap_or(0.5 * radius);
+                let mut p = Vec3A::from(at);
+                for _ in 0..16 {
+                    let away = field.eval(p);
+                    if away >= want - 0.02 * fine {
+                        break;
+                    }
+                    p += field.normal(p, *fine) * (want - away);
+                }
+                p.into()
+            }
+        });
+        let keep: Option<spline::Keep> = keep.as_ref().map(|keep| keep as spline::Keep);
         if let (Some(side), Some(towards)) = (coil.as_ref().and_then(|c| c.towards), towards) {
             if !spline::crosses(&points, side) {
                 self.error(
@@ -1194,7 +1215,7 @@ impl<'a> Builder<'a> {
             } else {
                 radii
             };
-            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), &ribbon);
+            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), &ribbon, keep);
             let all: Vec<(Vec3, f32)> = strands.iter().flatten().copied().collect();
             let node = Node::strands(strands, part);
             let mut frame = Frame::of_chain(&node, all);
@@ -1223,7 +1244,7 @@ impl<'a> Builder<'a> {
                 );
             }
         }
-        let chain = spline::wound(&points, &radii, coil.as_ref());
+        let chain = spline::wound(&points, &radii, coil.as_ref(), keep);
         let node = Node::sweep(chain.clone(), part);
         let frame = Frame::of_chain(&node, chain);
         Some(Shape { node, frame })
@@ -1338,6 +1359,51 @@ impl<'a> Builder<'a> {
             towards,
             phase: phase.to_radians(),
         }))
+    }
+
+    /// `on` and `lift` of a `sweep` or a `lock`: the shape it lies on, as its
+    /// field, how far from it the centre of the tube stays (half the radius
+    /// when `None`) and a length that is small beside the shape. The outer
+    /// `None` is an error; the inner one is a line that lies on nothing.
+    #[allow(clippy::type_complexity)]
+    fn lying(
+        &mut self,
+        on: Option<&'a Spanned<Expr>>,
+        lift: Option<&'a Spanned<Expr>>,
+        def: usize,
+    ) -> Option<Option<(Program, Option<f32>, f32)>> {
+        let Some(on) = on else {
+            if let Some(lift) = lift {
+                self.error(
+                    def,
+                    &lift.span,
+                    Diagnostic::error("`lift` is how far the line stays from the shape it lies on, and this one has no `on`")
+                        .help("name the shape, as in `on: head, lift: 0.02`, or leave `lift` out"),
+                );
+                return None;
+            }
+            return Some(None);
+        };
+        let shape = self.shape(on, def);
+        let lift = match lift {
+            Some(value) => match self.number(value, def) {
+                Some(lift) if lift < 0.0 => {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!("`lift` is a distance out of the shape, got {lift}"))
+                            .help("`lift: 0` keeps the centre of the tube on the surface, so half of it is sunk; left out, it is half the radius"),
+                    );
+                    None
+                }
+                other => other.map(Some),
+            },
+            None => Some(None),
+        };
+        let (shape, lift) = (shape?, lift?);
+        let bounds = shape.node.bounds();
+        let fine = 1e-3 * (bounds.max - bounds.min).length().max(1e-3);
+        Some(Some((Program::compile(&shape.node), lift, fine)))
     }
 
     /// `strands`, `width` and `twist` of a `lock`: its strands side by side.
