@@ -55,6 +55,16 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. A sweep draws a smooth curve through its values that never passes them and keeps its slope up to each end, so a small last value gives a tip that narrows to a point. `radius: 0.2` or `r: 0.2` is one thickness all along. |
 | `spline[...]` | `sweep` | The points the tube passes through, as a smooth curve. |
 | `from`, `dir`, `len` | `sweep` | A straight tube instead of a curve: where it starts, which way it goes and how long it is. |
+| `turns` | `sweep` | Winds the tube around its line instead of laying it on it: how many times it goes around from start to end. From -10 to 10, not zero, and it need not be whole; a negative number winds the other way. Always with `amplitude`. The coil starts above the line, or in front of a line that starts upright. Turns closer than the tube is thick (the length of the line divided by `turns`, under twice the radius) join into one ribbed body, with a warning. |
+| `amplitude` | `sweep` | How far from its line a coiled tube goes. `amplitude: 0.1` is one distance all along; `amplitude[0, 0.1, 0.04]` is a profile spread evenly from start to end, like `radius[...]`: no value below zero and at least one above. A first value of 0 starts the coil on the line. |
+
+A coiled sweep, for a curly tail, a spring or a spiral horn. Its `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around:
+
+```barro
+body = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.38, 0.55])
+tail = sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])
+pig  = blend(body, tail, k: 0.04)
+```
 
 ## Junctions
 

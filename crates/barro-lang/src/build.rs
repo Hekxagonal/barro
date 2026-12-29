@@ -1046,9 +1046,24 @@ impl<'a> Builder<'a> {
         let function = args.function;
         let spline = args.take("spline");
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
+        let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
         let radii = self.radii(args, EXAMPLE, def);
         self.no_positional(args, EXAMPLE, def);
-        self.finish(args, &["spline", "from", "dir", "len", "radius", "r"], def);
+        self.finish(
+            args,
+            &[
+                "spline",
+                "from",
+                "dir",
+                "len",
+                "radius",
+                "r",
+                "turns",
+                "amplitude",
+            ],
+            def,
+        );
+        let coil = self.coil(turns, amplitude, def);
 
         let points = match (spline, from, dir, len) {
             (Some(spline), None, None, None) => {
@@ -1121,10 +1136,96 @@ impl<'a> Builder<'a> {
                 return None;
             }
         };
-        let chain = spline::sample(&points, &radii?);
+        let (radii, coil) = (radii?, coil?);
+        if let (Some(coil), Some(turns)) = (&coil, turns) {
+            // Turns closer than the tube is thick are one ribbed body.
+            let thick = 2.0 * radii.iter().copied().fold(0.0, f32::max);
+            let length = spline::length(&points);
+            if length / coil.turns.abs() < thick {
+                self.warn(
+                    def,
+                    &turns.span,
+                    Diagnostic::warning(format!(
+                        "the turns are {:.3} apart and the tube is {:.3} thick, so they join into one ribbed body",
+                        length / coil.turns.abs(),
+                        thick
+                    ))
+                    .help(format!(
+                        "for turns that stay apart, use fewer than {:.1} turns or a radius under {:.3}",
+                        length / thick,
+                        0.5 * length / coil.turns.abs()
+                    )),
+                );
+            }
+        }
+        let chain = spline::wound(&points, &radii, coil.as_ref());
         let node = Node::sweep(chain.clone(), part);
         let frame = Frame::of_chain(&node, chain);
         Some(Shape { node, frame })
+    }
+
+    /// `turns` and `amplitude` of a `sweep`: the tube wound around its curve.
+    /// The outer `None` is an error; the inner one is a plain sweep.
+    fn coil(
+        &mut self,
+        turns: Option<&'a Spanned<Expr>>,
+        amplitude: Option<&'a Spanned<Expr>>,
+        def: usize,
+    ) -> Option<Option<spline::Coil>> {
+        const EXAMPLE: &str =
+            "sweep(from: (0, 0, 0), dir: back, len: 0.6, radius[0.05, 0.02], turns: 2.5, amplitude: 0.1)";
+        let (turns, amplitude) = match (turns, amplitude) {
+            (None, None) => return Some(None),
+            (Some(turns), Some(amplitude)) => (turns, amplitude),
+            (Some(alone), None) | (None, Some(alone)) => {
+                self.error(
+                    def,
+                    &alone.span,
+                    Diagnostic::error(
+                        "a coiled `sweep` needs both `turns` and `amplitude`: how many times it goes around its curve and how far from it",
+                    )
+                    .help(format!("example: {EXAMPLE}")),
+                );
+                return None;
+            }
+        };
+        let count = self.number(turns, def);
+        let items: Vec<&'a Spanned<Expr>> = match &amplitude.node {
+            Expr::List(items) => items.iter().collect(),
+            _ => vec![amplitude],
+        };
+        let far: Vec<Option<f32>> = items.iter().map(|item| self.number(item, def)).collect();
+        let far = far.into_iter().collect::<Option<Vec<f32>>>();
+        let (count, far) = (count?, far?);
+        if count == 0.0 || count.abs() > spline::MOST_TURNS {
+            self.error(
+                def,
+                &turns.span,
+                Diagnostic::error(format!(
+                    "`turns` is from {} to {} and not zero, got {}",
+                    -spline::MOST_TURNS,
+                    spline::MOST_TURNS,
+                    count
+                ))
+                .help("a negative number winds the other way; for more turns, make two sweeps, the second from the `.end` of the first"),
+            );
+            return None;
+        }
+        if far.iter().any(|a| *a < 0.0) || !far.iter().any(|a| *a > 0.0) {
+            self.error(
+                def,
+                &amplitude.span,
+                Diagnostic::error(
+                    "`amplitude` is how far the tube goes from its curve: no value below zero and at least one above",
+                )
+                .help("one value all along, `amplitude: 0.1`, or a profile like the radius, `amplitude[0, 0.1, 0.04]`"),
+            );
+            return None;
+        }
+        Some(Some(spline::Coil {
+            turns: count,
+            amplitude: far,
+        }))
     }
 
     /// `twist`, `bend` and `taper`: the shape deformed along an axis.

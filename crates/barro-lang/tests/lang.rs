@@ -300,6 +300,138 @@ fn sweep_follows_its_spline_and_profile() {
 }
 
 #[test]
+fn a_sweep_winds_around_its_line() {
+    // A spring around the Y axis: one turn for each 0.25 of height, starting
+    // above the line, which for an upright line is in front of it.
+    let spring =
+        "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.04, turns: 4, amplitude: 0.2)";
+    let p = program(spring);
+    assert!(!inside(&p, 0.0, 0.5, 0.0), "the line itself is empty");
+    for turn in 0..=4 {
+        let y = 0.25 * turn as f32;
+        assert!(inside(&p, 0.0, y, 0.2), "turn {turn} passes in front");
+        if turn < 4 {
+            assert!(
+                inside(&p, 0.0, y + 0.125, -0.2),
+                "and half a turn on, behind"
+            );
+            assert!(
+                !inside(&p, 0.0, y + 0.125, 0.2),
+                "with nothing between two turns"
+            );
+        }
+    }
+    // Right-handed about the way it goes; a negative number is the other hand.
+    assert!(inside(&p, 0.2, 0.0625, 0.0) && !inside(&p, -0.2, 0.0625, 0.0));
+    let other = program(&spring.replace("turns: 4", "turns: -4"));
+    assert!(inside(&other, -0.2, 0.0625, 0.0) && !inside(&other, 0.2, 0.0625, 0.0));
+    // The tube is as thick as asked all the way: the coil is not flattened.
+    for i in 0..=64 {
+        let angle = std::f32::consts::TAU * 4.0 * i as f32 / 64.0;
+        let at = Vec3A::new(0.2 * angle.sin(), i as f32 / 64.0, 0.2 * angle.cos());
+        assert!((p.eval(at) + 0.04).abs() < 2e-3, "{i}: {}", p.eval(at));
+    }
+
+    // A profile that starts at zero begins on the line, and the anchors are on
+    // the tube, not on the line.
+    let at = |anchor: &str| {
+        let source = format!(
+            "tail = sweep(from: (0, 0, 0), dir: back, len: 1, radius: 0.03, turns: 1.5, amplitude[0, 0.1])\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(tail, probe, k: 0)"
+        );
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center
+    };
+    assert!(at("tail.start").length() < 1e-5);
+    // One turn and a half from above is below, at the full amplitude.
+    let end = at("tail.end");
+    assert!(
+        (end - barro_sdf::Vec3::new(0.0, -0.1, -1.0)).length() < 1e-3,
+        "{end}"
+    );
+    let third = at("tail.axis(0.5)");
+    assert!(
+        third.z < -0.2 && third.z > -0.8 && third.truncate().length() > 0.02,
+        "{third}"
+    );
+
+    // It also goes around a curve, at the same distance from it.
+    let curved = program("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.03, turns: 6, amplitude: 0.15)");
+    let line =
+        program("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.01)");
+    let m = model("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.03, turns: 6, amplitude: 0.15)");
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert!(
+        points.len() > 129,
+        "a coil takes more cones: {}",
+        points.len()
+    );
+    for (point, radius) in points {
+        let away = line.eval(Vec3A::from(*point)) + 0.01;
+        assert!((away - 0.15).abs() < 4e-3, "{away}");
+        assert_eq!(*radius, 0.03);
+    }
+    assert!(!inside(&curved, 1.5, 0.45, 0.0));
+
+    // The examples of the guide build, and say nothing.
+    let guide = barro_lang::SPEC.split("## Coils").nth(1).unwrap();
+    let mut script = String::from("body = sphere(r: 0.5)\n");
+    let lines: Vec<&str> = guide.split("```").nth(1).unwrap().lines().collect();
+    for (i, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    let m = model(&format!("{script}all = blend(body, s0, s1, k: 0)"));
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+}
+
+#[test]
+fn a_coil_says_how_to_fix() {
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    let coil =
+        |rest: &str| format!("a = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.04, {rest})");
+    assert!(message(&coil("turns: 3")).contains("needs both `turns` and `amplitude`"));
+    assert!(message(&coil("amplitude: 0.1")).contains("amplitude: 0.1)"));
+    assert!(
+        message(&coil("turns: 0, amplitude: 0.1")).contains("from -10 to 10 and not zero, got 0")
+    );
+    assert!(message(&coil("turns: 14, amplitude: 0.1")).contains("make two sweeps"));
+    assert!(message(&coil("turns: 2, amplitude: 0")).contains("at least one above"));
+    assert!(message(&coil("turns: 2, amplitude[0.1, -0.1]")).contains("amplitude[0, 0.1, 0.04]"));
+    assert!(message(&coil("turns: 2, amplitude: up")).contains("expected a number"));
+    // Turns closer than the tube is thick: it builds, and says what it made.
+    let m = model(&coil("turns: 10, amplitude: 0.2").replace("0.04", "0.08"));
+    assert_eq!(m.warnings.len(), 1);
+    let warning = format!(
+        "{} | {}",
+        m.warnings[0].message,
+        m.warnings[0].help.clone().unwrap()
+    );
+    assert!(
+        warning.contains("the turns are 0.100 apart and the tube is 0.160 thick")
+            && warning.contains("fewer than 6.2 turns or a radius under 0.050"),
+        "{warning}"
+    );
+    assert!(model(&coil("turns: 5, amplitude: 0.2")).warnings.is_empty());
+    // A sweep without them is what it was: one capsule for a straight one.
+    let m = model("a = sweep(from: (0, 0, 0), dir: up, len: 1, radius[0.2, 0.1])");
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert_eq!(points.len(), 2);
+}
+
+#[test]
 fn definitions_can_hold_numbers_and_points() {
     let m = model("h = 1.5\ntip = (0, h, 0) + up * 0.5\nball = sphere(at: tip, r: h / 3)");
     assert_eq!(
@@ -909,7 +1041,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 7);
+    assert_eq!(scenes.len(), 8);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");

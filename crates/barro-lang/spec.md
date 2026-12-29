@@ -126,6 +126,21 @@ noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
 
 `scale` is the size of the bumps and `amp` their height, at most half of `scale`. It comes last, small, and only where the subject calls for it. `within: body` keeps the relief off the other parts of a joined model: it is gone one `scale` outside that part.
 
+## Coils
+
+`turns`, `amplitude`: wind a `sweep` around its own line, for a curly tail, a spring, a spiral horn, a tendril.
+
+```
+sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])  # a curly tail
+sweep(spline[(1, 0, 0), (1, 0.5, 0.1), (1, 1, 0)], radius: 0.04, turns: 5, amplitude: 0.2)  # a spring
+```
+
+The points, or `from`, `dir` and `len`, give the line the tube goes around. `turns` is how many times it goes around from start to end, 10 at most and not a whole number if you like; a negative number winds the other way. `amplitude` is how far from the line it goes: one value all along, or a profile like `radius[...]`. A profile that starts at 0 begins on the line, for a coil that grows out of a body; one that ends small tightens towards the tip.
+
+The coil starts above the line, or in front of a line that starts upright. Turns stay apart while the length of the line divided by `turns` is more than twice the radius; closer ones join into one ribbed body, and a warning says so.
+
+`.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around. A thin coil in the air prints badly: keep the tube thick and close to the body, or let it rest on the bed.
+
 ## Anchors
 
 Place parts relative to other parts instead of computing coordinates:

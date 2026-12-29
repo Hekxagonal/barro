@@ -2,13 +2,36 @@
 
 use barro_sdf::Vec3;
 
+/// A tube wound around the curve instead of lying on it.
+pub struct Coil {
+    /// Times it goes around from start to end; the sign is the hand.
+    pub turns: f32,
+    /// How far from the curve it goes, spread along the length like the radii.
+    pub amplitude: Vec<f32>,
+}
+
+/// Most turns of one coil: with more, the cones of a turn are too few for it
+/// to look round.
+pub const MOST_TURNS: f32 = 10.0;
+
 /// Samples a curve through `points` (at least two, no two in a row equal),
 /// with the radii of `radii` (at least one) spread evenly along its length.
 pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
+    wound(points, radii, None)
+}
+
+/// Length of the curve through `points`.
+pub fn length(points: &[Vec3]) -> f32 {
+    let line = sample(points, &[1.0]);
+    line.windows(2).map(|w| (w[1].0 - w[0].0).length()).sum()
+}
+
+/// [`sample`], with the tube wound around the curve when there is a `coil`.
+pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, f32)> {
     let spans = points.len() - 1;
     let knots = radii.len().saturating_sub(1);
     // A straight sweep with at most two radii is exactly one capsule.
-    if spans == 1 && knots <= 1 {
+    if spans == 1 && knots <= 1 && coil.is_none() {
         let last = radii[radii.len() - 1];
         return vec![(points[0], radii[0]), (points[1], last)];
     }
@@ -42,11 +65,14 @@ pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
     let total = lengths[lengths.len() - 1];
 
     // The tube at even steps of length, fine enough to measure how it bends.
-    const STEPS: usize = 256;
+    // A coil needs enough of them in each turn.
+    let steps = coil.map_or(STEPS, |coil| {
+        STEPS.max((coil.turns.abs() * 64.0).ceil() as usize)
+    });
     let mut cursor = 0;
-    let fine: Vec<(Vec3, f32)> = (0..=STEPS)
+    let mut fine: Vec<(Vec3, f32)> = (0..=steps)
         .map(|i| {
-            let t = i as f32 / STEPS as f32;
+            let t = i as f32 / steps as f32;
             let target = t * total;
             while cursor + 2 < lengths.len() && lengths[cursor + 1] < target {
                 cursor += 1;
@@ -56,33 +82,46 @@ pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
             (line[cursor].lerp(line[cursor + 1], f), radius_at(radii, t))
         })
         .collect();
+    if let Some(coil) = coil {
+        wind(&mut fine, coil);
+    }
+    let total = if coil.is_some() {
+        fine.windows(2).map(|w| (w[1].0 - w[0].0).length()).sum()
+    } else {
+        total
+    };
 
     // How much the outline turns up to each step, in radians: the turn of the
     // centre line plus the change of the slope of the profile. Each cone is
     // straight, so the joint between two shows as a band when it turns much.
-    let step = total / STEPS as f32;
+    let step = total / steps as f32;
     let heading = |i: usize| (fine[i + 1].0 - fine[i].0).normalize_or_zero();
     let slope = |i: usize| ((fine[i + 1].1 - fine[i].1) / step.max(1e-12)).atan();
-    let mut turned = vec![0.0f32; STEPS + 1];
-    for i in 1..STEPS {
+    let mut turned = vec![0.0f32; steps + 1];
+    for i in 1..steps {
         let turn = heading(i - 1).dot(heading(i)).clamp(-1.0, 1.0).acos();
         turned[i] = turned[i - 1] + turn + (slope(i) - slope(i - 1)).abs();
     }
-    turned[STEPS] = turned[STEPS - 1];
-    let turn = turned[STEPS];
+    turned[steps] = turned[steps - 1];
+    let turn = turned[steps];
 
     let least = if spans == 1 {
         knots * 6
     } else {
         (spans * 12).max(knots * 6)
     };
-    let segments = least
-        .max((turn / MOST_TURN).ceil() as usize)
-        .clamp(1, MOST_CONES);
+    let segments = least.max((turn / MOST_TURN).ceil() as usize).clamp(
+        1,
+        if coil.is_some() {
+            MOST_COILED
+        } else {
+            MOST_CONES
+        },
+    );
 
     // Cones are spent half evenly along the length and half where it turns.
     let measure = |i: usize| {
-        let even = i as f32 / STEPS as f32;
+        let even = i as f32 / steps as f32;
         if turn > 1e-4 {
             0.5 * even + 0.5 * turned[i] / turn
         } else {
@@ -93,10 +132,10 @@ pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
     (0..=segments)
         .map(|i| {
             if i == segments {
-                return fine[STEPS];
+                return fine[steps];
             }
             let target = i as f32 / segments as f32;
-            while cursor + 2 <= STEPS && measure(cursor + 1) < target {
+            while cursor + 2 <= steps && measure(cursor + 1) < target {
                 cursor += 1;
             }
             let (low, high) = (measure(cursor), measure(cursor + 1));
@@ -112,6 +151,43 @@ pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
 const MOST_TURN: f32 = 0.05;
 /// Most cones of one sweep.
 const MOST_CONES: usize = 128;
+/// Most cones of a coiled one, which turns all the way.
+const MOST_COILED: usize = 256;
+/// Steps along a curve, to measure how it bends.
+const STEPS: usize = 256;
+
+/// Moves the points of a curve, given at even steps, onto a coil around it.
+///
+/// The side the coil starts on is carried along the curve without turning
+/// about it, so the coil turns only as much as it was asked. It starts up,
+/// or in front of a curve that itself starts up or down.
+fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
+    let last = fine.len() - 1;
+    let centre: Vec<Vec3> = fine.iter().map(|(p, _)| *p).collect();
+    let heading =
+        |i: usize| (centre[(i + 1).min(last)] - centre[i.saturating_sub(1)]).normalize_or_zero();
+    let across = |side: Vec3, along: Vec3| (side - along * side.dot(along)).normalize_or_zero();
+    let start = heading(0);
+    let mut side = across(
+        if start.y.abs() > 0.9 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        },
+        start,
+    );
+    for (i, (point, _)) in fine.iter_mut().enumerate() {
+        let along = heading(i);
+        let carried = across(side, along);
+        if carried != Vec3::ZERO {
+            side = carried;
+        }
+        let t = i as f32 / last as f32;
+        let angle = std::f32::consts::TAU * coil.turns * t;
+        let out = side * angle.cos() + along.cross(side) * angle.sin();
+        *point += out * radius_at(&coil.amplitude, t).max(0.0);
+    }
+}
 
 /// Radius at fraction `t` of the length.
 fn radius_at(radii: &[f32], t: f32) -> f32 {

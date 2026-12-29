@@ -89,6 +89,7 @@ const TOPICS: &[(&str, &[&str])] = &[
         &["inflate(", "pinch(", "crease(", "layer(", "flatten("],
     ),
     ("relief", &["noise("]),
+    ("coils", &["turns:", "amplitude"]),
 ];
 
 const GROUPS: &str = "\
@@ -176,7 +177,7 @@ struct EvalParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct GuideParams {
-    /// The group: "junctions", "deformations", "brushes" or "relief". Leave out to list them.
+    /// The group: "junctions", "deformations", "brushes", "relief" or "coils". Leave out to list them.
     #[serde(default)]
     topic: Option<String>,
 }
@@ -672,7 +673,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`) or \"relief\" (`noise`). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`) or \"coils\" (a `sweep` wound around its line with `turns` and `amplitude`). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
     )]
     async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
         let input = json!(params);

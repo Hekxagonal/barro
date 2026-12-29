@@ -5,7 +5,7 @@ description: Model organic shapes for 3D printing with the Barro MCP tools (eval
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
 
 ## Requirements
 
@@ -218,7 +218,7 @@ Fractions of the total height `H` to the top of the head, ears not counted. Star
 
 Sitting: the body is an upright pear 0.48 wide, straight front legs 0.085 either side, haunches as two ellipsoids low at the sides, feet ahead of them, the tail lying on the bed against the body.
 
-Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw.
+Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw. A tail that curls, a spring or a spiral horn is a `sweep` with `turns` and `amplitude` (the guide of "coils"), not points of a helix worked out by hand; for a print, keep its tube as thick as any tail and the coil close to the body.
 
 ### Other subjects
 
