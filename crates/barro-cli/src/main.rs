@@ -556,8 +556,8 @@ struct Session {
 
 /// What a sculpting operation looks like in a scene.
 const SCULPTING: &[&str] = &[
-    "bend(", "twist(", "taper(", "stretch(", "grab(", "inflate(", "pinch(", "crease(", "layer(",
-    "flatten(", "noise(",
+    "bend(", "twist(", "taper(", "grab(", "inflate(", "pinch(", "crease(", "layer(", "flatten(",
+    "noise(",
 ];
 
 fn read_session(log: &Path) -> Option<Session> {

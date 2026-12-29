@@ -83,10 +83,7 @@ const CLIENT_LIMIT: usize = 4096;
 /// uses the group.
 const TOPICS: &[(&str, &[&str])] = &[
     ("junctions", &["k[", "inward"]),
-    (
-        "deformations",
-        &["bend(", "twist(", "taper(", "stretch(", "grab("],
-    ),
+    ("deformations", &["bend(", "twist(", "taper(", "grab("]),
     (
         "brushes",
         &["inflate(", "pinch(", "crease(", "layer(", "flatten("],
@@ -675,7 +672,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `stretch`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`) or \"relief\" (`noise`). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`) or \"relief\" (`noise`). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
     )]
     async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
         let input = json!(params);

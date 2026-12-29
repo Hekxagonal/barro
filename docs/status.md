@@ -186,7 +186,7 @@ The print checks only make sense for a piece that will be printed, so a scene ca
 Started on 2026-12-26, from the brushes and modifiers of Blender (its official MCP server has no sculpting tool of its own: modelling there is Python). Three were built, the simple ones first; none has been through an evaluation round yet, so nothing says whether an agent uses them well.
 
 - **`layer`**: a brush that raises a band with a flat top and a soft edge, or sinks a panel with a negative `by`. A plate of a shell, a belt, a cuff: `inflate` always gives a round bump. Its edge is steep, so it moves the surface by 0.2 of its radius at most, half of what the other brushes take, and 0.15 when `by` is left out.
-- **`stretch`**: a fourth deformation along the centre line, `by` from 0.25 to 4. The start stays, the end moves, the width is kept, and `.end` and `.axis(t)` follow.
+- **`stretch`**, removed on 2026-12-29: a fourth deformation along the centre line, `by` from 0.25 to 4, whose end and anchors followed. No session used it in three rounds (text, picture, and a correction that asked for a longer neck, where the session moved the points of the `sweep` and lifted the head by hand): it only beat new numbers when everything at the tip hung from the anchors of the limb, and sessions mix anchors and coordinates. Instruction 19 of the bytecode is free.
 - **Where each part is**: every entry of `parts` in the report of `inspect` now has `center`, the middle of the box of the part, beside `size`.
 - The sculpting section of the spec goes into the instructions of the server and was at the limit of 4096 characters: three sentences and the alignment of the comments were shortened to fit the two new lines. The next tool will need text moved out, not trimmed.
 - Checked in the viewer on a scene with both: Exact and Mesh draw the same band, plate, sunk panel and stretched neck.
@@ -611,6 +611,23 @@ All four exported; no folder has a line with `truncated`. The round cost 0.96 US
 - **The octopus used `grab`** on the head in its first scripts, after reading `deformations`, and left it out of the scene it exported.
 - **`stretch` was not used,** and the mouse and the monster used none of the four.
 - **Graded by the owner on the page, blind, against `s56-sonnet`:** shape 5.00 and finish 5.00 for `examples-sonnet56`, 4.50 and 4.75 for `s56-sonnet`. The whole difference is the mouse of `s56-sonnet` (3 and 4: its hands melted); the other three requests got 5 and 5 on both sides, and the note on the turtle with plates was that the new tool was put to good use. With every other grade at the top, these four requests no longer tell the two rounds apart.
+
+#### The new operations asked for by a picture
+
+On 2026-12-28, four sheets from an image model, each drawn to call for one operation: an armadillo with raised plates and bands (`layer`), a baby giraffe (`stretch`), a sitting bulldog with jowls and a sagging belly (`grab`), a sheep with wool on the body only (`within`). They are requests 7 to 10 of `eval/requests-reference.txt`. Round `tools-ref-sonnet56`: `--only 7-10`, `--skill`, `--model claude-sonnet-5-6`, the engine of `sculpting-tools`.
+
+| Session | Evals | Without error | Guides read | New operations | Overlap front, right, back | USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| armadillo | 9 | 7 | `brushes` | six `layer` in the first scene, one left in the last | 0.95, 0.93, 0.95 | 0.53 |
+| baby giraffe | 3 | 3 | none | none | 0.93, 0.92, 0.93 | 0.17 |
+| bulldog | 8 | 7 | `brushes` | none | 0.92, 0.93, 0.92 | 0.41 |
+| sheep | 5 | 5 | `brushes`, `relief` | none | 0.95, 0.94, 0.95 | 0.36 |
+
+All four exported, made one set and named the views as listed; 22 of 25 scripts without error; 1.47 USD in all; no line with `truncated`. Not graded.
+
+- **Only `layer` was reached for,** by the armadillo, which then replaced five of its six plates with shapes and grooves and kept one, on the head.
+- **The other three did the work with shapes:** the giraffe drew the long neck as a `sweep` of the right length at once, so there was nothing to stretch; the bulldog built jowls, muzzle and belly as parts of their own; the sheep covered the body with balls instead of a relief kept `within` it.
+- A picture gives the proportions before the first script, so `stretch` and `grab`, which fix a proportion found wrong, have nothing to fix. They would show in a correction asked for after a model exists, not in a first build.
 
 ## Checks at the last update
 

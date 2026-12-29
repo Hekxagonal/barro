@@ -47,7 +47,7 @@ Use `k[...]` when one side flows and the other folds: a snout, a cheek, a hangin
 
 ## Deformations
 
-`bend`, `twist`, `taper`, `stretch`: curve, turn, narrow or lengthen a whole part along its line. `grab`: pull a region of the joined model, a snout out or a cheek down.
+`bend`, `twist`, `taper`: curve, turn or narrow a whole part along its line. `grab`: pull a region of the joined model, a snout out or a cheek down.
 
 Each takes one shape that exists and gives a new one: give the result a new name.
 
@@ -55,22 +55,21 @@ Each takes one shape that exists and gives a new one: give the result a new name
 bend(tail, angle: 40, towards: up)  # curve it into an arc: the base stays, the tip moves
 twist(body, angle: 30)  # turn the top against the base, in degrees (a round limb looks the same)
 taper(leg, to: 0.6)  # narrow towards the tip (to: 1.5 widens)
-stretch(neck, by: 1.3)  # longer (by: 0.8 shortens)
 grab(head, at: head.front, r: 0.3, by: front * 0.1)  # pull a region: snout out, cheek down
 ```
 
-The first four work along the centre line of a `sweep` or `capsule`, start to end, and bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow it. Deform a part before joining it: bending the joined body moves everything in it.
+The first three work along the centre line of a `sweep` or `capsule`, start to end, and bottom to top on any other shape; `axis: right` picks another direction. The anchors of a limb (`.end`, `.axis(t)`) follow it. Deform a part before joining it: bending the joined body moves everything in it.
 
 `grab` works on the joined model: what is within `r` of `at` moves along `by`, all of it at `at` and nothing at `r`, and the rest stays. `by` is a direction times a length, at most 0.4 of `r` (a longer pull widens the grab and says so). It works on one side: add `both_sides` to repeat it on the other.
 
 A part takes eight of these, one inside the other, `mirror_x` included.
 
-When a view shows a proportion that is off, `stretch` and `grab` fix it without placing any part again:
+When a view shows a mass that should stick out or hang, `grab` moves it without placing any part again:
 
 ```
 body   = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.42, 0.6])
-neck   = stretch(sweep(from: body.local(0, 0.5, 0.7), dir: up, len: 0.4, radius[0.17, 0.13]), by: 1.5)    # too short: longer
-head   = sphere(at: neck.end + up * 0.12, r: 0.28)    # sits at the end of the longer neck
+neck   = sweep(from: body.local(0, 0.5, 0.7), dir: up, len: 0.6, radius[0.17, 0.13])
+head   = sphere(at: neck.end + up * 0.12, r: 0.28)
 joined = blend(body, neck, head, k: 0.1)
 snout  = grab(joined, at: head.front, r: 0.24, by: front * 0.09)    # the face out into a muzzle
 figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)    # a belly that hangs

@@ -187,11 +187,6 @@ fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
     let c3 = grab_back(q, c2, len, s1);
     return vec4f(grab_back(q, c3, len, s1), 1.0 - GRAB_SLOPE * s1 / len);
   }
-  if (code == 19) {
-    let long = len * s1;
-    let y = clamp(q.y, 0.0, long) / s1 + max(q.y - long, 0.0) + min(q.y, 0.0);
-    return vec4f(q.x, y, q.z, min(s1, 1.0));
-  }
   let scale = s1 + (to - s1) * clamp(q.y / len, 0.0, 1.0);
   return vec4f(q.x / scale, q.y, q.z / scale, scale);
 }
@@ -309,7 +304,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
         let d = stack[top - 1].w;
         stack[top - 1].w = max(d, -(d + h.z));
       }
-      case 9, 10, 11, 19, 20 {
+      case 9, 10, 11, 20 {
         let x = b.xyz;
         let y = c.xyz;
         let z = cross(x, y);

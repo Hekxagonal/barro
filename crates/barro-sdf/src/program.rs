@@ -279,7 +279,7 @@ impl Program {
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
-    /// | 19, 20 | stretch, grab | length or radius, `by` | origin | side | axis |
+    /// | 20 | grab (19 is free) | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
@@ -354,7 +354,6 @@ impl Program {
                         Warp::Twist { angle } => (9.0, angle, 0.0),
                         Warp::Bend { angle } => (10.0, angle, 0.0),
                         Warp::Taper { from, to } => (11.0, from, to),
-                        Warp::Stretch { by } => (19.0, by, 0.0),
                         Warp::Grab { by } => (20.0, by, 0.0),
                     };
                     (r[0], r[2], r[3], r[7]) = (code, len, s1, w);
@@ -863,7 +862,6 @@ impl Program {
                     Warp::Taper { from, to } => {
                         self.min_scale = self.min_scale.min(from.min(to));
                     }
-                    Warp::Stretch { by } => self.min_scale = self.min_scale.min(by),
                     Warp::Grab { .. } => {
                         let scale = warp.inverse(Vec3A::ZERO, *len).1;
                         self.min_scale = self.min_scale.min(scale);
@@ -997,7 +995,7 @@ fn stretch(node: &Node) -> f32 {
                     (1.0 + ((to - from) * reach.x / (len * from.min(to))).powi(2)).sqrt()
                 }
                 // The distance is already scaled where the shape is squeezed.
-                Warp::Stretch { .. } | Warp::Grab { .. } => 1.0,
+                Warp::Grab { .. } => 1.0,
             };
             own * stretch(a)
         }

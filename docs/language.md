@@ -112,10 +112,9 @@ tail   = sweep(from: (0, 0.2, 0), dir: back, len: 1.5, radius[0.2, 0.1])
 curled = bend(tail, angle: 40, towards: up)
 leg    = capsule(from: (1, 1, 0), to: (1, 0, 0), radius[0.2, 0.2])
 thin   = taper(leg, to: 0.6)
-long   = stretch(thin, by: 1.3)
 block  = ellipsoid(at: (2.5, 1, 0), size[0.5, 1, 0.25])
 turned = twist(block, angle: 30)
-all    = blend(curled, long, turned, k: 0)
+all    = blend(curled, thin, turned, k: 0)
 ```
 
 | Parameter | In | Means |
@@ -124,8 +123,7 @@ all    = blend(curled, long, turned, k: 0)
 | `towards` | `bend` | The side the shape curls to. |
 | `to` | `taper` | How wide the tip becomes: `0.6` narrows it, `1.5` widens it. |
 | `from` | `taper` | How wide the start becomes. 1 when left out, which leaves it as it is. |
-| `by` | `stretch` | How many times as long the shape becomes, from 0.25 to 4: `1.3` lengthens it, `0.8` shortens it. The start stays where it is, the end moves, and the width does not change. |
-| `axis` | all four | A direction to work along instead of the centre line, such as `axis: right`. |
+| `axis` | all three | A direction to work along instead of the centre line, such as `axis: right`. |
 
 ## Pulling a region
 
@@ -144,7 +142,7 @@ cheeks = grab(snout, at: head.local(0.8, -0.2, 0.4), r: 0.25, by: right * 0.06, 
 | `by` | Which way and how far, as a direction times a length (`front * 0.1`) or a point (`(0, 0, 0.1)`). At most 0.4 of `r`: a longer pull widens the grab and says so. |
 | `both_sides` | A word, not a value: the grab is repeated on the other side of X. |
 
-Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `grab` counts as one deformation inside the others: a part takes eight of them, `bend`, `twist`, `taper`, `stretch` and `mirror_x` included.
+Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `grab` counts as one deformation inside the others: a part takes eight of them, `bend`, `twist`, `taper` and `mirror_x` included.
 
 ## Brushes
 

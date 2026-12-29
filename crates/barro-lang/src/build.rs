@@ -41,7 +41,6 @@ pub const OPERATIONS: &[&str] = &[
     "twist",
     "bend",
     "taper",
-    "stretch",
     "grab",
     "inflate",
     "flatten",
@@ -393,7 +392,7 @@ impl<'a> Builder<'a> {
                     i,
                     &expr.span,
                     Diagnostic::error(format!(
-                        "more than {MAX_WARPS} deformations (twist, bend, taper, stretch, grab, mirror) inside each other"
+                        "more than {MAX_WARPS} deformations (twist, bend, taper, grab, mirror) inside each other"
                     ))
                     .help("deform the finished shape once instead of each piece on the way"),
                 );
@@ -1015,7 +1014,7 @@ impl<'a> Builder<'a> {
                 let frame = shape.frame.union(&shape.frame.mirrored_x(), node.bounds());
                 Some(Shape { node, frame })
             }
-            "twist" | "bend" | "taper" | "stretch" => self.warp(&mut args, expr, def),
+            "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
             "grab" => self.grab(&mut args, expr, def),
             "inflate" | "flatten" | "pinch" | "crease" | "layer" => {
                 self.brush(&mut args, expr, def)
@@ -1135,21 +1134,17 @@ impl<'a> Builder<'a> {
         let example = match kind {
             "twist" => "twist(body, angle: 30)",
             "bend" => "bend(tail, angle: 40, towards: up)",
-            "stretch" => "stretch(neck, by: 1.3)",
             _ => "taper(leg, to: 0.6)",
         };
         let axis = args.take("axis");
         let (angle, towards, from, to) = match kind {
             "twist" => (args.take("angle"), None, None, None),
             "bend" => (args.take("angle"), args.take("towards"), None, None),
-            "stretch" => (None, None, None, None),
             _ => (None, None, args.take("from"), args.take("to")),
         };
-        let by = args.take("by");
         let accepted: &[&str] = match kind {
             "twist" => &["angle", "axis"],
             "bend" => &["angle", "towards", "axis"],
-            "stretch" => &["by", "axis"],
             _ => &["to", "from", "axis"],
         };
         self.finish(args, accepted, def);
@@ -1164,7 +1159,7 @@ impl<'a> Builder<'a> {
                 .map(|d| Some((d, value))),
             None => Some(None),
         };
-        let degrees = if kind == "taper" || kind == "stretch" {
+        let degrees = if kind == "taper" {
             Some(0.0)
         } else {
             match angle {
@@ -1204,37 +1199,7 @@ impl<'a> Builder<'a> {
         } else {
             None
         };
-        let longer = if kind == "stretch" {
-            match by {
-                Some(value) => match self.number(value, def) {
-                    Some(by) if (0.25..=4.0).contains(&by) => Some(by),
-                    Some(by) => {
-                        self.error(
-                            def,
-                            &value.span,
-                            Diagnostic::error(format!("a stretch by {by} is out of range")).help(
-                                "`by` goes from 0.25 to 4: 1 keeps the length, 1.5 makes it half as long again, 0.5 halves it",
-                            ),
-                        );
-                        None
-                    }
-                    None => None,
-                },
-                None => {
-                    self.error(
-                        def,
-                        &function.span,
-                        Diagnostic::error("`stretch` needs `by` (how many times as long)")
-                            .help(format!("example: {example}; `by: 0.8` makes it shorter")),
-                    );
-                    None
-                }
-            }
-        } else {
-            Some(1.0)
-        };
         let (shape, axis, towards, degrees) = (shape?, axis?, towards?, degrees?);
-        let longer = longer?;
 
         // The axis: the centre line of a limb, or the height of anything else.
         let bounds = shape.frame.bounds;
@@ -1319,7 +1284,6 @@ impl<'a> Builder<'a> {
                 }
                 Warp::Bend { angle }
             }
-            "stretch" => Warp::Stretch { by: longer },
             _ => {
                 let (from, to) = scales?;
                 Warp::Taper { from, to }
@@ -1328,7 +1292,6 @@ impl<'a> Builder<'a> {
         let unchanged = match warp {
             Warp::Twist { angle } | Warp::Bend { angle } => angle.abs() < 1e-5,
             Warp::Taper { from, to } => from == 1.0 && to == 1.0,
-            Warp::Stretch { by } => by == 1.0,
             Warp::Grab { .. } => false,
         };
         if unchanged || len < 1e-6 {

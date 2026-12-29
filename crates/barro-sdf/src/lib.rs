@@ -37,9 +37,6 @@ pub enum Warp {
     /// Scales the section across the axis, from `from` at the base to `to` at
     /// the tip. Both are more than zero.
     Taper { from: f32, to: f32 },
-    /// Makes the shape `by` times as long along the axis (more than zero):
-    /// the base stays, the tip moves, the section keeps its width.
-    Stretch { by: f32 },
     /// Pulls what is within `len` of the origin along the axis: by `by` at
     /// the origin, by nothing at the edge of that ball. `by` is more than
     /// zero and no more than [`GRAB_MOST`] of `len`.
@@ -287,10 +284,6 @@ impl Warp {
                 let s = from + (to - from) * (c.y / len).clamp(0.0, 1.0);
                 Vec3A::new(c.x * s, c.y, c.z * s)
             }
-            Warp::Stretch { by } => {
-                let y = c.y.clamp(0.0, len) * by + (c.y - len).max(0.0) + c.y.min(0.0);
-                Vec3A::new(c.x, y, c.z)
-            }
             Warp::Grab { by } => c + Vec3A::Y * (by * grab_weight(c.length() / len)),
         }
     }
@@ -361,12 +354,6 @@ impl Warp {
             Warp::Taper { from, to } => {
                 let s = from + (to - from) * (q.y / len).clamp(0.0, 1.0);
                 (Vec3A::new(q.x / s, q.y, q.z / s), s)
-            }
-            Warp::Stretch { by } => {
-                let long = len * by;
-                let y = q.y.clamp(0.0, long) / by + (q.y - long).max(0.0) + q.y.min(0.0);
-                // Squeezed, the shape is closer than the distance read there.
-                (Vec3A::new(q.x, y, q.z), by.min(1.0))
             }
             Warp::Grab { by } => {
                 // No formula gives the point that was pulled to `q`: start
@@ -597,9 +584,6 @@ impl Node {
                             Vec3A::new(low.x, min.y, low.z),
                             Vec3A::new(high.x, max.y, high.z),
                         ))
-                    }
-                    Warp::Stretch { .. } => {
-                        local.world_box(corners(warp.forward(min, *len), warp.forward(max, *len)))
                     }
                     Warp::Grab { by } => {
                         // What was in the ball may be up to `by` further.
