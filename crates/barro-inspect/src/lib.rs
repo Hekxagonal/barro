@@ -300,8 +300,9 @@ pub fn inspect(
     pieces.sort_by(|a, b| b.volume.total_cmp(&a.volume));
     let solid_volume: f64 = pieces.iter().map(|s| s.volume).sum();
     let main = (pieces.len() > 1).then(|| Near::new(&positions, &pieces[0].vertices, cell));
+    // Each piece is measured and walked on its own, so all at once.
     let piece_reports: Vec<Piece> = pieces
-        .iter()
+        .par_iter()
         .enumerate()
         .map(|(i, solid)| {
             let gap = if i == 0 {
@@ -761,6 +762,21 @@ fn joined_thinly(
     // There when it is beside the main piece and has left its own behind: a
     // piece that is apart by a hair is beside the main one only where it is
     // beside itself too.
+    // The walk only asks whether a place is in the model or within a step of
+    // it, so the field that is exact that near and cheaper beyond will do:
+    // it leaves out what of a sweep or a shell is far from the place.
+    let reach = 2.0 * step;
+    let field = |p: Vec3A| program.eval_near(p, reach);
+    let normal = |p: Vec3A, eps: f32| {
+        let (dx, dy, dz) = (Vec3A::X * eps, Vec3A::Y * eps, Vec3A::Z * eps);
+        Vec3A::new(
+            field(p + dx) - field(p - dx),
+            field(p + dy) - field(p - dy),
+            field(p + dz) - field(p - dz),
+        )
+        .try_normalize()
+        .unwrap_or(Vec3A::Y)
+    };
     let own = Near::new(positions, piece, cell);
     let there = |p: Vec3A| main.within(p, 0.25 * cell) && !own.within(p, cell);
     let origin = positions[piece[0] as usize];
@@ -772,14 +788,14 @@ fn joined_thinly(
     let inside = |p: Vec3A| -> Option<Vec3A> {
         let mut q = p;
         for _ in 0..4 {
-            let d = program.eval(q);
+            let d = field(q);
             if d <= slack {
                 return Some(q);
             }
             if d > 0.9 * step {
                 return None;
             }
-            q -= program.normal(q, 0.1 * step) * d;
+            q -= normal(q, 0.1 * step) * d;
             if q.distance(p) > step {
                 return None;
             }
@@ -791,7 +807,7 @@ fn joined_thinly(
     let joined = |a: Vec3A, b: Vec3A| {
         [0.25, 0.5, 0.75]
             .iter()
-            .all(|t| program.eval(a.lerp(b, *t)) <= slack)
+            .all(|t| field(a.lerp(b, *t)) <= slack)
     };
     let mut seen: HashMap<[i32; 3], Vec3A> = HashMap::new();
     let mut queue: std::collections::VecDeque<[i32; 3]> = std::collections::VecDeque::new();
