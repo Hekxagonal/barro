@@ -69,6 +69,8 @@ const DIRECTIONS: [(&str, Vec3); 6] = [
 const INWARD: &str = "inward";
 /// Applies a brush on the two sides of the model.
 const BOTH: &str = "both_sides";
+/// The word that makes a coiled `sweep` a wave in one plane.
+const FLAT: &str = "flat";
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -1047,6 +1049,8 @@ impl<'a> Builder<'a> {
         let spline = args.take("spline");
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
         let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
+        let (towards, phase) = (args.take("towards"), args.take("phase"));
+        let flat = args.take_word(FLAT).then_some(&function.span);
         let radii = self.radii(args, EXAMPLE, def);
         self.no_positional(args, EXAMPLE, def);
         self.finish(
@@ -1060,10 +1064,12 @@ impl<'a> Builder<'a> {
                 "r",
                 "turns",
                 "amplitude",
+                "towards",
+                "phase",
             ],
             def,
         );
-        let coil = self.coil(turns, amplitude, def);
+        let coil = self.coil(turns, amplitude, flat, towards, phase, def);
 
         let points = match (spline, from, dir, len) {
             (Some(spline), None, None, None) => {
@@ -1137,7 +1143,18 @@ impl<'a> Builder<'a> {
             }
         };
         let (radii, coil) = (radii?, coil?);
-        if let (Some(coil), Some(turns)) = (&coil, turns) {
+        if let (Some(side), Some(towards)) = (coil.as_ref().and_then(|c| c.towards), towards) {
+            if !spline::crosses(&points, side) {
+                self.error(
+                    def,
+                    &towards.span,
+                    Diagnostic::error("`towards` points along the line the sweep starts on")
+                        .help("give the side the coil starts on, across the line: for a line that goes down, `towards: right` or `towards: front`"),
+                );
+                return None;
+            }
+        }
+        if let (Some(coil), Some(turns)) = (coil.as_ref().filter(|c| !c.flat), turns) {
             // Turns closer than the tube is thick are one ribbed body.
             let thick = 2.0 * radii.iter().copied().fold(0.0, f32::max);
             let length = spline::length(&points);
@@ -1170,12 +1187,34 @@ impl<'a> Builder<'a> {
         &mut self,
         turns: Option<&'a Spanned<Expr>>,
         amplitude: Option<&'a Spanned<Expr>>,
+        flat: Option<&Span>,
+        towards: Option<&'a Spanned<Expr>>,
+        phase: Option<&'a Spanned<Expr>>,
         def: usize,
     ) -> Option<Option<spline::Coil>> {
         const EXAMPLE: &str =
             "sweep(from: (0, 0, 0), dir: back, len: 0.6, radius[0.05, 0.02], turns: 2.5, amplitude: 0.1)";
         let (turns, amplitude) = match (turns, amplitude) {
-            (None, None) => return Some(None),
+            (None, None) => {
+                // What shapes a coil means nothing without one.
+                let stray = [
+                    flat.map(|span| ("flat", span)),
+                    towards.map(|value| ("towards", &value.span)),
+                    phase.map(|value| ("phase", &value.span)),
+                ];
+                let Some((name, span)) = stray.into_iter().flatten().next() else {
+                    return Some(None);
+                };
+                self.error(
+                    def,
+                    span,
+                    Diagnostic::error(format!(
+                        "`{name}` shapes a coiled `sweep`, and this one has no `turns` and `amplitude`"
+                    ))
+                    .help(format!("example: {EXAMPLE}")),
+                );
+                return None;
+            }
             (Some(turns), Some(amplitude)) => (turns, amplitude),
             (Some(alone), None) | (None, Some(alone)) => {
                 self.error(
@@ -1196,7 +1235,15 @@ impl<'a> Builder<'a> {
         };
         let far: Vec<Option<f32>> = items.iter().map(|item| self.number(item, def)).collect();
         let far = far.into_iter().collect::<Option<Vec<f32>>>();
-        let (count, far) = (count?, far?);
+        let towards = match towards {
+            Some(value) => self.direction(value, "towards", def).map(Some),
+            None => Some(None),
+        };
+        let phase = match phase {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let (count, far, towards, phase) = (count?, far?, towards?, phase?);
         if count == 0.0 || count.abs() > spline::MOST_TURNS {
             self.error(
                 def,
@@ -1225,6 +1272,9 @@ impl<'a> Builder<'a> {
         Some(Some(spline::Coil {
             turns: count,
             amplitude: far,
+            flat: flat.is_some(),
+            towards,
+            phase: phase.to_radians(),
         }))
     }
 

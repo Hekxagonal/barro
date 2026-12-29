@@ -514,4 +514,24 @@ fn a_fragment_the_mesh_broke_off_is_not_a_loose_piece() {
     let report = measure(&bead, None);
     assert_eq!(report.pieces.len(), 2);
     assert!(!report.pieces[1].thin_link && report.issues[0].contains("`fin`"));
+    // The distance is the one between the two, not between samples of them:
+    // from x = 1 to x = 1.02.
+    assert!(
+        (report.pieces[1].gap - 0.02).abs() < 0.004,
+        "{}",
+        report.pieces[1].gap
+    );
+    // And as close as the mesh of the check can still tell two pieces, about
+    // half a cell: the walk never crosses the gap between them.
+    for hair in [0.015, 0.009, 0.007] {
+        let bead = Node::blend(sitting_ball(), ball(1.03 + hair, 0.0, 0.0, 0.03, 2), 0.0);
+        let report = measure(&bead, None);
+        assert_eq!(report.pieces.len(), 2, "{hair}");
+        assert!(!report.pieces[1].thin_link, "{hair}");
+        assert!(
+            (report.pieces[1].gap - hair).abs() < 0.003,
+            "{hair}: {}",
+            report.pieces[1].gap
+        );
+    }
 }

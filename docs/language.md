@@ -58,6 +58,10 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `turns` | `sweep` | Winds the tube around its line instead of laying it on it: how many times it goes around from start to end. From -10 to 10, not zero, and it need not be whole; a negative number winds the other way. Always with `amplitude`. The coil starts above the line, or in front of a line that starts upright. Turns closer than the tube is thick (the length of the line divided by `turns`, under twice the radius) join into one ribbed body, with a warning. |
 | `amplitude` | `sweep` | How far from its line a coiled tube goes. `amplitude: 0.1` is one distance all along; `amplitude[0, 0.1, 0.04]` is a profile spread evenly from start to end, like `radius[...]`: no value below zero and at least one above. A first value of 0 starts the coil on the line. |
 
+| `flat` | `sweep` | With `turns` and `amplitude`: a wave in one plane instead of a coil. The tube swings to one side of its line and to the other, `turns` whole waves from start to end, and begins on the line. |
+| `towards` | `sweep` | With `turns` and `amplitude`: the side a coil starts on, or a wave swings to first. Any direction that is not along the line where it starts; without it, up, or front for a line that starts upright. |
+| `phase` | `sweep` | With `turns` and `amplitude`: degrees added to the turn. A coil starts that far around its line, so coils on one line with `phase` 0, 120 and 240 are a rope; a wave starts that far into its swing, at a crest with 90. |
+
 A coiled sweep, for a curly tail, a spring or a spiral horn. Its `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around:
 
 ```barro

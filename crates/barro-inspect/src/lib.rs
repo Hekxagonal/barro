@@ -753,8 +753,11 @@ fn joined_thinly(
     cell: f32,
 ) -> bool {
     /// Most steps of one walk: a fragment and the thin stretch beside it.
-    const BUDGET: usize = 400_000;
+    const BUDGET: usize = 150_000;
     let step = cell / 8.0;
+    // How far out of the model a point may be and still count as in it: the
+    // model is found again by going down the field, never exactly.
+    let slack = 0.05 * step;
     // There when it is beside the main piece and has left its own behind: a
     // piece that is apart by a hair is beside the main one only where it is
     // beside itself too.
@@ -762,7 +765,35 @@ fn joined_thinly(
     let there = |p: Vec3A| main.within(p, 0.25 * cell) && !own.within(p, cell);
     let origin = positions[piece[0] as usize];
     let at = |node: [i32; 3]| origin + Vec3A::from(node.map(|c| c as f32)) * step;
-    let mut seen: std::collections::HashSet<[i32; 3]> = std::collections::HashSet::new();
+    // The place of the model a point of the lattice stands for: itself when
+    // it is inside, and otherwise the model within a step of it, so that a
+    // stretch thinner than the steps, with no point of the lattice inside
+    // it, is still walked.
+    let inside = |p: Vec3A| -> Option<Vec3A> {
+        let mut q = p;
+        for _ in 0..4 {
+            let d = program.eval(q);
+            if d <= slack {
+                return Some(q);
+            }
+            if d > 0.9 * step {
+                return None;
+            }
+            q -= program.normal(q, 0.1 * step) * d;
+            if q.distance(p) > step {
+                return None;
+            }
+        }
+        None
+    };
+    // Two places are joined when the model does not stop between them: a gap
+    // between two pieces, however narrow, is not walked over.
+    let joined = |a: Vec3A, b: Vec3A| {
+        [0.25, 0.5, 0.75]
+            .iter()
+            .all(|t| program.eval(a.lerp(b, *t)) <= slack)
+    };
+    let mut seen: HashMap<[i32; 3], Vec3A> = HashMap::new();
     let mut queue: std::collections::VecDeque<[i32; 3]> = std::collections::VecDeque::new();
     // Start just under the surface of the piece, at a few of its vertices.
     for v in piece.iter().step_by((piece.len() / 32).max(1)) {
@@ -774,12 +805,14 @@ fn joined_thinly(
             .round()
             .as_ivec3()
             .to_array();
-        if program.eval(at(node)) < 0.9 * step && seen.insert(node) {
+        if let (false, Some(place)) = (seen.contains_key(&node), inside(at(node))) {
+            seen.insert(node, place);
             queue.push_back(node);
         }
     }
     while let Some(node) = queue.pop_front() {
-        if there(at(node)) {
+        let place = seen[&node];
+        if there(place) {
             return true;
         }
         if seen.len() > BUDGET {
@@ -788,10 +821,11 @@ fn joined_thinly(
         for (axis, way) in [(0, 1), (0, -1), (1, 1), (1, -1), (2, 1), (2, -1)] {
             let mut next = node;
             next[axis] += way;
-            // Within a step of the inside will do: a stretch thinner than
-            // the steps has no point of the lattice inside it.
-            if !seen.contains(&next) && program.eval(at(next)) < 0.9 * step {
-                seen.insert(next);
+            if seen.contains_key(&next) {
+                continue;
+            }
+            if let Some(beside) = inside(at(next)).filter(|beside| joined(place, *beside)) {
+                seen.insert(next, beside);
                 queue.push_back(next);
             }
         }
@@ -799,23 +833,55 @@ fn joined_thinly(
     false
 }
 
-/// Smallest distance between two sets of vertices, on a sample of each.
+/// Smallest distance between the vertices of two pieces.
+///
+/// A sample of each gives a first distance, which is never too small; then
+/// only the vertices of each piece that are within it of the box of the
+/// other can be closer, and those are all compared, unless they are so many
+/// that a sample of them has to do.
 fn gap(positions: &[Vec3A], a: &[u32], b: &[u32]) -> f32 {
-    let sample = |set: &[u32]| -> Vec<Vec3A> {
+    /// Most pairs compared.
+    const PAIRS: usize = 400_000_000;
+    let closest = |a: &[Vec3A], b: &[Vec3A]| -> f32 {
+        a.par_iter()
+            .map(|p| {
+                b.iter()
+                    .map(|q| p.distance_squared(*q))
+                    .fold(f32::MAX, f32::min)
+            })
+            .reduce(|| f32::MAX, f32::min)
+            .sqrt()
+    };
+    let points = |set: &[u32], stride: usize| -> Vec<Vec3A> {
         set.iter()
-            .step_by((set.len() / 1500).max(1))
+            .step_by(stride)
             .map(|i| positions[*i as usize])
             .collect()
     };
-    let (a, b) = (sample(a), sample(b));
-    a.par_iter()
-        .map(|p| {
-            b.iter()
-                .map(|q| p.distance_squared(*q))
-                .fold(f32::MAX, f32::min)
+    let first = closest(
+        &points(a, (a.len() / 1500).max(1)),
+        &points(b, (b.len() / 1500).max(1)),
+    );
+    let (all_a, all_b) = (points(a, 1), points(b, 1));
+    let bounds = |set: &[Vec3A]| {
+        set.iter().fold((Vec3A::MAX, Vec3A::MIN), |(low, high), p| {
+            (low.min(*p), high.max(*p))
         })
-        .reduce(|| f32::MAX, f32::min)
-        .sqrt()
+    };
+    let beside = |set: &[Vec3A], (low, high): (Vec3A, Vec3A)| -> Vec<Vec3A> {
+        set.iter()
+            .filter(|p| (**p - p.clamp(low, high)).length() <= first)
+            .copied()
+            .collect()
+    };
+    let (near_a, near_b) = (
+        beside(&all_a, bounds(&all_b)),
+        beside(&all_b, bounds(&all_a)),
+    );
+    let pairs = near_a.len().saturating_mul(near_b.len());
+    let stride = (pairs as f64 / PAIRS as f64).sqrt().ceil().max(1.0) as usize;
+    let thin = |set: Vec<Vec3A>| -> Vec<Vec3A> { set.into_iter().step_by(stride).collect() };
+    first.min(closest(&thin(near_a), &thin(near_b)))
 }
 
 /// Thickness of the wall under a sample of the vertices: how far a ray going

@@ -383,8 +383,79 @@ fn a_sweep_winds_around_its_line() {
     for (i, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
         script += &format!("s{i} = {line}\n");
     }
-    let m = model(&format!("{script}all = blend(body, s0, s1, k: 0)"));
+    let m = model(&format!("{script}all = blend(body, s0, s1, s2, k: 0)"));
     assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+}
+
+#[test]
+fn a_coil_takes_a_side_a_phase_and_a_flat_wave() {
+    let tube = "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.03, turns: 2, amplitude: 0.2";
+    // Without a side an upright coil starts in front; `towards` picks another.
+    let front = program(&format!("{tube})"));
+    assert!(inside(&front, 0.0, 0.0, 0.2) && !inside(&front, 0.2, 0.0, 0.0));
+    let right = program(&format!("{tube}, towards: right)"));
+    assert!(inside(&right, 0.2, 0.0, 0.0) && !inside(&right, 0.0, 0.0, 0.2));
+    // A side that leans along the line is taken across it.
+    let leaning = program(&format!("{tube}, towards: (1, 1, 0))"));
+    assert!(inside(&leaning, 0.2, 0.0, 0.0));
+    // A phase of a quarter turn starts where the plain coil is a quarter on.
+    let turned = program(&format!("{tube}, phase: 90)"));
+    assert!(inside(&turned, 0.2, 0.0, 0.0) && inside(&front, 0.2, 0.125, 0.0));
+    // Three phases on one line are three strands that never meet.
+    for (phase, x, z) in [
+        (0.0f32, 0.0, 0.2),
+        (120.0, 0.1732, -0.1),
+        (240.0, -0.1732, -0.1),
+    ] {
+        let strand = program(&format!("{tube}, phase: {phase})"));
+        assert!(inside(&strand, x, 0.0, z), "{phase}");
+        assert_eq!(inside(&front, x, 0.0, z), phase == 0.0, "{phase}");
+    }
+
+    // A flat wave stays in the plane of its side and the line: two whole
+    // waves, from the line to the right first, and nothing in front or behind.
+    let wave = program(&format!("{tube}, flat, towards: right)"));
+    assert!(
+        inside(&wave, 0.0, 0.0, 0.0)
+            && inside(&wave, 0.0, 0.5, 0.0)
+            && inside(&wave, 0.0, 1.0, 0.0)
+    );
+    assert!(inside(&wave, 0.2, 0.125, 0.0) && inside(&wave, -0.2, 0.375, 0.0));
+    assert!(inside(&wave, 0.2, 0.625, 0.0) && inside(&wave, -0.2, 0.875, 0.0));
+    let m = model(&format!("{tube}, flat, towards: right)"));
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert!(points
+        .iter()
+        .all(|(p, _)| p.z.abs() < 1e-5 && p.x.abs() < 0.2001));
+    // With a phase of 90 it begins at a crest.
+    let crest = program(&format!("{tube}, flat, towards: right, phase: 90)"));
+    assert!(inside(&crest, 0.2, 0.0, 0.0) && !inside(&crest, 0.0, 0.0, 0.0));
+    // Waves do not touch each other however many there are: no warning.
+    let many = model("s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.08, turns: 10, amplitude: 0.2, flat)");
+    assert!(many.warnings.is_empty(), "{:#?}", many.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message(&format!("{tube}, towards: up)")).contains("points along the line"));
+    assert!(message(&format!("{tube}, towards: (0, 0, 0))")).contains("`towards` cannot be zero"));
+    assert!(message(&format!("{tube}, phase: right)")).contains("expected a number"));
+    let plain = "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.03";
+    for word in ["flat", "towards: right", "phase: 90"] {
+        let said = message(&format!("{plain}, {word})"));
+        assert!(
+            said.contains("shapes a coiled `sweep`") && said.contains("turns: 2.5"),
+            "{said}"
+        );
+    }
 }
 
 #[test]

@@ -8,6 +8,23 @@ pub struct Coil {
     pub turns: f32,
     /// How far from the curve it goes, spread along the length like the radii.
     pub amplitude: Vec<f32>,
+    /// A wave in one plane instead of a coil: it swings to one side of the
+    /// curve and to the other, and begins on the curve.
+    pub flat: bool,
+    /// The side the coil starts on, or the wave swings to first. It is taken
+    /// across the curve; without it, up, or front for a curve that starts
+    /// upright.
+    pub towards: Option<Vec3>,
+    /// Angle added to the turn, in radians: a coil starts that far around,
+    /// a wave that far into its swing.
+    pub phase: f32,
+}
+
+/// Whether a coil can start towards `side` on a curve through `points`: not
+/// when the curve itself starts that way.
+pub fn crosses(points: &[Vec3], side: Vec3) -> bool {
+    let along = (points[1] - points[0]).normalize_or_zero();
+    side.normalize_or_zero().cross(along).length() > 0.05
 }
 
 /// Most turns of one coil: with more, the cones of a turn are too few for it
@@ -159,8 +176,9 @@ const STEPS: usize = 256;
 /// Moves the points of a curve, given at even steps, onto a coil around it.
 ///
 /// The side the coil starts on is carried along the curve without turning
-/// about it, so the coil turns only as much as it was asked. It starts up,
-/// or in front of a curve that itself starts up or down.
+/// about it, so the coil turns only as much as it was asked. It starts
+/// towards the side asked for, or up, or in front of a curve that itself
+/// starts up or down.
 fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
     let last = fine.len() - 1;
     let centre: Vec<Vec3> = fine.iter().map(|(p, _)| *p).collect();
@@ -168,14 +186,12 @@ fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
         |i: usize| (centre[(i + 1).min(last)] - centre[i.saturating_sub(1)]).normalize_or_zero();
     let across = |side: Vec3, along: Vec3| (side - along * side.dot(along)).normalize_or_zero();
     let start = heading(0);
-    let mut side = across(
-        if start.y.abs() > 0.9 {
-            Vec3::Z
-        } else {
-            Vec3::Y
-        },
-        start,
-    );
+    let first = coil.towards.unwrap_or(if start.y.abs() > 0.9 {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    });
+    let mut side = across(first, start);
     for (i, (point, _)) in fine.iter_mut().enumerate() {
         let along = heading(i);
         let carried = across(side, along);
@@ -183,8 +199,12 @@ fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
             side = carried;
         }
         let t = i as f32 / last as f32;
-        let angle = std::f32::consts::TAU * coil.turns * t;
-        let out = side * angle.cos() + along.cross(side) * angle.sin();
+        let angle = std::f32::consts::TAU * coil.turns * t + coil.phase;
+        let out = if coil.flat {
+            side * angle.sin()
+        } else {
+            side * angle.cos() + along.cross(side) * angle.sin()
+        };
         *point += out * radius_at(&coil.amplitude, t).max(0.0);
     }
 }

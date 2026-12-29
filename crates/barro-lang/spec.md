@@ -128,16 +128,21 @@ noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
 
 ## Coils
 
-`turns`, `amplitude`: wind a `sweep` around its own line, for a curly tail, a spring, a spiral horn, a tendril.
+`turns`, `amplitude`: wind a `sweep` around its own line, for a curly tail, a spring, a spiral horn, a tendril; with `flat`, a wave in one plane, for a wavy lock or a ribbon.
 
 ```
 sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])  # a curly tail
 sweep(spline[(1, 0, 0), (1, 0.5, 0.1), (1, 1, 0)], radius: 0.04, turns: 5, amplitude: 0.2)  # a spring
+sweep(from: (2, 1, 0), dir: down, len: 1, radius[0.03, 0.01], turns: 3, amplitude: 0.08, flat, towards: right)  # a wavy lock
 ```
 
 The points, or `from`, `dir` and `len`, give the line the tube goes around. `turns` is how many times it goes around from start to end, 10 at most and it need not be whole; a negative number winds the other way. `amplitude` is how far from the line it goes: one value all along, or a profile like `radius[...]`. A profile that starts at 0 begins on the line, for a coil that grows out of a body; one that ends small tightens towards the tip.
 
-The coil starts above the line, or in front of a line that starts upright. Turns stay apart while the length of the line divided by `turns` is more than twice the radius; closer ones join into one ribbed body, and a warning says so.
+The coil starts above the line, or in front of a line that starts upright; `towards: right` starts it on that side instead, any direction that is not along the line. `phase: 120` starts it that many degrees further around: three coils on one line with `phase` 0, 120 and 240 are a rope.
+
+`flat` makes it a wave in one plane: the tube swings to the side of `towards` and to the other, `turns` whole waves from start to end, and begins on the line (`phase: 90` begins at a crest). Strands of a lock are the same wave from starts a little apart, joined by a `blend` with a small `k`.
+
+Turns stay apart while the length of the line divided by `turns` is more than twice the radius; closer ones join into one ribbed body, and a warning says so.
 
 `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around. A thin coil in the air prints badly: keep the tube thick and close to the body, or let it rest on the bed.
 
