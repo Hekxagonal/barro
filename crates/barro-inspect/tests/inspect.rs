@@ -434,3 +434,30 @@ fn a_small_foot_that_goes_far_before_it_joins_is_reported_though_it_rises_little
         report.issues
     );
 }
+
+/// A strand that tapers to a tip thinner than a cell of any grid in use.
+fn strand() -> Node {
+    Node::sweep(
+        vec![
+            (Vec3::new(0.1, 1.6, 0.0), 0.003),
+            (Vec3::new(0.1, 1.4, 0.0), 0.0004),
+        ],
+        0,
+    )
+}
+
+#[test]
+fn the_scale_of_a_thin_part_is_the_one_of_its_true_height() {
+    // From the round end at 1.603 to the tip at 1.3996.
+    let height = 0.2034;
+    let report = measure(&strand(), Some(200.0));
+    let scale = report.mm_per_unit.unwrap();
+    assert!(
+        (scale * height / 200.0 - 1.0).abs() < 1e-3,
+        "{scale} mm per unit makes the strand {} mm tall",
+        scale * height
+    );
+    assert_eq!(report.size_mm.unwrap()[1], 200.0);
+    // Enough digits to put the piece back where it was.
+    assert!((scale - 200.0 / height).abs() < 0.05, "{scale}");
+}

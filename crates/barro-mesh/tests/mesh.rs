@@ -512,7 +512,11 @@ fn export_thins_a_mesh_over_the_budget() {
     assert_eq!(full.thinned_from, None);
     assert_eq!(thin.thinned_from, Some(full.triangles));
     assert!(thin.triangles <= 8002 && thin.bytes < full.bytes / 3);
-    assert_eq!(thin.size_mm[2], 40.0);
+    // The scale is the one of the surface: a thinned mesh may have lost a
+    // hair of its height, and is not stretched to make up for it.
+    assert!((full.size_mm[2] - 40.0).abs() < 0.01, "{:?}", full.size_mm);
+    assert!((thin.size_mm[2] - 40.0).abs() < 0.05, "{:?}", thin.size_mm);
+    assert_eq!(full.mm_per_unit, thin.mm_per_unit);
     let roomy = export(
         &program,
         &folder.join("roomy.stl"),
@@ -578,4 +582,56 @@ fn decimation_leaves_no_slivers_along_a_tube() {
         "{:.1}% of the triangles are slivers",
         slivers * 100.0
     );
+}
+
+#[test]
+fn the_scale_of_an_export_does_not_change_with_the_grid() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    // A strand that tapers to a tip thinner than a cell: from the round end
+    // at 1.603 to the tip at 1.3996, around the line x = 0.1.
+    let program = Program::compile(&Node::sweep(
+        vec![
+            (Vec3::new(0.1, 1.6, 0.0), 0.003),
+            (Vec3::new(0.1, 1.4, 0.0), 0.0004),
+        ],
+        0,
+    ));
+    let scale = 200.0 / 0.2034;
+    let folder = std::env::temp_dir().join(format!("barro-scale-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for resolution in [120, 200, 600] {
+        let path = folder.join(format!("strand-{resolution}.obj"));
+        let options = ExportOptions {
+            format: Format::Obj,
+            height_mm: 200.0,
+            resolution,
+            max_triangles: None,
+        };
+        let report = export(&program, &path, options).unwrap();
+        assert!(
+            (report.mm_per_unit - scale).abs() < 0.05,
+            "at {resolution}: {} mm per unit, not {scale}",
+            report.mm_per_unit
+        );
+        // The mesh is where the model is: around x = 0.1, times the scale.
+        let text = std::fs::read_to_string(&path).unwrap();
+        let xs: Vec<f32> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("v "))
+            .map(|line| line.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        let (low, high) = xs
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+        let middle = (low + high) / 2.0;
+        assert!(
+            (middle - 0.1 * scale).abs() < 0.1,
+            "at {resolution}: the strand is around x = {middle} mm, not {}",
+            0.1 * scale
+        );
+        // What the grid lost of the tip is missing from the mesh, not added
+        // to the scale.
+        assert!(report.size_mm[2] <= 200.01, "{:?}", report.size_mm);
+    }
+    std::fs::remove_dir_all(&folder).ok();
 }

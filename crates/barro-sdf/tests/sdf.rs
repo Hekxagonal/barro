@@ -1368,3 +1368,49 @@ fn a_brush_and_a_relief_stay_within_their_mask() {
         }
     }
 }
+
+#[test]
+fn the_extent_is_the_box_of_the_surface_whatever_its_thickness() {
+    let close = |extent: barro_sdf::Aabb, min: Vec3, max: Vec3| {
+        let off = (extent.min - min)
+            .abs()
+            .max_element()
+            .max((extent.max - max).abs().max_element());
+        assert!(off < 2e-5, "{extent:?} is {off} from {min} to {max}");
+    };
+    let ball = Node::sphere(Vec3::new(0.3, -0.2, 1.0), 0.8, 0);
+    close(
+        Program::compile(&ball).extent().unwrap(),
+        Vec3::new(-0.5, -1.0, 0.2),
+        Vec3::new(1.1, 0.6, 1.8),
+    );
+    // Cut flat under the centre: the bottom is the cut.
+    let sitting = Node::flat_base(Node::sphere(Vec3::ZERO, 1.0, 0), -0.6);
+    close(
+        Program::compile(&sitting).extent().unwrap(),
+        Vec3::new(-1.0, -0.6, -1.0),
+        Vec3::ONE,
+    );
+    // A strand whose tip no grid would catch.
+    let strand = Node::sweep(
+        vec![
+            (Vec3::new(0.1, 1.6, 0.0), 0.003),
+            (Vec3::new(0.1, 1.4, 0.0), 0.0004),
+        ],
+        0,
+    );
+    close(
+        Program::compile(&strand).extent().unwrap(),
+        Vec3::new(0.097, 1.3996, -0.003),
+        Vec3::new(0.103, 1.603, 0.003),
+    );
+    // The same strand standing out of a ball much larger than it.
+    let spiked = Node::blend(
+        Node::sphere(Vec3::new(0.0, 1.0, 0.0), 0.45, 0),
+        strand,
+        0.002,
+    );
+    let extent = Program::compile(&spiked).extent().unwrap();
+    assert!((extent.max.y - 1.603).abs() < 2e-5, "{extent:?}");
+    assert!((extent.min.y - 0.55).abs() < 2e-5, "{extent:?}");
+}

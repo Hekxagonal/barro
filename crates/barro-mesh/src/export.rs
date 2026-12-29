@@ -75,8 +75,13 @@ pub struct Report {
     pub open_edges: usize,
     /// Edges where the closed surface touches itself. Slicers usually cope.
     pub pinched_edges: usize,
-    /// Width (X), depth (Z of the model) and height (Y of the model), in millimetres.
+    /// Width (X), depth (Z of the model) and height (Y of the model) of the
+    /// mesh, in millimetres. The height is the one asked for, less what the
+    /// grid lost of a tip thinner than its cells.
     pub size_mm: [f32; 3],
+    /// Millimetres per model unit: the height asked for over the true height
+    /// of the surface. It does not change with the resolution.
+    pub mm_per_unit: f32,
     pub bytes: u64,
 }
 
@@ -124,7 +129,15 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
             (mesh, (open_edges, pinched_edges)) = (thin, defects);
         }
     }
-    let (bytes, size_mm) = encode(&mesh, options.format, options.height_mm)?;
+    // The scale comes from the surface, not from the mesh: a grid that loses
+    // a thin tip makes a shorter mesh, and must not make a larger piece.
+    let mm_per_unit = match program.extent() {
+        Some(extent) if extent.size().y > 0.0 && options.height_mm.is_finite() => {
+            options.height_mm / extent.size().y
+        }
+        _ => scale_of(&mesh, options.height_mm)?,
+    };
+    let (bytes, size_mm) = encode_scaled(&mesh, options.format, mm_per_unit)?;
     std::fs::write(path, &bytes)?;
     Ok(Report {
         triangles: mesh.triangle_count(),
@@ -134,20 +147,17 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
         open_edges,
         pinched_edges,
         size_mm,
+        mm_per_unit,
         bytes: bytes.len() as u64,
     })
 }
 
-/// Encodes `mesh` scaled so that it is `height_mm` tall. Returns the file and
-/// the size of the piece in millimetres (width, depth, height).
-pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
-    let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidInput, message.to_string());
-    if mesh.is_empty() {
-        return Err(invalid("the model has no surface to export"));
-    }
-    if !(height_mm.is_finite() && height_mm > 0.0) {
-        return Err(invalid("the height must be greater than zero"));
-    }
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
+}
+
+/// The lowest and the highest corner of the box of `mesh`.
+fn corners(mesh: &Mesh) -> ([f32; 3], [f32; 3]) {
     let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in &mesh.positions {
         for i in 0..3 {
@@ -155,15 +165,46 @@ pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8
             max[i] = max[i].max(p[i]);
         }
     }
+    (min, max)
+}
+
+/// The scale, in millimetres per unit, that makes `mesh` itself `height_mm`
+/// tall.
+fn scale_of(mesh: &Mesh, height_mm: f32) -> io::Result<f32> {
+    if mesh.is_empty() {
+        return Err(invalid("the model has no surface to export"));
+    }
+    if !(height_mm.is_finite() && height_mm > 0.0) {
+        return Err(invalid("the height must be greater than zero"));
+    }
+    let (min, max) = corners(mesh);
     let height = max[1] - min[1];
     if height <= 0.0 {
         return Err(invalid("the model has no height"));
     }
-    let scale = height_mm / height;
+    Ok(height_mm / height)
+}
+
+/// Encodes `mesh` scaled so that it is `height_mm` tall. Returns the file and
+/// the size of the piece in millimetres (width, depth, height).
+pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
+    encode_scaled(mesh, format, scale_of(mesh, height_mm)?)
+}
+
+/// Encodes `mesh` at `scale` millimetres per unit. Returns the file and the
+/// size of the mesh in millimetres (width, depth, height).
+pub fn encode_scaled(mesh: &Mesh, format: Format, scale: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
+    if mesh.is_empty() {
+        return Err(invalid("the model has no surface to export"));
+    }
+    if !(scale.is_finite() && scale > 0.0) {
+        return Err(invalid("the height must be greater than zero"));
+    }
+    let (min, max) = corners(mesh);
     let size_mm = [
         (max[0] - min[0]) * scale,
         (max[2] - min[2]) * scale,
-        height_mm,
+        (max[1] - min[1]) * scale,
     ];
 
     // Y up to Z up is a quarter turn around X: the front of the model (+Z)

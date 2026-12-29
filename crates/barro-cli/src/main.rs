@@ -799,11 +799,12 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
     match export(&program, path, options) {
         Ok(report) => {
             println!(
-                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {} ({:.0} ms)",
+                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} mm per unit, {} triangles{}, {} ({:.0} ms)",
                 path.display(),
                 report.size_mm[0],
                 report.size_mm[1],
                 report.size_mm[2],
+                report.mm_per_unit,
                 report.triangles,
                 report
                     .thinned_from

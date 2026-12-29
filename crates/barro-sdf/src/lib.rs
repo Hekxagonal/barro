@@ -8,6 +8,7 @@
 //! Axes follow the Barro convention: X right, Y up, +Z is the front of the model.
 
 mod aabb;
+mod extent;
 mod fillet;
 mod grid;
 mod ops;

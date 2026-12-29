@@ -89,7 +89,8 @@ pub struct Report {
     /// Width (X), height (Y) and depth (Z).
     pub size: [f32; 3],
     pub volume: f32,
-    /// Millimetres per model unit, when a height was given.
+    /// Millimetres per model unit, when a height was given: the height over
+    /// the true height of the surface, which is the scale the export uses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mm_per_unit: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -241,6 +242,16 @@ fn round(v: f32) -> f32 {
     (v * digits).round() / digits
 }
 
+/// `v` with `digits` significant digits: for a number that is multiplied
+/// again, such as the scale, where two decimals are too few.
+fn significant(v: f32, digits: i32) -> f32 {
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    let unit = 10f64.powi(digits - 1 - (v.abs() as f64).log10().floor() as i32);
+    ((v as f64 * unit).round() / unit) as f32
+}
+
 fn round3(v: Vec3A) -> [f32; 3] {
     [round(v.x), round(v.y), round(v.z)]
 }
@@ -267,10 +278,16 @@ pub fn inspect(
     let size = max - min;
     let cell = program.bounds().size().max_element() / resolution as f32;
     let name_of = |part: u16| names.get(part as usize).cloned();
+    // The size that is reported, and the scale with it, is the one of the
+    // surface itself: the mesh above loses what is thinner than its cells,
+    // and the export, with another grid, would not agree with it.
+    let measured = program
+        .extent()
+        .map_or(size, |extent| Vec3A::from(extent.size()));
     let mm_per_unit = options
         .height_mm
-        .filter(|h| h.is_finite() && *h > 0.0 && size.y > 0.0)
-        .map(|h| h / size.y);
+        .filter(|h| h.is_finite() && *h > 0.0 && measured.y > 0.0)
+        .map(|h| h / measured.y);
 
     let solids = solids(&mesh, &positions);
     let total_volume: f64 = solids.iter().map(|s| s.volume).sum();
@@ -494,14 +511,14 @@ pub fn inspect(
         ));
     }
 
-    let model_height = size.y.max(1e-12);
+    let model_height = measured.y.max(1e-12);
     Some(Report {
-        size: round3(size),
+        size: round3(measured),
         volume: round(
             solid_volume as f32 + solids.iter().map(|s| s.volume.min(0.0)).sum::<f64>() as f32,
         ),
-        mm_per_unit: mm_per_unit.map(round),
-        size_mm: mm_per_unit.map(|s| round3(size * s)),
+        mm_per_unit: mm_per_unit.map(|s| significant(s, 6)),
+        size_mm: mm_per_unit.map(|s| round3(measured * s)),
         volume_cm3: mm_per_unit.map(|s| round(total_volume as f32 * s * s * s / 1000.0)),
         pieces: piece_reports,
         cavities,
