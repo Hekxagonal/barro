@@ -169,6 +169,22 @@ lock(spline[head.top, (0.7, 0.3, 0.6), (0.75, -0.9, 0.5)], strands: 6, width[0.1
 
 A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
 
+## Copies
+
+`copies`: a `sweep` or a `lock` repeated about an axis, each copy a little different, as one part: a head of hair, a mane, tentacles, petals, the legs of a spider.
+
+```
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], width[0.14, 0.16, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: right, on: head, copies: 18, around: head.center, spread: 250, vary: 0.5)  # hair down the back and the sides
+sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies: 8, around: (0, 0, 0))  # eight arms all the way round
+```
+
+`copies` is how many, 2 to 64, the line as written included. They turn about the axis through the point `around`; `axis` is its direction, `up` when left out (`axis: front` for a mane around a face). With no `spread` they go all the way round, the first on the line as written; `spread: 250` is a fan of that many degrees with the line as written in its middle.
+
+`vary`, 0 to 1, makes each copy its own: where it is in the fan, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
+
+`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance, as a fringe or a parting, is another line with its own copies.
+
 ## Anchors
 
 Place parts relative to other parts instead of computing coordinates:

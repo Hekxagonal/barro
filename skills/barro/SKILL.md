@@ -5,7 +5,7 @@ description: Model organic shapes for 3D printing with the Barro MCP tools (eval
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils, locks) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils, locks, copies) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
 
 ## Requirements
 
@@ -219,7 +219,7 @@ Fractions of the total height `H` to the top of the head, ears not counted. Star
 
 Sitting: the body is an upright pear 0.48 wide, straight front legs 0.085 either side, haunches as two ellipsoids low at the sides, feet ahead of them, the tail lying on the bed against the body.
 
-Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw. A tail that curls, a spring or a spiral horn is a `sweep` with `turns` and `amplitude` (the guide of "coils"), and a wavy lock or ribbon is the same with `flat`, not points of a helix or a wave worked out by hand. Strands of hair side by side are one `lock` (the guide of "locks"), not one `sweep` for each strand, and `on: head` keeps a lock or a sweep out of the head, so its points need only be near the surface; for a print, keep its tube as thick as any tail and the coil close to the body.
+Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw. A tail that curls, a spring or a spiral horn is a `sweep` with `turns` and `amplitude` (the guide of "coils"), and a wavy lock or ribbon is the same with `flat`, not points of a helix or a wave worked out by hand. Strands of hair side by side are one `lock` (the guide of "locks"), not one `sweep` for each strand, and `on: head` keeps a lock or a sweep out of the head, so its points need only be near the surface. Many of one thing around a centre (locks all over a head, a mane, tentacles, petals) are one line with `copies`, `around` and `vary` (the guide of "copies"), not a line written out for each; for a print, keep its tube as thick as any tail and the coil close to the body.
 
 ### Other subjects
 

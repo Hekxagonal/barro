@@ -154,29 +154,7 @@ fn least(points: &[Vec3], radii: &[f32]) -> usize {
 /// wound when there is a `coil`, and at each step the direction across it in
 /// which the strands of a ribbon lie.
 fn stepped(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> (Vec<(Vec3, f32)>, Vec<Vec3>) {
-    let spans = points.len() - 1;
-    // The curve as a fine polyline, to measure it.
-    let mut line = vec![points[0]];
-    if spans == 1 {
-        line.push(points[1]);
-    } else {
-        const FINE: usize = 24;
-        let at = |i: isize| -> Vec3 {
-            if i < 0 {
-                points[0] * 2.0 - points[1]
-            } else if i as usize >= points.len() {
-                points[spans] * 2.0 - points[spans - 1]
-            } else {
-                points[i as usize]
-            }
-        };
-        for i in 0..spans as isize {
-            for step in 1..=FINE {
-                let t = step as f32 / FINE as f32;
-                line.push(catmull_rom(at(i - 1), at(i), at(i + 1), at(i + 2), t));
-            }
-        }
-    }
+    let line = polyline(points);
     let mut lengths = vec![0.0f32];
     for pair in line.windows(2) {
         lengths.push(lengths[lengths.len() - 1] + (pair[1] - pair[0]).length());
@@ -202,6 +180,68 @@ fn stepped(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> (Vec<(Vec3, f
         .collect();
     let across = wind(&mut fine, coil);
     (fine, across)
+}
+
+/// The curve through `points` as a fine polyline, to measure it: [`FINE`]
+/// steps for each span, or the two points of a straight one.
+fn polyline(points: &[Vec3]) -> Vec<Vec3> {
+    let spans = points.len() - 1;
+    let mut line = vec![points[0]];
+    if spans == 1 {
+        line.push(points[1]);
+        return line;
+    }
+    let at = |i: isize| -> Vec3 {
+        if i < 0 {
+            points[0] * 2.0 - points[1]
+        } else if i as usize >= points.len() {
+            points[spans] * 2.0 - points[spans - 1]
+        } else {
+            points[i as usize]
+        }
+    };
+    for i in 0..spans as isize {
+        for step in 1..=FINE {
+            let t = step as f32 / FINE as f32;
+            line.push(catmull_rom(at(i - 1), at(i), at(i + 1), at(i + 2), t));
+        }
+    }
+    line
+}
+
+/// Steps of [`polyline`] in each span of a curve.
+const FINE: usize = 24;
+
+/// The points of a curve that is the first `share` (0 to 1) of the length of
+/// the one through `points`: the points it passes up to there, and where it
+/// is cut.
+pub fn shortened(points: &[Vec3], share: f32) -> Vec<Vec3> {
+    let line = polyline(points);
+    let total: f32 = line.windows(2).map(|w| (w[1] - w[0]).length()).sum();
+    let target = total * share.clamp(0.0, 1.0);
+    let mut walked = 0.0;
+    for (i, pair) in line.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).length();
+        if walked + step >= target || i + 2 == line.len() {
+            let cut = pair[0].lerp(
+                pair[1],
+                ((target - walked) / step.max(1e-12)).clamp(0.0, 1.0),
+            );
+            // The span the cut is in, and the points before it.
+            let span = if points.len() == 2 { 0 } else { i / FINE };
+            let mut kept = points[..=span].to_vec();
+            if (cut - kept[span]).length() < 1e-4 * total.max(1e-6) {
+                if span == 0 {
+                    return vec![points[0], points[0].lerp(points[1], 1e-3)];
+                }
+                return kept;
+            }
+            kept.push(cut);
+            return kept;
+        }
+        walked += step;
+    }
+    points.to_vec()
 }
 
 /// Picks the cones of a tube given at even steps: at least `least`, at most

@@ -79,6 +79,13 @@ tail = sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 
 pig  = blend(body, tail, k: 0.04)
 ```
 
+| `copies` | `sweep`, `lock` | Repeats the line about an axis, as one part: how many there are, the line as written included, a whole number from 2 to 64. A lock has at most 384 strands in all its copies. It needs `around`. |
+| `around` | `sweep`, `lock` | With `copies`: a point of the axis the copies turn about. |
+| `axis` | `sweep`, `lock` | With `copies`: the direction of that axis; `up` when left out. |
+| `spread` | `sweep`, `lock` | With `copies`: degrees from the first copy to the last, up to 360 and not zero. 360, or left out, is all the way round, the first copy on the line as written; less is a fan with the line as written in its middle. |
+| `vary` | `sweep`, `lock` | With `copies`: how much each copy differs from the others, 0 to 1; 0 when left out. It moves a copy within its place in the fan (up to 0.4 of a step at 1), leans it (up to 0.12 of its length each way), shortens it (up to 35%), scales its radius and width (25%), the amplitude (40%) and the turns (30%), and shifts the phase (up to half a turn). `on` is applied to each copy after that. |
+| `seed` | `sweep`, `lock` | With `copies`: a whole number from 0 to 65535 that picks the draw of `vary`; the same seed gives the same copies. 0 when left out. |
+
 A lock, for hair, a ribbon or a tassel:
 
 ```barro
@@ -86,6 +93,15 @@ target display
 head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
 wavy = lock(spline[head.surface(0.2, 0.8, 0.7), head.surface(0.7, 0.5, 0.8) + front * 0.05, (0.85, -0.3, 0.6), (0.8, -1, 0.55)], strands: 6, width[0.1, 0.11, 0.07, 0.02], radius[0.014, 0.014, 0.01, 0.004], turns: 3, amplitude[0, 0.05, 0.08, 0.05], flat, towards: right)
 hair = blend(head, wavy, k: 0)
+```
+
+Copies of one lock for a head of hair: `towards`, `on` and the wave turn with each copy.
+
+```barro
+target display
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+locks = lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], width[0.14, 0.16, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: right, on: head, copies: 18, around: head.center, spread: 250, vary: 0.5, seed: 3)
+hair = blend(head, locks, k: 0)
 ```
 
 ## Junctions

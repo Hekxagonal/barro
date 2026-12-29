@@ -705,6 +705,192 @@ fn a_line_lies_on_a_shape_it_is_told_to() {
 }
 
 #[test]
+fn copies_turn_about_an_axis_and_vary_with_a_seed() {
+    type Chain = Vec<(barro_sdf::Vec3, f32)>;
+    let chains = |source: &str| -> Vec<Chain> {
+        let m = model(source);
+        let (points, strands) = m
+            .nodes
+            .iter()
+            .flatten()
+            .find_map(|node| match node {
+                barro_sdf::Node::Sweep {
+                    points, strands, ..
+                } => Some((points.clone(), strands.clone())),
+                _ => None,
+            })
+            .expect("a sweep");
+        let mut cuts: Vec<usize> = strands.iter().map(|at| *at as usize).collect();
+        cuts.insert(0, 0);
+        cuts.push(points.len());
+        cuts.windows(2)
+            .map(|w| points[w[0]..w[1]].to_vec())
+            .collect()
+    };
+    // The same tube: the same ends, and every point of one on the line of
+    // the other with its radius there. A turned copy may take a cone more.
+    let near = |a: &Chain, b: &Chain| {
+        let on = |p: &(barro_sdf::Vec3, f32), chain: &Chain| {
+            chain.windows(2).any(|w| {
+                let along = w[1].0 - w[0].0;
+                let t = ((p.0 - w[0].0).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                (w[0].0 + along * t - p.0).length() < 2e-3
+                    && (w[0].1 + (w[1].1 - w[0].1) * t - p.1).abs() < 2e-3
+            })
+        };
+        let ends = |a: &(barro_sdf::Vec3, f32), b: &(barro_sdf::Vec3, f32)| {
+            (a.0 - b.0).length() < 1e-4 && (a.1 - b.1).abs() < 1e-6
+        };
+        a.len().abs_diff(b.len()) <= 2
+            && ends(&a[0], &b[0])
+            && ends(&a[a.len() - 1], &b[b.len() - 1])
+            && a.iter().all(|p| on(p, b))
+            && b.iter().all(|p| on(p, a))
+    };
+    let about_y = |chain: &Chain, degrees: f32| -> Chain {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        chain
+            .iter()
+            .map(|(p, r)| {
+                let turned =
+                    barro_sdf::Vec3::new(p.x * cos + p.z * sin, p.y, p.z * cos - p.x * sin);
+                (turned, *r)
+            })
+            .collect()
+    };
+    let arm = "s = sweep(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], radius[0.2, 0.05]";
+    let plain = chains(&format!("{arm})")).remove(0);
+
+    // All the way round: the first is the line as written and each of the
+    // others is the one before, turned by a fourth of a turn.
+    let ring = chains(&format!("{arm}, copies: 4, around: (0, 0, 0))"));
+    assert_eq!(ring.len(), 4);
+    for (i, chain) in ring.iter().enumerate() {
+        assert!(near(chain, &about_y(&plain, 90.0 * i as f32)), "copy {i}");
+    }
+    // The axis goes through the point given.
+    let moved = chains(&format!("{arm}, copies: 2, around: (1, 5, 0))"));
+    let end = moved[1][moved[1].len() - 1].0;
+    assert!(
+        (end - barro_sdf::Vec3::new(0.0, 0.0, -0.3)).length() < 1e-4,
+        "{end}"
+    );
+    // A fan has the line as written in its middle.
+    let fan = chains(&format!("{arm}, copies: 3, around: (0, 0, 0), spread: 90)"));
+    assert!(near(&fan[1], &plain));
+    assert!(near(&fan[0], &about_y(&plain, -45.0)));
+    assert!(near(&fan[2], &about_y(&plain, 45.0)));
+    // Another axis: about front, a point on the right goes up.
+    let wheel = chains(&format!(
+        "{arm}, copies: 4, around: (0, 0, 0), axis: front)"
+    ));
+    let tip = wheel[1][wheel[1].len() - 1].0;
+    assert!(
+        (tip - barro_sdf::Vec3::new(0.0, 2.0, 0.3)).length() < 1e-4,
+        "{tip}"
+    );
+
+    // A coil turns with its copy: the side it starts on is carried round.
+    let curl = "s = sweep(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], radius: 0.05, turns: 2, amplitude: 0.1";
+    let one = chains(&format!("{curl})")).remove(0);
+    for towards in ["", ", towards: front"] {
+        let one = if towards.is_empty() {
+            one.clone()
+        } else {
+            chains(&format!("{curl}{towards})")).remove(0)
+        };
+        let two = chains(&format!("{curl}{towards}, copies: 2, around: (0, 0, 0))"));
+        assert!(near(&two[0], &one), "{towards}");
+        assert!(near(&two[1], &about_y(&one, 180.0)), "{towards}");
+    }
+
+    // The copies of a lock are all its strands, in one part, and it is
+    // anchored on the line as written.
+    let lock =
+        "l = lock(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], strands: 4, width[0.2, 0.05]";
+    let single = chains(&format!("{lock})"));
+    let three = chains(&format!("{lock}, copies: 3, around: (0, 0, 0))"));
+    assert_eq!(three.len(), 12);
+    for (i, strand) in single.iter().enumerate() {
+        assert!(near(&three[i], strand));
+        assert!(near(&three[4 + i], &about_y(strand, 120.0)));
+    }
+    let probe = |rest: &str| {
+        let source =
+            format!("{lock}{rest})\nprobe = sphere(at: l.end, r: 0.01)\nm = blend(l, probe, k: 0)");
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center
+    };
+    assert!(
+        (probe("") - probe(", copies: 5, around: (0, 0, 0), spread: 80, vary: 1")).length() < 1e-5
+    );
+
+    // `vary` makes each copy its own: where it is in the fan, how long and
+    // how thick it is. The same seed draws the same copies, another seed
+    // others, and none strays far.
+    let varied = |seed: u32| {
+        chains(&format!(
+            "{arm}, copies: 12, around: (0, 0, 0), vary: 0.6, seed: {seed})"
+        ))
+    };
+    let (a, again, other) = (varied(1), varied(1), varied(2));
+    assert_eq!(a, again);
+    assert_ne!(a, other);
+    let reach = |chain: &Chain| chain[chain.len() - 1].0.length();
+    let (mut shortest, mut longest) = (f32::MAX, 0.0f32);
+    for (i, chain) in a.iter().enumerate() {
+        assert!(!near(chain, &about_y(&plain, 30.0 * i as f32)), "copy {i}");
+        shortest = shortest.min(reach(chain));
+        longest = longest.max(reach(chain));
+        assert!((0.15..=0.25).contains(&chain[0].1), "{}", chain[0].1);
+        // The start does not move from its place on the ring by much.
+        assert!((chain[0].0.length() - 0.2).abs() < 1e-4);
+    }
+    assert!(longest < 2.4 && shortest > 1.2, "{shortest} {longest}");
+    assert!(longest - shortest > 0.15, "{shortest} {longest}");
+
+    // Varied copies still lie on the shape they are told to.
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let hair = chains(&format!(
+        "{ball}l = lock(spline[(0, 1.02, 0), (0.6, 0.7, 0), (1.05, -0.2, 0)], strands: 3, width[0.2, 0.05], radius: 0.03, turns: 2, amplitude: 0.1, flat, towards: front, on: ball, copies: 8, around: (0, 0, 0), vary: 1, seed: 7)"
+    ));
+    assert_eq!(hair.len(), 24);
+    let nearest = hair
+        .iter()
+        .flatten()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!(nearest > 1.0 + 0.5 * 0.03 * 0.75 - 6e-3, "{nearest}");
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    assert!(message(&format!("{arm}, copies: 4)")).contains("needs `around`"));
+    assert!(message(&format!("{arm}, spread: 90)")).contains("has no `copies`"));
+    assert!(message(&format!("{arm}, seed: 2)")).contains("`seed` places the copies"));
+    for count in ["1", "2.5", "65"] {
+        assert!(
+            message(&format!("{arm}, copies: {count}, around: (0, 0, 0))"))
+                .contains("from 2 to 64")
+        );
+    }
+    let fanned = format!("{arm}, copies: 4, around: (0, 0, 0)");
+    assert!(message(&format!("{fanned}, spread: 0)")).contains("not zero"));
+    assert!(message(&format!("{fanned}, spread: 400)")).contains("up to 360"));
+    assert!(message(&format!("{fanned}, vary: 1.5)")).contains("from 0 to 1"));
+    assert!(message(&format!("{fanned}, seed: -1)")).contains("whole number"));
+    assert!(message(&format!("{fanned}, axis: (0, 0, 0))")).contains("cannot be zero"));
+    let thick = "l = lock(from: (0.2, 0, 0), dir: right, len: 1, width: 0.5, strands: 24";
+    assert!(
+        message(&format!("{thick}, copies: 20, around: (0, 0, 0))")).contains("at most 16 copies")
+    );
+}
+
+#[test]
 fn a_coil_says_how_to_fix() {
     let message = |source: &str| {
         let e = errors(source);
@@ -1362,7 +1548,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 9);
+    assert_eq!(scenes.len(), 10);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");
