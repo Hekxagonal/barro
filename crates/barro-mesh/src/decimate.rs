@@ -1,4 +1,5 @@
-//! Thinning a mesh: fewer triangles where the surface is flat.
+//! Thinning a mesh: fewer triangles where the surface is flat, without
+//! leaving needles.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -116,6 +117,11 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+fn shape_of(positions: &[[f64; 3]], face: [u32; 3]) -> f64 {
+    let [p, q, r] = face.map(|v| positions[v as usize]);
+    shape(p, q, r)
+}
+
 struct Work {
     positions: Vec<[f64; 3]>,
     quadrics: Vec<Quadric>,
@@ -125,6 +131,51 @@ struct Work {
     around: Vec<Vec<u32>>,
     stamps: Vec<u32>,
     queue: BinaryHeap<Candidate>,
+    /// What a needle costs, as the square of a distance: see [`Work::needles`].
+    shape: f64,
+}
+
+/// How far a triangle is from a well shaped one, times its area: zero down
+/// to [`FAIR`], and growing with the square of its longest edge for a needle.
+fn needle(p: [f64; 3], q: [f64; 3], r: [f64; 3]) -> f64 {
+    let (u, v, w) = (sub(q, p), sub(r, p), sub(r, q));
+    let n = cross(u, v);
+    let area = 0.5 * dot(n, n).sqrt();
+    let edges = dot(u, u) + dot(v, v) + dot(w, w);
+    (edges / (4.0 * 3f64.sqrt()) - area / FAIR).max(0.0)
+}
+
+/// The shape of a triangle that costs nothing, where 1 is an equilateral one
+/// and 0 a needle (4 * sqrt(3) * area over the sum of the squared edges).
+const FAIR: f64 = 0.5;
+
+/// The deviation a needle is worth, as a share of the typical edge of the
+/// mesh before thinning. Measured on tubes, a hand and two figures at 200
+/// cells: 0.3 leaves under 1% of the triangles below a shape of 0.3, where
+/// there were 4% to 30%, and the surface is a few hundredths of a cell
+/// farther from the triangles.
+const NEEDLE: f64 = 0.3;
+
+/// How far the normals around an edge spread, as 1 minus the length of their
+/// mean, from which the surface counts as fully curved: about one degree
+/// between neighbouring faces. Under it a needle costs in proportion.
+const CURVED: f64 = 1e-4;
+
+/// A collapse may not leave a triangle with a shape under this, unless the
+/// triangle was already that thin: a file with triangles of no area is one a
+/// slicer has to repair.
+const FLAT: f64 = 0.02;
+
+/// The shape of a triangle, from 1 for an equilateral one to 0 for one with
+/// no area.
+fn shape(p: [f64; 3], q: [f64; 3], r: [f64; 3]) -> f64 {
+    let (u, v, w) = (sub(q, p), sub(r, p), sub(r, q));
+    let n = cross(u, v);
+    let edges = dot(u, u) + dot(v, v) + dot(w, w);
+    if edges <= 0.0 {
+        return 0.0;
+    }
+    2.0 * 3f64.sqrt() * dot(n, n).sqrt() / edges
 }
 
 impl Work {
@@ -145,6 +196,44 @@ impl Work {
         found
     }
 
+    /// How much worse the triangles around the edge `a`-`b` are shaped once
+    /// both ends sit at `to`, where the surface curves. Never negative: a
+    /// better shape is not paid for. On a flat area it is zero, since a thin
+    /// triangle there is as good as any other.
+    fn needles(&self, a: u32, b: u32, to: [f64; 3]) -> f64 {
+        let mut worse = 0.0;
+        // The normals of the faces around the edge, added up: as long as
+        // their lengths together when they all point the same way.
+        let (mut sum, mut lengths) = ([0.0; 3], 0.0);
+        for (moved, other) in [(a, b), (b, a)] {
+            for f in &self.around[moved as usize] {
+                let face = self.faces[*f as usize];
+                let [p, q, r] = face.map(|v| self.positions[v as usize]);
+                let n = cross(sub(q, p), sub(r, p));
+                if moved == a || !face.contains(&other) {
+                    sum = [sum[0] + n[0], sum[1] + n[1], sum[2] + n[2]];
+                    lengths += dot(n, n).sqrt();
+                }
+                if face.contains(&other) {
+                    continue;
+                }
+                let [p2, q2, r2] = face.map(|v| {
+                    if v == moved {
+                        to
+                    } else {
+                        self.positions[v as usize]
+                    }
+                });
+                worse += needle(p2, q2, r2) - needle(p, q, r);
+            }
+        }
+        if lengths <= 0.0 {
+            return 0.0;
+        }
+        let spread = 1.0 - dot(sum, sum).sqrt() / lengths;
+        worse.max(0.0) * (spread / CURVED).clamp(0.0, 1.0)
+    }
+
     fn consider(&mut self, a: u32, b: u32) {
         let (a, b) = (a.min(b), a.max(b));
         let mut q = self.quadrics[a as usize];
@@ -162,8 +251,9 @@ impl Work {
                     .min_by(|x, y| q.error(*x).total_cmp(&q.error(*y)))
                     .unwrap()
             });
+        let cost = q.error(to).max(0.0) + self.shape * self.needles(a, b, to);
         self.queue.push(Candidate {
-            cost: q.error(to).max(0.0),
+            cost,
             a,
             b,
             stamps: (self.stamps[a as usize], self.stamps[b as usize]),
@@ -206,6 +296,10 @@ impl Work {
                 if la <= 1e-12 * lb.max(1e-300) || dot(before, after) < 0.3 * lb * la {
                     return 0;
                 }
+                let flat = shape(p, q, r);
+                if flat < FLAT && flat < shape_of(&self.positions, face) {
+                    return 0;
+                }
             }
         }
 
@@ -238,8 +332,9 @@ impl Work {
 
 /// A mesh with the shape of `mesh` and about `target` triangles: edges are
 /// merged where that changes the surface the least (quadric error metrics),
-/// so flat areas lose triangles first and creases keep theirs. A closed mesh
-/// stays closed. The result can have more triangles than `target` when no
+/// so flat areas lose triangles first and creases keep theirs. A merge that
+/// leaves long thin triangles costs more, so a tube is not thinned along its
+/// length alone. A closed mesh stays closed. The result can have more triangles than `target` when no
 /// other edge can go without folding the surface.
 ///
 /// Normals and parts are the ones of the vertices that stay; call
@@ -257,6 +352,7 @@ pub fn decimate(mesh: &Mesh, target: usize) -> Mesh {
         stamps: vec![0; positions.len()],
         alive: vec![true; faces.len()],
         queue: BinaryHeap::new(),
+        shape: 0.0,
         positions,
         faces,
     };
@@ -276,6 +372,19 @@ pub fn decimate(mesh: &Mesh, target: usize) -> Mesh {
             work.around[v as usize].push(f as u32);
         }
     }
+    // A needle is worth a deviation of a fraction of the edges of the mesh
+    // as it came: along a tube, where nothing is lost by merging edges
+    // lengthwise, triangles stay even until the budget asks for more.
+    let surface: f64 = work
+        .faces
+        .iter()
+        .map(|face| {
+            let n = work.normal(*face);
+            0.5 * dot(n, n).sqrt()
+        })
+        .sum();
+    let edge = (surface / work.faces.len() as f64 * 4.0 / 3f64.sqrt()).sqrt();
+    work.shape = (NEEDLE * edge) * (NEEDLE * edge);
     for f in 0..work.faces.len() {
         let [a, b, c] = work.faces[f];
         for (v, w) in [(a, b), (b, c), (c, a)] {

@@ -132,7 +132,7 @@ To write the image and a mesh ready for a slicer:
 cargo run --release -p barro-cli -- run examples/fish.barro --view fish.png --export fish.3mf --height 60
 ```
 
-The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all).
+The extension picks the format. STL and 3MF are in millimetres with Z up and the piece sitting on the bed; OBJ is in millimetres and GLB in metres, both with Y up. `--part <NAME>` shows and exports a single part, `--focus <NAME>` draws the views close around a part of the whole model, `--mode silhouette` (or `parts`, `curvature`) changes what the image shows, `--inspect` prints the measures and the print checks as JSON, and `--triangles <COUNT>` sets the most triangles in the file (100000 by default, 0 keeps them all). The mesh is made to print and to look at: thinning keeps triangles even where the surface curves and long where it is flat, and nothing lays them out for bending with bones.
 
 To compare a model with a picture of what it should be, a sheet of 3D renders of one object from the front, a side and the back on a plain background:
 

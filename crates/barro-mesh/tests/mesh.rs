@@ -522,3 +522,60 @@ fn export_thins_a_mesh_over_the_budget() {
     assert_eq!(roomy.thinned_from, None);
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// Shape of each triangle, from 1 for an equilateral one down to 0 for a
+/// needle: 4 * sqrt(3) * area over the sum of the squared edges.
+fn qualities(mesh: &Mesh) -> Vec<f32> {
+    mesh.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| Vec3::from(mesh.positions[i as usize]));
+            let edges =
+                (b - a).length_squared() + (c - b).length_squared() + (a - c).length_squared();
+            4.0 * 3f32.sqrt() * 0.5 * (b - a).cross(c - a).length() / edges.max(f32::MIN_POSITIVE)
+        })
+        .collect()
+}
+
+/// Four straight fingers on a palm: thin tubes, nearly flat along their length.
+fn fingers() -> Program {
+    let mut hand = Node::ellipsoid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.45, 0.4, 0.12), 0);
+    for (i, x) in [-0.33f32, -0.11, 0.11, 0.33].into_iter().enumerate() {
+        let finger = Node::capsule(
+            Vec3::new(x, 0.3, 0.0),
+            Vec3::new(x * 1.2, 1.2 - x.abs() * 0.4, 0.02),
+            0.095,
+            0.075,
+            i as u16 + 1,
+        );
+        hand = Node::blend(hand, finger, 0.06);
+    }
+    Program::compile(&hand)
+}
+
+#[test]
+fn decimation_leaves_no_slivers_along_a_tube() {
+    let program = fingers();
+    let full = extract(
+        &program,
+        MeshOptions {
+            resolution: 200,
+            sharp: true,
+        },
+    );
+    let cell = program.bounds().size().max_element() / 200.0;
+    let mut thin = decimate(&full, full.triangle_count() / 15);
+    thin.refit(&program, cell);
+    assert_eq!(thin.edge_defects(), (0, 0));
+    let quality = qualities(&thin);
+    let slivers = quality.iter().filter(|q| **q < 0.3).count() as f32 / quality.len() as f32;
+    let worst = quality.iter().copied().fold(f32::MAX, f32::min);
+    assert!(worst > 0.02, "a triangle has a shape of {worst}");
+    assert!(
+        slivers < 0.01,
+        "{:.1}% of the triangles are slivers",
+        slivers * 100.0
+    );
+}

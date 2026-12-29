@@ -22,7 +22,7 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 
 ### Left out of phase 3
 
-- **Uniform remesh.** Decimation already puts triangles where the surface curves; no case has asked for more.
+- **Uniform remesh.** Decimation already puts triangles where the surface curves, and since 2026-12-29 it keeps them even there (see "Issues from GitHub"); a remesh that makes every triangle the same size was asked for a mesh to bend with bones, which is the sister project's use, and was not built.
 - **Adaptive octree in Dual Contouring.** Sampling is pruned by blocks, and the exported mesh has Dual Contouring vertices, but on a regular grid.
 - **`.sdf` grid format.** Nothing reads it today.
 - **A BVH for the GPU raymarcher.** The shader runs every instruction for every pixel; only sweeps are skipped by their box. Fine for the models so far, a cost that grows with the number of parts.
@@ -213,6 +213,12 @@ Reported by the owner on 2026-12-28: turning a model in the viewer or on the gra
 - The mesh now has the clay of the shader, so the colour does not jump when one takes the place of the other.
 - Measured in Edge on an RTX 3050 Laptop, dragging for 4 s at about 1.4 million pixels: the wizard went from 3 pictures in the whole drag, each about 4 s late, to one for every step of the drag, with the GPU mostly under 30%. The exact picture is there about 1.7 s after the release (the wizard and the dragon), 0.4 s for two spheres.
 - The exact picture itself costs what it did, about 1 s of GPU for the wizard; in clay about two thirds of it is `openness`. A shader written out for one model instead of running the bytecode took 50 s to compile, and a stack without colours saved 8%: neither was kept.
+
+### Issues from GitHub
+
+The four issues open on 2026-12-29, fixed or answered on the branch `claude/github-issues-32544f`.
+
+- **#9, thin triangles in a thinned mesh.** Merging edges by the quadric error alone thins a tube along its length, where nothing is lost: on four fingers on a palm at 200 cells, 14% to 30% of the triangles had a shape under 0.3 (4 * sqrt(3) * area over the sum of the squared edges, 1 for an equilateral one), and a few had no area at all after `refit`. A merge now also costs what it worsens the shape of the triangles around it, where the surface curves, and one that leaves a triangle with a shape under 0.02 is refused. Measured at 30%, 10% and 3% of the triangles on the fingers, the open hand, the mouse, two spheres and a shape with cut edges: under 1.2% below 0.3 everywhere (0.2% to 1% on the fingers), no triangle under 0.02, and the triangles a few hundredths of a cell farther from the surface (0.025 to 0.043 of a cell on the fingers at 10%). A flat face is thinned as before, needles included: they cost nothing there. Thinning takes up to twice as long (0.3 to 2.7 s for 110 to 270 thousand triangles). Not built from the issue: an isotropic remesh, a line about triangle shape in `inspect` (it judges the model, not the mesh) and merging the few thin triangles of a mesh that is not thinned (1 in 10,000 on the hand, none without area).
 
 ### Smaller things noticed on the way
 
