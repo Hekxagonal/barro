@@ -32,6 +32,9 @@ fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
 const TAU = 6.2831853;
 // Where the flat top of a band ends: `LAYER_TOP` in `barro_sdf`.
 const LAYER_TOP = 0.6;
+// A grab: the steepest its weight gets and the corrections it makes, as
+// `GRAB_SLOPE` in `barro_sdf`; `GRAB_STEPS` there is the four steps of `unwarp`.
+const GRAB_SLOPE = 1.54;
 
 // The colours of `barro_render::part_color`, in the same order.
 fn part_color(part: f32) -> vec3f {
@@ -176,13 +179,24 @@ fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
     let c = cos(s1);
     return vec4f(radius - (dx * c + dy * s), len + dy * c - dx * s, q.z, 1.0);
   }
-  if (code == 19) {
-    let long = len * s1;
-    let y = clamp(q.y, 0.0, long) / s1 + max(q.y - long, 0.0) + min(q.y, 0.0);
-    return vec4f(q.x, y, q.z, min(s1, 1.0));
+  if (code == 20) {
+    // `GRAB_STEPS` corrections, written out: a loop here, inside the loops
+    // of the march, is more than some drivers compile.
+    let c1 = grab_back(q, q, len, s1);
+    let c2 = grab_back(q, c1, len, s1);
+    let c3 = grab_back(q, c2, len, s1);
+    return vec4f(grab_back(q, c3, len, s1), 1.0 - GRAB_SLOPE * s1 / len);
   }
   let scale = s1 + (to - s1) * clamp(q.y / len, 0.0, 1.0);
   return vec4f(q.x / scale, q.y, q.z / scale, scale);
+}
+
+// One correction of the way back through a grab: where `q` came from, given
+// the last guess `c`.
+fn grab_back(q: vec3f, c: vec3f, len: f32, by: f32) -> vec3f {
+  let t = length(c) / len;
+  let w = max(1.0 - t * t, 0.0);
+  return q - vec3f(0.0, by * w * w, 0.0);
 }
 
 // The field at `p`: rgb is the colour of the parts there, w the distance.
@@ -191,6 +205,11 @@ fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
 fn map(start: vec3f, band: f32) -> vec4f {
   var stack: array<vec4f, 32>;
   var warps: array<vec4f, 8>;
+  // For each open warp: how far the point is from what it moves, how much
+  // it squeezes space there, and how fast that grows with the distance.
+  var slacks: array<vec3f, 8>;
+  // How much of the next brush or relief its mask lets through.
+  var weight = 1.0;
   var top = 0;
   var open = 0;
   var p = start;
@@ -285,25 +304,50 @@ fn map(start: vec3f, band: f32) -> vec4f {
         let d = stack[top - 1].w;
         stack[top - 1].w = max(d, -(d + h.z));
       }
-      case 9, 10, 11, 19 {
+      case 9, 10, 11, 20 {
         let x = b.xyz;
         let y = c.xyz;
         let z = cross(x, y);
         let local = p - a.xyz;
-        let q = unwarp(code, vec3f(dot(local, x), dot(local, y), dot(local, z)), h.z, h.w, a.w);
+        let at = vec3f(dot(local, x), dot(local, y), dot(local, z));
+        let q = unwarp(code, at, h.z, h.w, a.w);
         warps[open] = vec4f(p, q.w);
+        if (code == 20) {
+          let t = min(length(q.xyz) / h.z, 1.0);
+          slacks[open] = vec3f(
+            max(length(at) - h.z, 0.0),
+            h.w / h.z * 4.0 * t * (1.0 - t * t),
+            8.0 * h.w / (h.z * h.z * q.w),
+          );
+        } else {
+          slacks[open] = vec3f(0.0, 1.0 - q.w, 0.0);
+        }
         open++;
         p = a.xyz + x * q.x + y * q.y + z * q.z;
       }
       case 12 {
         warps[open] = vec4f(p, 1.0);
+        slacks[open] = vec3f(0.0);
         open++;
         p.x = -p.x;
       }
       case 13 {
         open--;
         p = warps[open].xyz;
-        stack[top - 1].w *= warps[open].w;
+        let d = stack[top - 1].w;
+        // Nothing moved within `slack.x` of here: that much of the distance
+        // read is true. The rest is squeezed as it is here, and more the
+        // further it goes, up to the most the warp does.
+        let slack = slacks[open];
+        let near = min(abs(d), slack.x);
+        let rest = abs(d) - near;
+        let squeeze = min(slack.y + slack.z * rest, 1.0 - warps[open].w);
+        stack[top - 1].w = (near + rest * (1.0 - squeeze)) * select(1.0, -1.0, d < 0.0);
+      }
+      case 21 {
+        top--;
+        let e = clamp((stack[top].w - h.z) * h.w, 0.0, 1.0);
+        weight = 1.0 - e * e * (3.0 - 2.0 * e);
       }
       case 14 {
         // A stroke: the closest of its segments.
@@ -339,8 +383,9 @@ fn map(start: vec3f, band: f32) -> vec4f {
               stroke_end(p - c.xyz, back, b.w, reach),
             );
           }
-          stack[top - 1].w += h.w * shape * whole;
+          stack[top - 1].w += weight * h.w * shape * whole;
         }
+        weight = 1.0;
       }
       case 15 {
         // A disc on the plane, fading out a little above it.
@@ -352,16 +397,18 @@ fn map(start: vec3f, band: f32) -> vec4f {
           let g = max(high, 0.0);
           let soft = (1.0 - t * t) * (1.0 - t * t) * (1.0 - g * g * (3.0 - 2.0 * g));
           let d = stack[top - 1].w;
-          stack[top - 1].w = d + soft * (max(d, above + h.w) - d);
+          stack[top - 1].w = d + weight * soft * (max(d, above + h.w) - d);
         }
+        weight = 1.0;
       }
       case 16 {
         let d = stack[top - 1].w;
         if (abs(d) <= far) {
-          stack[top - 1].w = d + h.w * noise(p * h.z, u32(a.x));
+          stack[top - 1].w = d + weight * h.w * noise(p * h.z, u32(a.x));
         } else {
           stack[top - 1].w = d - abs(h.w) * sign(d);
         }
+        weight = 1.0;
       }
       default {
       }
@@ -380,12 +427,19 @@ fn stroke_end(q: vec3f, into: vec3f, inv_fade: f32, reach: f32) -> f32 {
 }
 
 fn normal_at(p: vec3f, h: f32) -> vec3f {
-  // Four samples at the corners of a tetrahedron.
-  let k = vec2f(1.0, -1.0);
-  return normalize(
-    k.xyy * map(p + k.xyy * h, 3.4e38).w + k.yyx * map(p + k.yyx * h, 3.4e38).w
-      + k.yxy * map(p + k.yxy * h, 3.4e38).w + k.xxx * map(p + k.xxx * h, 3.4e38).w,
-  );
+  // Four samples at the corners of a tetrahedron. In a loop, so the field
+  // is written into the shader once here and not four times: every call of
+  // `map` is a copy of it, and some drivers refuse a shader with many.
+  var sum = vec3f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let k = vec3f(
+      select(-1.0, 1.0, i == 0 || i == 3),
+      select(-1.0, 1.0, i >= 2),
+      select(-1.0, 1.0, i == 1 || i == 3),
+    );
+    sum += k * map(p + k * h, 3.4e38).w;
+  }
+  return normalize(sum);
 }
 
 // How open the space around a point of the surface is, the same as
@@ -486,17 +540,37 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let light = (ambient + diffuse) * openness(p, n, radius);
 
   var color = vec3f(0.72, 0.58, 0.49) * light * 1.12;
+  var here = vec4f(0.0);
+  if (mode == 1 || mode == 3) {
+    here = map(p, 3.4e38);
+  }
   if (mode == 1) {
-    color = map(p, 3.4e38).rgb * light * 1.25;
+    color = here.rgb * light * 1.25;
   } else if (mode == 3) {
     // The Laplacian of a distance field is twice the mean curvature: ridges
-    // in red, creases in blue, in model radii.
+    // in red, creases in blue, in model radii. A deformation leaves a field
+    // that is a distance times a factor that changes from place to place,
+    // so what the field does along the normal is taken out (`along`) and
+    // the rest is divided by how fast it grows there (`slope`).
     let s = h * 2.0;
-    var sum = -6.0 * map(p, 3.4e38).w;
-    sum += map(p + vec3f(s, 0.0, 0.0), 3.4e38).w + map(p - vec3f(s, 0.0, 0.0), 3.4e38).w;
-    sum += map(p + vec3f(0.0, s, 0.0), 3.4e38).w + map(p - vec3f(0.0, s, 0.0), 3.4e38).w;
-    sum += map(p + vec3f(0.0, 0.0, s), 3.4e38).w + map(p - vec3f(0.0, 0.0, s), 3.4e38).w;
-    let bend = tanh(sum / (s * s) * 0.5 * radius / 14.0);
+    var sum = -6.0 * here.w;
+    var along = -2.0 * here.w;
+    var slope = 0.0;
+    for (var i = 0; i < 8; i++) {
+      var shift = n * select(-s, s, i == 6);
+      if (i < 6) {
+        shift = vec3f(0.0);
+        shift[i / 2] = select(-s, s, i % 2 == 0);
+      }
+      let d = map(p + shift, 3.4e38).w;
+      if (i < 6) {
+        sum += d;
+      } else {
+        along += d;
+        slope += select(-d, d, i == 6);
+      }
+    }
+    let bend = tanh((sum - along) / (s * max(slope, 0.2 * s)) * radius / 14.0);
     let flat = vec3f(0.62);
     let tint = select(vec3f(0.08, 0.22, 0.85), vec3f(0.85, 0.12, 0.08), bend >= 0.0);
     color = mix(flat, tint, abs(bend)) * (0.55 + 0.45 * light);

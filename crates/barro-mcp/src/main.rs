@@ -1,9 +1,10 @@
 //! MCP server of Barro, over stdio.
 //!
-//! Six tools: `eval` changes the scene, `view` shows it, `inspect` measures
-//! it, `history` goes back and compares, `export` writes the mesh and
-//! `reference` takes pictures of what the model should be. With the
-//! viewer there is a seventh, `grade`, which puts models side by side on a page
+//! Seven tools: `eval` changes the scene, `view` shows it, `inspect` measures
+//! it, `history` goes back and compares, `export` writes the mesh,
+//! `reference` takes pictures of what the model should be and `guide` gives
+//! the part of the language reference on one group of operations. With the
+//! viewer there is an eighth, `grade`, which puts models side by side on a page
 //! and brings back the grades a person gives them. Standard output belongs to
 //! the protocol: nothing else is ever printed there.
 
@@ -50,50 +51,115 @@ struct Cli {
 }
 
 const INTRO: &str = "\
-Barro models organic shapes for 3D printing from named parts joined smoothly; the engine turns them into a closed mesh. The language is in the description of `eval`; how to sculpt is at the end of this text.
+Barro models organic shapes for 3D printing from named parts joined smoothly; the engine turns them into a closed mesh. The language is in the description of `eval`; `guide` explains the groups of operations listed at the end of this text.
 
 Model a cartoon unless the user asks for a realistic figure: big head, short soft body, thick limbs, few clear features.
 
 How to work:
 1. `eval` the main masses. Place parts with the anchors of other parts, not with computed coordinates.
 2. Look: `view` gives front, side, three-quarter and top in one image. Judge proportions first (`mode: \"silhouette\"`). With pictures of the subject set by `reference`, `mode: \"match\"` shows where the outline is off.
-3. `eval` only the parts that change. Go from big to small: masses, junctions, then what makes the subject recognisable (a face, paws, fingers, fins), then sculpting on the joined model.
+3. `eval` only the parts that change. Go from big to small: masses, junctions, then what makes the subject recognisable (a face, paws, fingers, fins), then sculpting on the joined model. Read the `guide` of a group before its first operation.
 4. Review before you stop: look closely at each small feature (`view` with `focus: \"mouth\"`, the name of its part), name the three things that most keep the model from looking like the subject, fix what `eval` can fix and `view` again. A defect you could list for the user is one to fix now.
 5. `inspect` with the height in millimetres and fix what it lists. It only judges printing.
 6. `export` when the views show a finished model and `inspect` has nothing to fix.
 
 An error changes nothing in the scene. `history` compares revisions and goes back to one.
 
-Tell the user when it matters: files go to a folder on the machine where this server runs (give the path if you cannot read it); the live viewer is only reachable from that machine; the output is one solid shape, without colour, texture or rig.
+Tell the user when it matters: files go to a folder on the machine where this server runs (give the path if you cannot read it); the output is one solid shape, without colour, texture or rig.
 
 ";
 
 /// Claude Code cuts the instructions of a server and the description of a tool
-/// at this many characters, without telling the agent. The language reference
-/// is split between the two so that all of it arrives.
+/// at this many characters, without telling the agent. So only the core of the
+/// language reference goes into the description of `eval`; the instructions
+/// list the groups of operations, and `guide` gives the text of each, which as
+/// the result of a tool is not cut.
 #[cfg(test)]
 const CLIENT_LIMIT: usize = 4096;
 
-/// The reference in two pieces: the section on sculpting, and all the rest.
-fn split_spec() -> (String, String) {
-    let mut sculpting = String::new();
-    let mut language = String::new();
-    let mut inside = false;
-    for line in barro_lang::SPEC.split_inclusive('\n') {
-        if line.starts_with("## ") {
-            inside = line.trim_end() == "## Sculpting";
-        }
-        if inside {
-            sculpting.push_str(line);
-        } else {
-            language.push_str(line);
-        }
+/// The groups of operations `guide` explains. Each is the section of the
+/// language reference with that heading, and its first paragraph is the line
+/// of the list in the instructions. The words say that a line of a script
+/// uses the group.
+const TOPICS: &[(&str, &[&str])] = &[
+    ("junctions", &["k[", "inward"]),
+    ("deformations", &["bend(", "twist(", "taper(", "grab("]),
+    (
+        "brushes",
+        &["inflate(", "pinch(", "crease(", "layer(", "flatten("],
+    ),
+    ("relief", &["noise("]),
+];
+
+const GROUPS: &str = "\
+## More operations
+
+`guide` with the name of a group gives its parameters, limits and examples:
+
+";
+
+/// The sections of the reference, each with the topic it belongs to: its
+/// heading in small letters when that is one of `TOPICS`.
+fn sections() -> Vec<(Option<&'static str>, &'static str)> {
+    let spec = barro_lang::SPEC;
+    let mut starts: Vec<usize> = spec.match_indices("\n## ").map(|(at, _)| at + 1).collect();
+    starts.insert(0, 0);
+    starts.push(spec.len());
+    starts
+        .windows(2)
+        .map(|pair| {
+            let text = &spec[pair[0]..pair[1]];
+            let heading = text.lines().next().unwrap_or_default();
+            let name = heading.trim_start_matches("## ").to_lowercase();
+            let topic = TOPICS
+                .iter()
+                .map(|(topic, _)| *topic)
+                .find(|topic| heading.starts_with("## ") && *topic == name);
+            (topic, text)
+        })
+        .collect()
+}
+
+/// The reference without the groups: what the description of `eval` carries.
+fn core_spec() -> String {
+    sections()
+        .into_iter()
+        .filter(|(topic, _)| topic.is_none())
+        .map(|(_, text)| text)
+        .collect()
+}
+
+/// The text of one group, as `guide` returns it.
+fn topic_text(topic: &str) -> Option<&'static str> {
+    sections()
+        .into_iter()
+        .find(|(name, _)| *name == Some(topic))
+        .map(|(_, text)| text.trim_end())
+}
+
+/// The groups, one line each: the first paragraph of its section.
+fn topic_list() -> String {
+    let mut out = String::new();
+    for (topic, _) in TOPICS {
+        let summary = topic_text(topic)
+            .and_then(|text| text.split("\n\n").nth(1))
+            .unwrap_or_default();
+        out += &format!("- \"{topic}\": {summary}\n");
     }
-    (sculpting, language)
+    out
+}
+
+/// The group a line of a script uses, when it uses one.
+fn topic_of(line: &str) -> Option<&'static str> {
+    let code = line.split('#').next().unwrap_or_default();
+    TOPICS
+        .iter()
+        .find(|(_, words)| words.iter().any(|word| code.contains(word)))
+        .map(|(topic, _)| *topic)
 }
 
 fn instructions() -> String {
-    format!("{INTRO}{}", split_spec().0)
+    format!("{INTRO}{GROUPS}{}", topic_list())
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -106,6 +172,13 @@ struct EvalParams {
     /// Also return the image of the four views, as `view` does. Default false.
     #[serde(default)]
     view: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+struct GuideParams {
+    /// The group: "junctions", "deformations", "brushes" or "relief". Leave out to list them.
+    #[serde(default)]
+    topic: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -234,6 +307,10 @@ struct State {
     seen: HashSet<String>,
     /// Asked the agent to review the shape yet?
     review_asked: bool,
+    /// The groups whose `guide` the agent has read.
+    guides: HashSet<&'static str>,
+    /// Told the agent that the surface is sculpted yet?
+    sculpting_told: bool,
     /// The sheet put up for grading: its number and the names of its grades.
     grading: Option<(u32, Vec<String>)>,
     /// The views of the reference: four at most, one for each side. They
@@ -324,6 +401,17 @@ fn model_of(revision: &Revision) -> String {
         [one] => format!("model `{one}`"),
         many => format!("{} separate shapes, no single model", many.len()),
     }
+}
+
+/// A model with enough parts for detail to have begun, joined, and with no
+/// sculpting in it: the moment to say that the surface is sculpted.
+fn wants_sculpting(revision: &Revision) -> bool {
+    let shapes = revision.nodes.iter().flatten().count();
+    let sculpted = revision
+        .scene
+        .lines()
+        .any(|line| matches!(topic_of(line), Some("brushes" | "deformations" | "relief")));
+    shapes >= 8 && revision.roots.len() == 1 && revision.scene.contains("blend(") && !sculpted
 }
 
 fn describe_revision(revision: &Revision) -> String {
@@ -507,7 +595,7 @@ impl Barro {
         let input = json!(params);
         let this = self.clone();
         self.run("eval", input, move || {
-            let (result, announce) = {
+            let (result, announce, unread, tell) = {
                 let mut state = this.state.lock().unwrap_or_else(|e| e.into_inner());
                 let result = if params.replace {
                     state.engine.load(&params.script)
@@ -516,17 +604,50 @@ impl Barro {
                 };
                 let announce = result.is_ok() && !state.viewer_announced;
                 state.viewer_announced |= announce;
-                (result, announce)
+                let unread: Vec<&str> = TOPICS
+                    .iter()
+                    .map(|(topic, _)| *topic)
+                    .filter(|topic| !state.guides.contains(topic))
+                    .collect();
+                let tell = match &result {
+                    Ok(revision) => {
+                        !state.sculpting_told
+                            && unread.contains(&"brushes")
+                            && wants_sculpting(revision)
+                    }
+                    Err(_) => false,
+                };
+                state.sculpting_told |= tell;
+                (result, announce, unread, tell)
             };
             let revision = match result {
                 Ok(revision) => revision,
                 Err(errors) => {
                     let mut out: Vec<String> = errors.iter().map(describe).collect();
+                    // An error in an operation of a group not read yet points to it.
+                    let mut topics: Vec<&str> = errors
+                        .iter()
+                        .filter_map(|error| {
+                            let line = error.line?.checked_sub(1)? as usize;
+                            topic_of(params.script.lines().nth(line)?)
+                        })
+                        .filter(|topic| unread.contains(topic))
+                        .collect();
+                    topics.sort_unstable();
+                    topics.dedup();
+                    for topic in topics {
+                        out.push(format!(
+                            "parameters and examples: guide(topic: \"{topic}\")"
+                        ));
+                    }
                     out.push("the scene did not change".to_string());
                     return failure(out.join("\n"));
                 }
             };
             let mut out = describe_revision(&revision);
+            if tell {
+                out += "\nnote: what belongs to the surface (cheeks, a brow, the line of a mouth, a plate) is sculpted on the joined model, not built from more small shapes: guide(topic: \"brushes\") shows how";
+            }
             this.save_scene(&revision, &mut out);
             if let (true, Some(url)) = (announce, this.viewer.as_ref().map(Viewer::url)) {
                 out += &format!(
@@ -548,6 +669,40 @@ impl Barro {
             }
         })
         .await
+    }
+
+    #[tool(
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`) or \"relief\" (`noise`). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+    )]
+    async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
+        let input = json!(params);
+        let wanted = params.topic.map(|topic| topic.trim().to_lowercase());
+        let result = match wanted.as_deref() {
+            None | Some("") => text(format!(
+                "groups of operations, each read with guide(topic: \"name\"):\n{}",
+                topic_list()
+            )),
+            Some(wanted) => {
+                let found = TOPICS
+                    .iter()
+                    .map(|(topic, _)| *topic)
+                    .find(|topic| *topic == wanted)
+                    .and_then(|topic| Some((topic, topic_text(topic)?)));
+                match found {
+                    Some((topic, reference)) => {
+                        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        state.guides.insert(topic);
+                        text(reference)
+                    }
+                    None => failure(format!(
+                        "error: there is no group `{wanted}`\n  fix: one of\n{}",
+                        topic_list()
+                    )),
+                }
+            }
+        };
+        self.log("guide", input, &result, Instant::now());
+        result
     }
 
     #[tool(
@@ -1164,7 +1319,7 @@ impl Barro {
         let mut router = Self::tool_router();
         if let Some(eval) = router.map.get_mut("eval") {
             let what = eval.attr.description.take().unwrap_or_default();
-            eval.attr.description = Some(format!("{what}\n\n{}", split_spec().1).into());
+            eval.attr.description = Some(format!("{what}\n\n{}", core_spec()).into());
         }
         router
     }
@@ -1454,6 +1609,8 @@ async fn main() -> std::process::ExitCode {
         state: Arc::new(Mutex::new(State {
             engine,
             viewer_announced: false,
+            guides: HashSet::new(),
+            sculpting_told: false,
             seen: HashSet::new(),
             review_asked: false,
             grading: None,
@@ -1501,10 +1658,36 @@ mod tests {
             );
             descriptions.push_str(&description);
         }
-        // Between the two, no line of the reference is missing.
-        let all = instructions() + &descriptions;
+        // Between the description of `eval` and the guides, no line of the
+        // reference is missing.
+        let mut all = descriptions;
+        for (topic, _) in TOPICS {
+            all += topic_text(topic).unwrap_or_else(|| panic!("no section for {topic}"));
+        }
         for line in barro_lang::SPEC.lines() {
             assert!(all.contains(line), "{line}");
         }
+    }
+
+    #[test]
+    fn every_operation_is_in_the_core_or_in_the_line_of_its_group() {
+        let first = format!("{}{}", instructions(), core_spec());
+        for name in barro_lang::OPERATIONS {
+            assert!(
+                first.contains(&format!("`{name}`")) || first.contains(&format!("{name}(")),
+                "{name}"
+            );
+        }
+        // The words that point an error to a group are operations of that group.
+        for (topic, words) in TOPICS {
+            let text = topic_text(topic).unwrap();
+            for word in *words {
+                assert!(text.contains(word), "{topic}: {word}");
+            }
+            for word in *words {
+                assert_eq!(topic_of(&format!("a = {word}b)")), Some(*topic));
+            }
+        }
+        assert_eq!(topic_of("a = sphere(r: 1)  # then crease(a)"), None);
     }
 }

@@ -37,9 +37,31 @@ pub enum Warp {
     /// Scales the section across the axis, from `from` at the base to `to` at
     /// the tip. Both are more than zero.
     Taper { from: f32, to: f32 },
-    /// Makes the shape `by` times as long along the axis (more than zero):
-    /// the base stays, the tip moves, the section keeps its width.
-    Stretch { by: f32 },
+    /// Pulls what is within `len` of the origin along the axis: by `by` at
+    /// the origin, by nothing at the edge of that ball. `by` is more than
+    /// zero and no more than [`GRAB_MOST`] of `len`.
+    Grab { by: f32 },
+}
+
+/// The most a [`Warp::Grab`] pulls, as a share of its radius: beyond it the
+/// shape would fold over itself.
+pub const GRAB_MOST: f32 = 0.4;
+
+/// How much of a [`Warp::Grab`] is left at `t` radii from its middle.
+fn grab_weight(t: f32) -> f32 {
+    let u = (1.0 - t * t).max(0.0);
+    u * u
+}
+
+/// The steepest [`grab_weight`] gets.
+const GRAB_SLOPE: f32 = 1.54;
+
+/// Where a brush or a relief works: inside `shape` in full, fading to
+/// nothing over `fade` outside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mask {
+    pub shape: Box<Node>,
+    pub fade: f32,
 }
 
 /// What a [`Node::Brush`] does to the surface near its stroke.
@@ -61,6 +83,10 @@ pub enum Brush {
 /// Where the flat top of a [`Brush::Layer`] ends, as a share of the radius of
 /// the brush: the edge comes down over the rest.
 pub const LAYER_TOP: f32 = 0.6;
+
+/// Corrections a [`Warp::Grab`] makes to find the point it pulled: the
+/// shader makes as many.
+pub const GRAB_STEPS: usize = 4;
 
 /// A shape, as a tree. Built by `barro-lang`, consumed by [`Program::compile`].
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +157,8 @@ pub enum Node {
         /// How far from its two ends a stroke is whole: it fades to nothing
         /// at them. Zero for a dab, and for a stroke with blunt ends.
         fade: f32,
+        /// The only place where the brush works, when there is one.
+        within: Option<Mask>,
     },
     /// `a` with a fine relief: bumps about `scale` wide and `amp` high.
     Noise {
@@ -138,6 +166,8 @@ pub enum Node {
         scale: f32,
         amp: f32,
         seed: u32,
+        /// The only place where the relief is, when there is one.
+        within: Option<Mask>,
     },
 }
 
@@ -254,10 +284,28 @@ impl Warp {
                 let s = from + (to - from) * (c.y / len).clamp(0.0, 1.0);
                 Vec3A::new(c.x * s, c.y, c.z * s)
             }
-            Warp::Stretch { by } => {
-                let y = c.y.clamp(0.0, len) * by + (c.y - len).max(0.0) + c.y.min(0.0);
-                Vec3A::new(c.x, y, c.z)
+            Warp::Grab { by } => c + Vec3A::Y * (by * grab_weight(c.length() / len)),
+        }
+    }
+
+    /// What is known about distances read through the warp at the point
+    /// `q`, which it sends to `c` with `scale` (see [`Warp::inverse`]): how
+    /// far `q` is from anything the warp moves, how much it squeezes space
+    /// right there, and how fast that grows with the distance from there.
+    /// With these a distance is scaled only as much as it has to be, and
+    /// smoothly, so the edge of a grab leaves no line on the surface.
+    #[inline]
+    pub(crate) fn slack(&self, q: Vec3A, c: Vec3A, len: f32, scale: f32) -> (f32, f32, f32) {
+        match *self {
+            Warp::Grab { by } => {
+                let t = (c.length() / len).min(1.0);
+                (
+                    (q.length() - len).max(0.0),
+                    by / len * 4.0 * t * (1.0 - t * t),
+                    8.0 * by / (len * len * scale),
+                )
             }
+            _ => (0.0, 1.0 - scale, 0.0),
         }
     }
 
@@ -307,11 +355,15 @@ impl Warp {
                 let s = from + (to - from) * (q.y / len).clamp(0.0, 1.0);
                 (Vec3A::new(q.x / s, q.y, q.z / s), s)
             }
-            Warp::Stretch { by } => {
-                let long = len * by;
-                let y = q.y.clamp(0.0, long) / by + (q.y - long).max(0.0) + q.y.min(0.0);
-                // Squeezed, the shape is closer than the distance read there.
-                (Vec3A::new(q.x, y, q.z), by.min(1.0))
+            Warp::Grab { by } => {
+                // No formula gives the point that was pulled to `q`: start
+                // from `q` and correct, which closes in fast while the pull
+                // is within `GRAB_MOST`.
+                let mut c = q;
+                for _ in 0..GRAB_STEPS {
+                    c = q - Vec3A::Y * (by * grab_weight(c.length() / len));
+                }
+                (c, 1.0 - GRAB_SLOPE * by / len)
             }
         }
     }
@@ -428,7 +480,20 @@ impl Node {
             amount,
             normal,
             fade: 0.0,
+            within: None,
         }
+    }
+
+    /// This brush or relief only inside `shape`, fading out over `fade`
+    /// outside it.
+    pub fn within(mut self, shape: Node, fade: f32) -> Self {
+        if let Node::Brush { within, .. } | Node::Noise { within, .. } = &mut self {
+            *within = Some(Mask {
+                shape: Box::new(shape),
+                fade: fade.max(1e-6),
+            });
+        }
+        self
     }
 
     /// This brush with a stroke that fades to nothing at its two ends, and
@@ -446,6 +511,7 @@ impl Node {
             scale,
             amp,
             seed,
+            within: None,
         }
     }
 
@@ -519,8 +585,15 @@ impl Node {
                             Vec3A::new(high.x, max.y, high.z),
                         ))
                     }
-                    Warp::Stretch { .. } => {
-                        local.world_box(corners(warp.forward(min, *len), warp.forward(max, *len)))
+                    Warp::Grab { by } => {
+                        // What was in the ball may be up to `by` further.
+                        let (low, high) =
+                            (min.max(Vec3A::splat(-*len)), max.min(Vec3A::splat(*len)));
+                        if low.cmpgt(high).any() {
+                            return a.bounds();
+                        }
+                        local
+                            .world_box(corners(min, max).chain(corners(low, high + Vec3A::Y * *by)))
                     }
                     Warp::Bend { .. } => {
                         // The box bent, sampled finely along the axis.
@@ -644,10 +717,10 @@ impl Node {
     pub fn warps(&self) -> usize {
         match self {
             Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => a.warps().max(b.warps()),
-            Node::FlatBase { a, .. }
-            | Node::Hollow { a, .. }
-            | Node::Brush { a, .. }
-            | Node::Noise { a, .. } => a.warps(),
+            Node::FlatBase { a, .. } | Node::Hollow { a, .. } => a.warps(),
+            Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
+                .warps()
+                .max(within.as_ref().map_or(0, |mask| mask.shape.warps())),
             Node::Warp { a, .. } | Node::MirrorX { a } => a.warps() + 1,
             _ => 0,
         }
@@ -669,9 +742,11 @@ impl Node {
             Node::FlatBase { a, .. }
             | Node::Hollow { a, .. }
             | Node::Warp { a, .. }
-            | Node::MirrorX { a }
-            | Node::Brush { a, .. }
-            | Node::Noise { a, .. } => a.depth(),
+            | Node::MirrorX { a } => a.depth(),
+            // The mask is measured while the shape waits on the stack.
+            Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
+                .depth()
+                .max(within.as_ref().map_or(0, |mask| mask.shape.depth() + 1)),
             _ => 1,
         }
     }

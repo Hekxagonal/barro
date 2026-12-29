@@ -2,6 +2,15 @@
 
 What changed for someone who uses Barro, newest first. The engine is below 1.0: the language and the tools may still change between versions.
 
+## 0.2.0
+
+- **Modelling from a picture.** `reference` takes a sheet with views of the subject (front, side, back) and cuts out its figures; `view` with `mode: "match"` lays the outline of the model over them and shows where it is off. `barro reference` and `barro run --reference` do the same on the command line, and `--turnaround` draws such a sheet of a model.
+- **New sculpting.** `layer` raises a band or a plate with a flat top, or sinks a panel: a shell, a belt, a cuff. `grab` pulls a region of the joined model, a muzzle out or a belly down. `within: part` keeps a brush or `noise` inside one part of a joined model.
+- **`guide`, a new MCP tool.** The description of `eval` now carries only the core of the language, and `guide` gives the reference of one group of operations when the agent needs it: `junctions`, `deformations`, `brushes` or `relief`. The texts no longer run into the 4096 characters a client keeps.
+- **Print checks.** `inspect` names the parts that need supports, reports slender parts that stand alone on the bed and finds small feet in a fine slice; every part of its report has its `center` beside its `size`. A scene that says `target display` is not asked about printing.
+- **Viewer.** While the camera moves the mesh stands in for the exact surface, and the exact picture is drawn in bands, so turning a heavy model stays smooth.
+- **Skill.** A section on modelling from a picture, with the request for an image model, and recipes for a shell with plates and for a mass pulled in place.
+
 ## 0.1.0
 
 The first release.

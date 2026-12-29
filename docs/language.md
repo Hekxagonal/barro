@@ -112,10 +112,9 @@ tail   = sweep(from: (0, 0.2, 0), dir: back, len: 1.5, radius[0.2, 0.1])
 curled = bend(tail, angle: 40, towards: up)
 leg    = capsule(from: (1, 1, 0), to: (1, 0, 0), radius[0.2, 0.2])
 thin   = taper(leg, to: 0.6)
-long   = stretch(thin, by: 1.3)
 block  = ellipsoid(at: (2.5, 1, 0), size[0.5, 1, 0.25])
 turned = twist(block, angle: 30)
-all    = blend(curled, long, turned, k: 0)
+all    = blend(curled, thin, turned, k: 0)
 ```
 
 | Parameter | In | Means |
@@ -124,8 +123,26 @@ all    = blend(curled, long, turned, k: 0)
 | `towards` | `bend` | The side the shape curls to. |
 | `to` | `taper` | How wide the tip becomes: `0.6` narrows it, `1.5` widens it. |
 | `from` | `taper` | How wide the start becomes. 1 when left out, which leaves it as it is. |
-| `by` | `stretch` | How many times as long the shape becomes, from 0.25 to 4: `1.3` lengthens it, `0.8` shortens it. The start stays where it is, the end moves, and the width does not change. |
-| `axis` | all four | A direction to work along instead of the centre line, such as `axis: right`. |
+| `axis` | all three | A direction to work along instead of the centre line, such as `axis: right`. |
+
+## Pulling a region
+
+`grab` moves what is near a point along a direction and leaves the rest of the shape where it is: a snout further out, a cheek lower, a belly to one side. It works on a model that is already joined, so no junction has to be made again.
+
+```barro
+head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
+snout  = grab(head, at: head.front, r: 0.3, by: front * 0.1)
+cheeks = grab(snout, at: head.local(0.8, -0.2, 0.4), r: 0.25, by: right * 0.06, both_sides)
+```
+
+| Parameter | Means |
+| --- | --- |
+| `at` | The middle of what is pulled. It must be within `r` of the shape. |
+| `r` | How far from `at` the pull reaches. The pull is whole at `at` and nothing at `r`. |
+| `by` | Which way and how far, as a direction times a length (`front * 0.1`) or a point (`(0, 0, 0.1)`). At most 0.4 of `r`: a longer pull widens the grab and says so. |
+| `both_sides` | A word, not a value: the grab is repeated on the other side of X. |
+
+Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `grab` counts as one deformation inside the others: a part takes eight of them, `bend`, `twist`, `taper` and `mirror_x` included.
 
 ## Brushes
 
@@ -155,6 +172,7 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | `from`, `to` | The two ends of a straight stroke. It is laid on the surface, so a point near it is close enough. |
 | `spline[...]` | 2 to 12 points of a curved stroke, a smooth line through them laid on the surface: a smile, a gill, the line of a palm. |
 | `both_sides` | A word, not a value: the brush is repeated on the other side of X. For a brush that is all on one side, on a shape that is the same on both. |
+| `within` | A part the brush is kept inside, such as `within: body`: on the joined model, a groove of the body that stops where the fin begins. The brush is whole inside that part and gone half an `r` outside it. Also in `noise`, where the relief is gone one `scale` outside. |
 | `r` | How far the brush reaches from the dab or the stroke. |
 | `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. For `layer`, whose edge is steep, 0.15 of `r` when left out and at most 0.2. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` and `layer` take a negative one, for a dent or a sunk panel. |
 

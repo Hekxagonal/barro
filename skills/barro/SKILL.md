@@ -1,15 +1,15 @@
 ---
 name: barro
-description: Model organic shapes for 3D printing with the Barro MCP tools (eval, view, inspect, history, export, reference). Use when asked to model, sculpt or print a figure, creature, character, plant or any rounded object, from words or from pictures of it, and the Barro tools are available.
+description: Model organic shapes for 3D printing with the Barro MCP tools (eval, view, inspect, history, export, reference, guide). Use when asked to model, sculpt or print a figure, creature, character, plant or any rounded object, from words or from pictures of it, and the Barro tools are available.
 ---
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: in the description of `eval`, and the part on sculpting in the server's instructions. This is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
 
 ## Requirements
 
-- The Barro MCP server must be connected (tools `eval`, `view`, `inspect`, `history`, `export`, `reference`).
+- The Barro MCP server must be connected (tools `eval`, `view`, `inspect`, `history`, `export`, `reference`, `guide`).
 - Exported files are written on the computer where the server runs. An agent that has no access to that computer can still model and see the views, but cannot hand over the mesh: give the person the path that `export` returns.
 
 ## Style
@@ -27,11 +27,11 @@ Model a **cartoon** unless the person asks for something realistic: a big head, 
 
 1. **Decide the pose and the size first.** Which way does it face (+Z is the front)? What sits on the bed (the lowest part, cut by `flat_base`)? Pick the total height in your own units (2 or 3 is comfortable) and derive everything from the tables below.
 2. **Main masses only.** Three to six parts: torso, head, limbs as plain `sweep`s or `ellipsoid`s, joined by `blend`. No face, no fingers. `eval` it.
-3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now. Detail never rescues a bad silhouette.
+3. **Check the silhouette.** `view` with `mode: "silhouette"`. If the outline does not read as the subject from the front and the side, fix proportions now: a limb that is too short or too long by moving the points of its `sweep`, a mass that should stick out or hang with `grab` (see the recipes). Detail never rescues a bad silhouette.
 4. **Junctions.** Look at the clay view. A neck or a shoulder that looks pinched needs a larger `k`; a shape that melted into its neighbour needs a smaller one, or a `blend` with `at:` and `r:` that is soft in one place. One that should flow above and fold below needs `k[...]`. A warning that the fillet is too wide means the parts have lost their shape: lower `k`. `mode: "curvature"` shows sharp junctions as blue lines.
 5. **Detail, biggest first.** Ears, muzzle, hands, tail tip; then eyes, mouth, small bumps. Send only the parts that change. After each group, `view`.
    Do not skip this step: a figure with no face, paws or fingers is a draft. Two or three rounds of detail are normal.
-6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`; a neck, a limb or a body that came out too short or too long is `stretch`, which moves its end and what is placed at its anchors. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch`; a plate of a shell, a belt, a cuff or a hem is `layer`, a band with a flat top (a negative `by` sinks a panel); a fold, an eyelid, a mouth or the line between two toes is `crease`: straight with `from:`/`to:`, curved with `spline[...]` through three or more points (see the recipes). Add `both_sides` to a brush that is on one side of a symmetric model. `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.
+6. **Sculpt what shapes cannot give.** A curled tail or a leaning neck is `bend`; a snout or a limb that narrows is `taper`; a snout that should stick out more, a cheek that sits too high or a belly that should hang is `grab`, which pulls what is near a point on the joined model, so no part has to be placed again. Cheeks, a belly or a muscle are `inflate` at an anchor; a brow or a spine is `pinch`; a plate of a shell, a belt, a cuff or a hem is `layer`, a band with a flat top (a negative `by` sinks a panel); a fold, an eyelid, a mouth or the line between two toes is `crease`: straight with `from:`/`to:`, curved with `spline[...]` through three or more points (see the recipes). Add `both_sides` to a brush that is on one side of a symmetric model. On a joined model a stroke runs over every part it meets: `within: body` keeps it to one of them, so a gill stops where the fin begins and a relief stays off the face. `noise` for skin, bark or stone comes last, small, and only where the subject calls for it. `view` after each one: a brush has a size (`r:`) and a strength (`by:`), and the first guess is rarely right.
 7. **Review before you stop.** The four views show the whole figure, where a mouth is a few pixels: look closely at every small feature first, with `view` and `focus: "mouth"` (the name of the part that made it; for a brush, the views go to its strokes). A groove that breaks up, an eye that sticks out or a feature on one side only shows there. Then look at the last views as a critic and name the three things that most keep the model from looking like the subject: plain tubes where there should be joints, a face without a mouth, a part out of proportion. Fix what `eval` can fix and `view` again. Do this at least once, and again while a round still finds something that shows at print size. A defect you could list for the person is one to fix now, not to report.
 8. **Make it printable.** Skip this step for a model the person will only look at or render: send `target display` in an `eval` and `inspect` asks nothing about printing. Otherwise end the model with `flat_base()`. Run `inspect` with the print height and fix every issue it lists (see below). Repeat until it says there is nothing to fix, or until what is left is a deliberate choice you will tell the person about. `inspect` only judges printing; whether the model is finished is for you to see in the views.
 9. **Export** as `3mf` or `stl` at that height. The file has at most 100,000 triangles unless `triangles` says otherwise; detail is kept where the surface curves. If the answer warns that nobody has looked at the exported revision, `view` it: a late fix for printing can spoil the shape.
@@ -115,6 +115,29 @@ puff   = ellipsoid(at: head.local(0.2, -0.38, 0.86), size[0.075, 0.06, 0.06])
 nose   = sphere(at: head.surface(0, -0.2, 1), r: 0.03)
 eye    = ellipsoid(at: head.surface(0.45, 0.15, 1), size[0.04, 0.06, 0.03])
 rabbit = blend(head, mirror_x(ear), k: 0.04) |> blend(mirror_x(puff), k: 0.03) |> blend(nose, k: 0.008) |> blend(mirror_x(eye), k: 0.006)
+```
+
+A shell with plates. Each plate is a `layer`, a raised patch with a flat top, not grooves drawn around it; `within: shell` stops a plate where the head or a leg begins. A belt, a cuff or the segments of a belly are the same brush along a stroke (`from:`, `to:` or `spline[...]`):
+
+```
+shell  = ellipsoid(at: (0, 0.45, 0), size[0.6, 0.4, 0.7])
+head   = sphere(at: shell.local(0, -0.1, 1.2), r: 0.22)
+turtle = blend(shell, head, k: 0.08)
+crown  = layer(turtle, at: shell.top, r: 0.26, by: 0.035, within: shell)
+plate  = layer(crown, at: shell.surface(0, 0.6, 0.75), r: 0.21, by: 0.03, within: shell)
+sides  = layer(plate, at: shell.surface(0.75, 0.6, 0.25), r: 0.21, by: 0.03, both_sides, within: shell)
+plated = layer(sides, at: shell.surface(0.65, 0.6, -0.55), r: 0.21, by: 0.03, both_sides, within: shell)
+```
+
+A mass that the views show to sit wrong is moved in place, without working out new coordinates: `grab` pulls a region of the joined model, as a thumb would in clay:
+
+```
+body   = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.42, 0.6])
+neck   = sweep(from: body.local(0, 0.5, 0.7), dir: up, len: 0.6, radius[0.17, 0.13])
+head   = sphere(at: neck.end + up * 0.12, r: 0.28)
+joined = blend(body, neck, head, k: 0.1)
+snout  = grab(joined, at: head.front, r: 0.24, by: front * 0.09)
+figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)
 ```
 
 A mushroom. The stem widens into a foot, the cap is hollowed from below with `carve`, and the spots are balls set a third of their radius into the cap with the fourth number of `surface`, of two or three sizes, all around. Join the stem with a plain `blend`: `inward` cuts a groove where the stem should flow into the cap:

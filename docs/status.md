@@ -60,7 +60,8 @@ Still open:
 Publication was put off on 2026-12-22, the owner waiting for npm to fix its login. Prepared meanwhile: the workflow publishes to npm in a job of its own, after the GitHub release, so that it can be run again alone; each build is also run through the npm launcher; and the gallery is the project page, which now shows six models of Opus from the baseline of the new series (the wizard, the octopus, the turtle, the detailed dragon, the mud monster and the mouse), all of them in `examples/`.
 
 Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
-- Modelling from a picture is being built on the branch `dev` (see "Modelling from a picture" below), for after this release.
+- Version 0.2.0 followed on 2026-12-29, from the branch `sculpting-tools`: modelling from a picture, `layer`, `grab`, `within`, `guide`, the newer print checks and the faster viewer (see `CHANGELOG.md`).
+- Modelling from a picture was built on the branch `dev` (see "Modelling from a picture" below), for after this release.
 
 ### The grading page
 
@@ -186,11 +187,22 @@ The print checks only make sense for a piece that will be printed, so a scene ca
 Started on 2026-12-26, from the brushes and modifiers of Blender (its official MCP server has no sculpting tool of its own: modelling there is Python). Three were built, the simple ones first; none has been through an evaluation round yet, so nothing says whether an agent uses them well.
 
 - **`layer`**: a brush that raises a band with a flat top and a soft edge, or sinks a panel with a negative `by`. A plate of a shell, a belt, a cuff: `inflate` always gives a round bump. Its edge is steep, so it moves the surface by 0.2 of its radius at most, half of what the other brushes take, and 0.15 when `by` is left out.
-- **`stretch`**: a fourth deformation along the centre line, `by` from 0.25 to 4. The start stays, the end moves, the width is kept, and `.end` and `.axis(t)` follow.
+- **`stretch`**, removed on 2026-12-29: a fourth deformation along the centre line, `by` from 0.25 to 4, whose end and anchors followed. No session used it in three rounds (text, picture, and a correction that asked for a longer neck, where the session moved the points of the `sweep` and lifted the head by hand): it only beat new numbers when everything at the tip hung from the anchors of the limb, and sessions mix anchors and coordinates. Instruction 19 of the bytecode is free.
 - **Where each part is**: every entry of `parts` in the report of `inspect` now has `center`, the middle of the box of the part, beside `size`.
 - The sculpting section of the spec goes into the instructions of the server and was at the limit of 4096 characters: three sentences and the alignment of the comments were shortened to fit the two new lines. The next tool will need text moved out, not trimmed.
 - Checked in the viewer on a scene with both: Exact and Mesh draw the same band, plate, sunk panel and stretched neck.
-- Still to build, in this order: pulling a region (`grab`), limiting a brush to a shape, a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
+- **`grab`** (2026-12-26): pulls what is within `r` of a point along a direction, whole at the point and nothing at `r`, on a model that is already joined; `both_sides` repeats it. A pull is at most 0.4 of `r`. No formula gives the way back, so the engine and the shader both find it in four corrections. The distance read through a grab is scaled only as much as it has to be and smoothly: a plain scale inside the region left a faint ring on the surface at its edge.
+- **`within: part`** (2026-12-26): keeps a brush or `noise` inside one part of a joined model. The mask is whole up to as far as the brush moves the surface, then fades over half an `r` (one `scale` for `noise`), so a mask that ends at the surface does not cut what was raised. It costs a second evaluation of that part. A stroke that never enters its mask is an error.
+- **`guide`, a seventh tool** (2026-12-27): the server's instructions and the description of `eval` were both at the 4096 characters the client keeps, so no operation could be added. Now the description of `eval` has only the core of the reference (shapes, `blend`, `carve`, `mirror_x`, `flat_base`, `hollow`, anchors, scene, example: about 3350 characters) and the instructions list four groups, one line each (about 2560 in all): `junctions` (`at` and `r`, `k[...]`, `inward`), `deformations`, `brushes` and `relief`. `guide(topic)` returns the section of `spec.md` of that group, whole; the answer of a tool is not cut. `spec.md` is still the one source, and `barro spec` prints all of it.
+- So that an agent that never calls `guide` does not stop sculpting: the line of each group names its operations and what they are for; step 3 of the instructions asks to read a group before its first operation; an error on a line that uses a group not read yet ends with `guide(topic: "...")`; and once in a session, an `eval` that leaves one joined model of 8 shapes or more with no sculpting says that the surface is sculpted and points to the brushes. The session keeps which groups were read.
+- `barro eval-report` has two new columns: `guides` (groups read) and `sculpted` (sculpting operations in the scene left). `eval/run.py` allows the new tool.
+- Counted in a round on 2026-12-28, under "The round with `guide` and the examples" below. A round with an older engine needs a `--skill` file that carries the texts of the groups.
+- Each `grab` is one of the eight deformations a part may have inside each other. Several in one instruction would lift that; not done.
+- To fit the two in the instructions of the server, the one-line examples of `pinch`, `twist`, `stretch` and `layer` were shortened and one clause of the intro, which the answer of `eval` already says, was removed.
+- The shader of the exact surface stopped building on an Intel GPU (Direct3D answered `DEVICE_REMOVED` when the pipeline was made, and the viewer fell back to the mesh without a word on the page). Every call of `map` is a copy of the whole field in the compiled shader, and there were 15. Now there are 6: the normal and the curvature sample in a loop, and colour and curvature share one sample. The pipeline is made in about 1 s where it took 7 to 9. Keep the calls of `map` few; a new one is a reason to test on an integrated GPU.
+- The curvature view of the exact surface takes out what the field does along the normal and divides by its slope, so a deformation that scales distances (`grab`, `taper`, `bend`) does not colour the surface by itself.
+- Checked in the viewer on a scene with both: Exact and Mesh draw the same, in colour, clay and curvature. The ring around a strong grab in the curvature view is real: the pull fades to nothing with a smooth slope but not a smooth curvature.
+- Still to build, in this order: a hook, relief with a pattern (scales, cells), and a local smooth, which is the hardest because a field has no neighbours to average.
 
 ### Turning a model without stutter
 
@@ -582,6 +594,41 @@ A fresh session of Fable 5.2 graded the same three sheets with the same scale, w
 - Flaws it named most: parts that look stuck on (thighs, side fins, base of the thumb), pinches where fins and tails join, bare primitives (disc tails, cone eyes, oval caps, cylinder wrists), ears of the wrong animal.
 
 To compare engines with the same model, the older engine was built in a separate worktree (`git worktree add --detach <dir> <commit>`, build there, run that copy's `eval/run.py` with `--out` pointing back to `eval-runs/`).
+
+#### The round with `guide` and the examples
+
+A first round on 2026-12-28 (`guide-sonnet56`, deleted) had `guide` read in three of four sessions and none of `layer`, `stretch`, `grab` or `within` used: the turtle read `brushes` and still drew its plates with eleven creases. The four were named in one sentence of the skill, with no scene that used them. The reference and the skill then got two scenes each: a shell with plates (`layer`, `within`) and a neck, a muzzle and a belly fixed in place (`stretch`, `grab`).
+
+The round after that, `examples-sonnet56`: the engine of the working tree, requests 1, 2, 3 and 6 of `eval/requests-cartoon-2.txt`, `--skill` and `--model claude-sonnet-5-6` (the alias `sonnet` is Sonnet 5.5 on this machine). The pair is the same four sessions of `s56-sonnet`.
+
+| Round | Scripts without error | Evals per session | Guides read | Sculpting operations left | Tokens written | USD per session |
+| --- | --- | --- | --- | --- | --- | --- |
+| `s56-sonnet`, the four | 26 of 27 | 6.8 | no such tool | 7, 2, 1, 8 | 5725 | 0.17 |
+| `examples-sonnet56` | 24 of 25 | 6.2 | 0, 2, 2, 0 | 6, 1, 2, 6 | 7020 | 0.24 |
+
+All four exported; no folder has a line with `truncated`. The round cost 0.96 USD.
+
+- **The turtle used `layer` and `within`:** seven plates, five lines, each `within: shell`, from the scene of the skill and with no `guide` read. Its pair drew grooves.
+- **The octopus used `grab`** on the head in its first scripts, after reading `deformations`, and left it out of the scene it exported.
+- **`stretch` was not used,** and the mouse and the monster used none of the four.
+- **Graded by the owner on the page, blind, against `s56-sonnet`:** shape 5.00 and finish 5.00 for `examples-sonnet56`, 4.50 and 4.75 for `s56-sonnet`. The whole difference is the mouse of `s56-sonnet` (3 and 4: its hands melted); the other three requests got 5 and 5 on both sides, and the note on the turtle with plates was that the new tool was put to good use. With every other grade at the top, these four requests no longer tell the two rounds apart.
+
+#### The new operations asked for by a picture
+
+On 2026-12-28, four sheets from an image model, each drawn to call for one operation: an armadillo with raised plates and bands (`layer`), a baby giraffe (`stretch`), a sitting bulldog with jowls and a sagging belly (`grab`), a sheep with wool on the body only (`within`). They were requests 7 to 10 of `eval/requests-reference.txt`; the giraffe, its sheet and its session were deleted with `stretch` on 2026-12-29, so the bulldog and the sheep are now 8 and 9. Round `tools-ref-sonnet56`: `--only 7-10`, `--skill`, `--model claude-sonnet-5-6`, the engine of `sculpting-tools`.
+
+| Session | Evals | Without error | Guides read | New operations | Overlap front, right, back | USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| armadillo | 9 | 7 | `brushes` | six `layer` in the first scene, one left in the last | 0.95, 0.93, 0.95 | 0.53 |
+| baby giraffe | 3 | 3 | none | none | 0.93, 0.92, 0.93 | 0.17 |
+| bulldog | 8 | 7 | `brushes` | none | 0.92, 0.93, 0.92 | 0.41 |
+| sheep | 5 | 5 | `brushes`, `relief` | none | 0.95, 0.94, 0.95 | 0.36 |
+
+All four exported, made one set and named the views as listed; 22 of 25 scripts without error; 1.47 USD in all; no line with `truncated`. Not graded.
+
+- **Only `layer` was reached for,** by the armadillo, which then replaced five of its six plates with shapes and grooves and kept one, on the head.
+- **The other three did the work with shapes:** the giraffe drew the long neck as a `sweep` of the right length at once, so there was nothing to stretch; the bulldog built jowls, muzzle and belly as parts of their own; the sheep covered the body with balls instead of a relief kept `within` it.
+- A picture gives the proportions before the first script, so `stretch` and `grab`, which fix a proportion found wrong, have nothing to fix. They would show in a correction asked for after a model exists, not in a first build.
 
 ## Checks at the last update
 
