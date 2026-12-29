@@ -148,7 +148,7 @@ Turns stay apart while the length of the line divided by `turns` is more than tw
 
 ## Locks
 
-`lock`: strands side by side on one line, as one part, for a lock of hair, a ribbon, a tassel, a braid; it waves or coils like a `sweep`.
+`lock`: strands side by side on one line, as one part, for a lock of hair, a tassel, a braid; it waves or coils like a `sweep`. A `sweep` with `width` is a band: one flat body, for a ribbon, a strap, a leaf, a fin, a lock of cartoon hair.
 
 ```
 lock(spline[(0.3, 1, 0.4), (0.45, 0.6, 0.45), (0.4, 0.1, 0.4)], strands: 6, width[0.11, 0.02], turns: 3, amplitude: 0.06, flat, towards: right)  # a wavy lock
@@ -166,6 +166,15 @@ The line is given as for a `sweep`: `spline[...]`, or `from`, `dir` and `len`. `
 head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
 lock(spline[head.top, (0.7, 0.3, 0.6), (0.75, -0.9, 0.5)], strands: 6, width[0.1, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: front, on: head)
 ```
+
+A band is a `sweep` that is given a `width`, from edge to edge, one value or a profile; `radius` is then half its thickness, and its edges are round. It takes `towards`, `twist`, the coil, `on` and `copies` as a lock does, and has no grooves:
+
+```
+sweep(spline[(0, 1, 0), (0.3, 0.5, 0.1), (0.2, 0, 0)], radius: 0.02, width[0.2, 0.22, 0.03], turns: 2, amplitude: 0.05, flat, towards: right)  # a wavy band that ends in a tip
+sweep(from: (1, 1, 0), dir: down, len: 1, radius: 0.02, width: 0.2, towards: right, twist: 180)  # a ribbon that turns over
+```
+
+`width` is at most 20 times the radius. A band lies with its width towards `towards`; one that waves `flat` waves in the plane of its width, so for a band flat on a head give `towards` along the surface.
 
 A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
 

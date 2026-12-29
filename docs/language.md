@@ -86,6 +86,9 @@ pig  = blend(body, tail, k: 0.04)
 | `vary` | `sweep`, `lock` | With `copies`: how much each copy differs from the others, 0 to 1; 0 when left out. It moves a copy within its place in the fan (up to 0.4 of a step at 1), leans it (up to 0.12 of its length each way), shortens it (up to 35%), scales its radius and width (25%), the amplitude (40%) and the turns (30%), and shifts the phase (up to half a turn). `on` is applied to each copy after that. |
 | `seed` | `sweep`, `lock` | With `copies`: a whole number from 0 to 65535 that picks the draw of `vary`; the same seed gives the same copies. 0 when left out. |
 
+| `width` | `sweep` | Makes the sweep a band, one flat body with round edges: its width from edge to edge, one value or a profile, and `radius` is then half its thickness. At most 20 times the radius; no wider than the thickness, it is the tube. It lies with its width towards `towards`, and takes the coil, `on` and `copies` as a lock does. It is built of tubes side by side, close enough that the face between two dips by a sixtieth of the radius. |
+| `twist` | `sweep` | With `width`: degrees the band turns over about its line from start to end. |
+
 A lock, for hair, a ribbon or a tassel:
 
 ```barro
@@ -93,6 +96,12 @@ target display
 head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
 wavy = lock(spline[head.surface(0.2, 0.8, 0.7), head.surface(0.7, 0.5, 0.8) + front * 0.05, (0.85, -0.3, 0.6), (0.8, -1, 0.55)], strands: 6, width[0.1, 0.11, 0.07, 0.02], radius[0.014, 0.014, 0.01, 0.004], turns: 3, amplitude[0, 0.05, 0.08, 0.05], flat, towards: right)
 hair = blend(head, wavy, k: 0)
+```
+
+A band, for a ribbon, a strap or a leaf:
+
+```barro
+leaf = sweep(spline[(0, 0, 0), (0.1, 0.5, 0), (0.4, 0.9, 0)], radius[0.03, 0.02, 0.01], width[0.08, 0.3, 0.02], towards: front)
 ```
 
 Copies of one lock for a head of hair: `towards`, `on` and the wave turn with each copy.

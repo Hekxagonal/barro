@@ -90,7 +90,7 @@ const TOPICS: &[(&str, &[&str])] = &[
     ),
     ("relief", &["noise("]),
     ("coils", &["turns:", "amplitude"]),
-    ("locks", &["lock("]),
+    ("locks", &["lock(", "width"]),
     ("copies", &["copies:"]),
 ];
 
@@ -683,7 +683,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`) \"locks\" (`lock`, strands side by side) or \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`) \"locks\" (`lock`, strands side by side, and a `sweep` with `width`, a flat band) or \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
     )]
     async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
         let input = json!(params);

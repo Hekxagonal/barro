@@ -85,6 +85,26 @@ pub struct Ribbon {
     /// How far the ribbon turns over about its curve from start to end, in
     /// radians.
     pub twist: f32,
+    /// One flat body instead of strands: `width` is from edge to edge, and
+    /// the strands are close enough to be one smooth face.
+    pub band: bool,
+}
+
+/// How far apart the strands of a band are at most, in radii: the face
+/// between two of them dips by a sixtieth of the radius and turns by ten degrees.
+const BAND_STEP: f32 = 0.35;
+
+/// How many strands make a band of this width, edge to edge, and these
+/// radii, both spread along the length, a smooth body.
+pub fn band_strands(width: &[f32], radii: &[f32]) -> usize {
+    let most = (0..=64)
+        .map(|i| {
+            let t = i as f32 / 64.0;
+            let radius = radius_at(radii, t).max(1e-6);
+            (radius_at(width, t) - 2.0 * radius).max(0.0) / (BAND_STEP * radius)
+        })
+        .fold(0.0, f32::max);
+    most.ceil() as usize + 1
 }
 
 /// The spheres of one tube, in order: centre and radius.
@@ -121,7 +141,13 @@ pub fn ribbon(
                 let t = i as f32 / last as f32;
                 let (along, angle) = (heading(i), ribbon.twist * t);
                 let side = across[i] * angle.cos() + along.cross(across[i]) * angle.sin();
-                let at = *point + side * (radius_at(&ribbon.width, t).max(0.0) * share);
+                let wide = radius_at(&ribbon.width, t).max(0.0);
+                let wide = if ribbon.band {
+                    (wide - 2.0 * radius).max(0.0)
+                } else {
+                    wide
+                };
+                let at = *point + side * (wide * share);
                 (keep.map_or(at, |keep| keep(at, *radius)), *radius)
             })
             .collect();

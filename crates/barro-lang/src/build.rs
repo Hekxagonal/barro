@@ -77,6 +77,8 @@ const LOCK: &[&str] = &["strands", "width", "twist"];
 const FAN: [&str; 6] = ["copies", "around", "axis", "spread", "vary", "seed"];
 /// Most copies of one line.
 const MOST_COPIES: usize = 64;
+/// Most tubes side by side in a band, a `sweep` with a width.
+const MOST_BAND: usize = 64;
 /// Most tubes of one part: the strands of every copy of a lock.
 const MOST_CHAINS: usize = 384;
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
@@ -1061,7 +1063,10 @@ impl<'a> Builder<'a> {
         };
         // Only a lock has these: on a sweep they are names it does not know.
         let mut own = |name: &str| if lock { args.take(name) } else { None };
-        let (strands, width, twist) = (own("strands"), own("width"), own("twist"));
+        let strands = own("strands");
+        // A sweep with a width is a band: a flat body, not a round tube.
+        let (width, twist) = (args.take("width"), args.take("twist"));
+        let band = !lock && width.is_some();
         let spline = args.take("spline");
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
         let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
@@ -1096,6 +1101,8 @@ impl<'a> Builder<'a> {
                 "phase",
                 "on",
                 "lift",
+                "width",
+                "twist",
             ]
             .iter()
             .chain(if lock { LOCK } else { &[] })
@@ -1104,10 +1111,18 @@ impl<'a> Builder<'a> {
             .collect::<Vec<_>>(),
             def,
         );
-        let coil = self.coil((turns, amplitude), flat, towards, phase, lock, def);
-        let ribbon = if lock {
+        let coil = self.coil((turns, amplitude), flat, towards, phase, lock || band, def);
+        let ribbon = if lock || band {
             self.ribbon(strands, width, twist, function, example, def)
         } else {
+            if let Some(twist) = twist {
+                self.error(
+                    def,
+                    &twist.span,
+                    Diagnostic::error("`twist` turns a band over, and this `sweep` is a round tube: it has no `width`")
+                        .help("example: sweep(from: (0, 1, 0), dir: down, len: 1, radius: 0.02, width[0.2, 0.05], twist: 180); to turn a whole shape, twist(part, angle: 30)"),
+                );
+            }
             None
         };
 
@@ -1214,7 +1229,26 @@ impl<'a> Builder<'a> {
                 return None;
             }
         }
-        let ribbon = if lock { Some(ribbon?) } else { None };
+        let mut ribbon = if lock || band { Some(ribbon?) } else { None };
+        if let (Some(ribbon), Some(width), true) = (&mut ribbon, width, band) {
+            ribbon.band = true;
+            ribbon.strands = spline::band_strands(&ribbon.width, &radii);
+            if ribbon.strands > MOST_BAND {
+                let thin = radii.iter().copied().fold(f32::MAX, f32::min);
+                self.error(
+                    def,
+                    &width.span,
+                    Diagnostic::error(format!(
+                        "this band is too wide for how thin it is: it would take {} tubes side by side, and a band has {MOST_BAND}",
+                        ribbon.strands
+                    ))
+                    .help(format!(
+                        "`radius` is half its thickness, {thin} at its thinnest: keep `width` under 20 times the radius, or use a `lock`, whose strands leave grooves"
+                    )),
+                );
+                return None;
+            }
+        }
         let radii = match &ribbon {
             Some(ribbon) if radii.is_empty() => {
                 // A little more than half the way to the next strand, so that
@@ -1230,15 +1264,30 @@ impl<'a> Builder<'a> {
                 self.error(
                     def,
                     &copies.span,
-                    Diagnostic::error(format!(
-                        "{} copies of {each} strands are {} strands, and one part takes {MOST_CHAINS}",
-                        fan.count,
-                        fan.count * each
-                    ))
-                    .help(format!(
-                        "at most {} copies of this lock, or fewer and thicker strands in each",
-                        MOST_CHAINS / each
-                    )),
+                    Diagnostic::error(if band {
+                        format!(
+                            "{} copies of this band are {} tubes side by side, {each} in each, and one part takes {MOST_CHAINS}",
+                            fan.count,
+                            fan.count * each
+                        )
+                    } else {
+                        format!(
+                            "{} copies of {each} strands are {} strands, and one part takes {MOST_CHAINS}",
+                            fan.count,
+                            fan.count * each
+                        )
+                    })
+                    .help(if band {
+                        format!(
+                            "at most {} copies of this band, or more of one that is narrower or thicker",
+                            MOST_CHAINS / each
+                        )
+                    } else {
+                        format!(
+                            "at most {} copies of this lock, or fewer and thicker strands in each",
+                            MOST_CHAINS / each
+                        )
+                    }),
                 );
                 return None;
             }
@@ -1277,7 +1326,7 @@ impl<'a> Builder<'a> {
                     phase: c.phase,
                 },
             );
-            let wound = coil.is_some() || lock;
+            let wound = coil.is_some() || ribbon.is_some();
             // It is anchored along the line as it is written.
             let (middle, _) = make(&points, &radii, coil.as_ref(), ribbon.as_ref());
             let whole = fan.spread.abs() >= std::f32::consts::TAU - 1e-4;
@@ -1318,6 +1367,7 @@ impl<'a> Builder<'a> {
                     strands: ribbon.strands,
                     width: ribbon.width.iter().map(|w| w * size).collect(),
                     twist: ribbon.twist,
+                    band: ribbon.band,
                 });
                 let swing = 1.0 + 0.4 * roll(7);
                 let coil = wound.then(|| spline::Coil {
@@ -1697,6 +1747,7 @@ impl<'a> Builder<'a> {
             strands: count as usize,
             width: wide,
             twist: twist.to_radians(),
+            band: false,
         })
     }
 

@@ -891,6 +891,60 @@ fn copies_turn_about_an_axis_and_vary_with_a_seed() {
 }
 
 #[test]
+fn a_sweep_with_a_width_is_a_flat_band() {
+    let field = |source: &str| program(source);
+    // Straight down, 0.4 wide towards the right and 0.1 thick: in it across
+    // its width, out of it beyond its thickness, and round at its edges.
+    let band = field(
+        "b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width: 0.4, towards: right)",
+    );
+    assert!(inside(&band, 0.19, 0.0, 0.0) && inside(&band, -0.19, 0.0, 0.0));
+    for x in [-0.15, -0.1, -0.03, 0.0, 0.07, 0.15] {
+        assert!(inside(&band, x, 0.0, 0.0), "{x}");
+        assert!(inside(&band, x, 0.0, 0.04), "{x}");
+        assert!(!inside(&band, x, 0.0, 0.06), "{x}");
+        // The face is smooth: no groove deeper than a hair between tubes.
+        let face = band.eval(Vec3A::new(x, 0.0, 0.05));
+        assert!(face.abs() < 0.0015, "{x}: {face}");
+    }
+    assert!(!inside(&band, 0.21, 0.0, 0.0) && !inside(&band, -0.21, 0.0, 0.0));
+    assert!(band.eval(Vec3A::new(0.2, 0.0, 0.0)).abs() < 1e-4);
+    // A tube of the same radius is a fourth as wide.
+    let tube = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05)");
+    assert!(!inside(&tube, 0.1, 0.0, 0.0));
+
+    // `twist` turns it over: half way down a quarter turn, its width to the
+    // front.
+    let turned = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width: 0.4, towards: right, twist: 180)");
+    assert!(inside(&turned, 0.0, 0.0, 0.15) && !inside(&turned, 0.15, 0.0, 0.0));
+    assert!(inside(&turned, 0.15, 0.95, 0.0));
+
+    // The width is a profile, and a band no wider than thick is the tube.
+    let tip = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width[0.4, 0.1], towards: right)");
+    assert!(inside(&tip, 0.15, 0.9, 0.0) && !inside(&tip, 0.1, -0.9, 0.0));
+    assert!(inside(&tip, 0.03, -0.9, 0.0));
+
+    // It waves, lies on a shape and is copied as any sweep.
+    let m = model("ball = sphere(at: (0, 0, 0), r: 1)\nb = sweep(spline[(0, 1.02, 0), (0.6, 0.7, 0), (1.05, -0.2, 0)], radius: 0.03, width[0.2, 0.08], turns: 2, amplitude: 0.1, flat, towards: front, on: ball, copies: 6, around: (0, 0, 0), vary: 0.5)\nm = blend(ball, b, k: 0)");
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    let down = "b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.01";
+    assert!(message(&format!("{down}, width: 0.5)")).contains("too wide for how thin"));
+    assert!(message(&format!("{down}, twist: 90)")).contains("has no `width`"));
+    assert!(message(&format!("{down}, width: 0.1, strands: 3)")).contains("strands"));
+    assert!(message(&format!("{down}, width: -1)")).contains("`width`"));
+    assert!(message(&format!(
+        "{down}, width: 0.2, copies: 40, around: (1, 0, 0))"
+    ))
+    .contains("copies of this band"));
+}
+
+#[test]
 fn a_coil_says_how_to_fix() {
     let message = |source: &str| {
         let e = errors(source);
@@ -1548,7 +1602,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 10);
+    assert_eq!(scenes.len(), 11);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");
