@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use barro_sdf::{
     bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
-    MAX_DEPTH, MAX_WARPS,
+    GRAB_MOST, MAX_DEPTH, MAX_WARPS,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -31,7 +31,8 @@ pub struct Model {
 }
 
 const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep"];
-const OPERATIONS: &[&str] = &[
+/// The name of every operation of the language.
+pub const OPERATIONS: &[&str] = &[
     "blend",
     "carve",
     "flat_base",
@@ -40,10 +41,12 @@ const OPERATIONS: &[&str] = &[
     "twist",
     "bend",
     "taper",
+    "grab",
     "inflate",
     "flatten",
     "pinch",
     "crease",
+    "layer",
     "noise",
 ];
 const ANCHORS: &[&str] = &[
@@ -389,7 +392,7 @@ impl<'a> Builder<'a> {
                     i,
                     &expr.span,
                     Diagnostic::error(format!(
-                        "more than {MAX_WARPS} deformations (twist, bend, taper, mirror) inside each other"
+                        "more than {MAX_WARPS} deformations (twist, bend, taper, grab, mirror) inside each other"
                     ))
                     .help("deform the finished shape once instead of each piece on the way"),
                 );
@@ -990,7 +993,7 @@ impl<'a> Builder<'a> {
                 let removes = match &shape.node {
                     Node::Brush { brush, amount, .. } => match brush {
                         Brush::Crease | Brush::Flatten => true,
-                        Brush::Inflate => *amount < 0.0,
+                        Brush::Inflate | Brush::Layer => *amount < 0.0,
                         Brush::Pinch => false,
                     },
                     _ => false,
@@ -1012,7 +1015,10 @@ impl<'a> Builder<'a> {
                 Some(Shape { node, frame })
             }
             "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
-            "inflate" | "flatten" | "pinch" | "crease" => self.brush(&mut args, expr, def),
+            "grab" => self.grab(&mut args, expr, def),
+            "inflate" | "flatten" | "pinch" | "crease" | "layer" => {
+                self.brush(&mut args, expr, def)
+            }
             "noise" => self.noise(&mut args, expr, def),
             other => {
                 let all: Vec<&str> = SHAPES.iter().chain(OPERATIONS).copied().collect();
@@ -1286,6 +1292,7 @@ impl<'a> Builder<'a> {
         let unchanged = match warp {
             Warp::Twist { angle } | Warp::Bend { angle } => angle.abs() < 1e-5,
             Warp::Taper { from, to } => from == 1.0 && to == 1.0,
+            Warp::Grab { .. } => false,
         };
         if unchanged || len < 1e-6 {
             return Some(shape);
@@ -1313,8 +1320,137 @@ impl<'a> Builder<'a> {
         Some(Shape { node, frame })
     }
 
-    /// `inflate`, `flatten`, `pinch` and `crease`: the surface moved near a
-    /// dab or a stroke, which is laid on the surface.
+    /// `grab`: what is near a point pulled along a direction, the rest of the
+    /// shape left where it is.
+    fn grab(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        const EXAMPLE: &str = "grab(head, at: head.local(0, -0.2, 1), r: 0.3, by: front * 0.1)";
+        let function = args.function;
+        let (at, r, by) = (args.take("at"), args.take("r"), args.take("by"));
+        let both = args.take_word(BOTH);
+        self.finish(args, &["at", "r", "by"], def);
+        let shape = self.only_shape(args, expr, EXAMPLE, def);
+        let missing = |this: &mut Self, name: &str, what: &str| {
+            this.error(
+                def,
+                &function.span,
+                Diagnostic::error(format!("`grab` needs `{name}` ({what})"))
+                    .help(format!("example: {EXAMPLE}")),
+            );
+        };
+        let at = match at {
+            Some(value) => self.point(value, def),
+            None => {
+                missing(self, "at", "the middle of what is pulled");
+                None
+            }
+        };
+        let radius = match r {
+            Some(value) => self.positive_number(value, "the radius `r` of the grab", def),
+            None => {
+                missing(self, "r", "how far from `at` the pull reaches");
+                None
+            }
+        };
+        let pull = match by {
+            Some(value) => self.point(value, def).map(|p| (p, value)),
+            None => {
+                missing(self, "by", "which way and how far, such as `front * 0.1`");
+                None
+            }
+        };
+        let (shape, at, mut radius, (pull, by)) = (shape?, at?, radius?, pull?);
+        let far = pull.length();
+        if far < 1e-6 {
+            self.error(
+                def,
+                &by.span,
+                Diagnostic::error("`by` cannot be zero: the grab would change nothing")
+                    .help(format!("example: {EXAMPLE}")),
+            );
+            return None;
+        }
+        if far > GRAB_MOST * radius + 1e-6 {
+            // Further than this the shape would fold over itself: the grab is
+            // made as wide as its pull needs, and says so.
+            let wide = far / GRAB_MOST;
+            self.warn(
+                def,
+                &by.span,
+                Diagnostic::warning(format!(
+                    "the grab was widened from `r: {radius}` to `r: {wide:.3}`: it cannot pull by more than {GRAB_MOST} of its radius"
+                ))
+                .help(format!(
+                    "to keep it {radius} wide, pull by {:.3} at most, or grab twice",
+                    GRAB_MOST * radius
+                )),
+            );
+            radius = wide;
+        }
+        if Program::compile(&shape.node).eval(at.into()) > radius {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error("the grab does not reach the shape").help(
+                    "put `at` on the part that moves, such as `head.front` or `head.local(0.3, 0.2, 1)`",
+                ),
+            );
+            return None;
+        }
+        if both && at.x.abs() < 1e-4 * radius {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error(
+                    "`both_sides` repeats a grab on the other side, and this one is on the middle",
+                )
+                .help(
+                    "leave `both_sides` out: a grab on the middle already works on the two sides",
+                ),
+            );
+            return None;
+        }
+        let pulled = |on: Node, at: Vec3, pull: Vec3| {
+            let dir = pull / far;
+            Node::warp(
+                on,
+                Warp::Grab { by: far },
+                at,
+                dir,
+                dir.any_orthonormal_vector(),
+                radius,
+            )
+        };
+        let mirrored = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
+        let first = pulled(shape.node, at, pull);
+        // The centre line of a limb goes with it.
+        let follow = |line: &[(Vec3, f32)], node: &Node| -> Vec<(Vec3, f32)> {
+            line.iter().map(|(p, r)| (node.moved(*p), *r)).collect()
+        };
+        let mut line = shape.frame.axis.as_ref().map(|line| follow(line, &first));
+        let node = if both {
+            let second = pulled(first, mirrored(at), mirrored(pull));
+            line = line.map(|line| follow(&line, &second));
+            second
+        } else {
+            first
+        };
+        let frame = match line {
+            Some(line) => Frame::of_chain(&node, line),
+            None => Frame::of_bounds(node.bounds()),
+        };
+        Some(Shape { node, frame })
+    }
+
+    /// `within:` of a brush or a relief: the shape it is kept inside.
+    fn mask(&mut self, within: Option<&'a Spanned<Expr>>, def: usize) -> Option<Option<Node>> {
+        match within {
+            Some(value) => self.shape(value, def).map(|shape| Some(shape.node)),
+            None => Some(None),
+        }
+    }
+
+    /// `inflate`, `flatten`, `pinch`, `crease` and `layer`: the surface moved
+    /// near a dab or a stroke, which is laid on the surface.
     fn brush(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         let function = args.function;
         let kind = function.node.as_str();
@@ -1322,14 +1458,21 @@ impl<'a> Builder<'a> {
             "inflate" => (Brush::Inflate, "inflate(head, at: head.local(0.5, -0.2, 0.8), r: 0.2, by: 0.05)"),
             "flatten" => (Brush::Flatten, "flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)"),
             "pinch" => (Brush::Pinch, "pinch(head, from: head.local(-0.4, 0.5, 0.9), to: head.local(0.4, 0.5, 0.9), r: 0.08, by: 0.03)"),
+            "layer" => (Brush::Layer, "layer(shell, from: shell.local(-0.5, 0.2, 0.9), to: shell.local(0.5, 0.2, 0.9), r: 0.15, by: 0.02)"),
             _ => (Brush::Crease, "crease(head, from: head.local(-0.3, -0.4, 1), to: head.local(0.3, -0.4, 1), r: 0.05, by: 0.02)"),
         };
         let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
         let spline = args.take("spline");
         let (r, by) = (args.take("r"), args.take("by"));
         let both = args.take_word(BOTH);
-        self.finish(args, &["at", "from", "to", "spline", "r", "by"], def);
+        let within = args.take("within");
+        self.finish(
+            args,
+            &["at", "from", "to", "spline", "r", "by", "within"],
+            def,
+        );
         let shape = self.only_shape(args, expr, example, def);
+        let mask = self.mask(within, def);
 
         let ends = match (at, from, to, spline) {
             (Some(at), None, None, None) => self.point(at, def).map(|p| vec![p]),
@@ -1373,8 +1516,13 @@ impl<'a> Builder<'a> {
             None => Some(None),
         };
         let (shape, through, mut radius, amount) = (shape?, ends?, radius?, amount?);
+        let mask = mask?;
         let reach = shape.frame.bounds.size().max_element();
+        // How far the surface may move, as a share of the radius: the edge of
+        // a band is steep, so it gets half of what the others get.
+        let most = if brush == Brush::Layer { 0.2 } else { 0.4 };
         let amount = match amount {
+            None if brush == Brush::Layer => 0.15 * radius,
             None => 0.25 * radius,
             Some((amount, value)) => {
                 let problem = if amount == 0.0 {
@@ -1382,7 +1530,7 @@ impl<'a> Builder<'a> {
                         "`by` cannot be zero: the brush would change nothing".to_string(),
                         format!("leave `by` out to move the surface by a quarter of `r`, or write `by: {:.3}`", 0.25 * radius),
                     ))
-                } else if amount < 0.0 && brush != Brush::Inflate {
+                } else if amount < 0.0 && brush != Brush::Inflate && brush != Brush::Layer {
                     // What the brush does already has a direction: say which,
                     // and which brush goes the other way.
                     let (does, other) = match brush {
@@ -1406,19 +1554,19 @@ impl<'a> Builder<'a> {
                     self.error(def, &value.span, Diagnostic::error(message).help(help));
                     return None;
                 }
-                if amount.abs() > 0.4 * radius + 1e-6 {
+                if amount.abs() > most * radius + 1e-6 {
                     // Steeper than this the surface would fold: the brush is
                     // made as wide as its depth needs, and says so.
-                    let wide = amount.abs() / 0.4;
+                    let wide = amount.abs() / most;
                     self.warn(
                         def,
                         &value.span,
                         Diagnostic::warning(format!(
-                            "the brush was widened from `r: {radius}` to `r: {wide:.3}`: it cannot move the surface by more than 0.4 of its radius"
+                            "the brush was widened from `r: {radius}` to `r: {wide:.3}`: it cannot move the surface by more than {most} of its radius"
                         ))
                         .help(format!(
                             "to keep it {radius} wide, use `by: {:.3}` at most",
-                            0.4 * radius
+                            most * radius
                         )),
                     );
                     radius = wide;
@@ -1531,14 +1679,37 @@ impl<'a> Builder<'a> {
             return None;
         }
         let normal = program.normal(points[0], eps);
-        let stroke = |on: Node, points: &[Vec3A], normal: Vec3A| {
+        // Outside its mask a brush is gone half a radius away.
+        let soft = 0.5 * radius;
+        if let (Some(mask), Some(value)) = (&mask, within) {
+            let inside = Program::compile(mask);
+            if points.iter().all(|p| inside.eval(*p) > amount.abs() + soft) {
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error("the brush is nowhere inside the shape given to `within`")
+                        .help("`within` keeps a brush inside a shape: name the part the stroke is on, or leave `within` out"),
+                );
+                return None;
+            }
+        }
+        let stroke = |on: Node, points: &[Vec3A], normal: Vec3A, mask: Option<Node>| {
             let points = points.iter().copied().map(Vec3::from).collect();
-            Node::brush(on, brush, points, radius, amount, normal.into()).fading(fade)
+            let node = Node::brush(on, brush, points, radius, amount, normal.into()).fading(fade);
+            match mask {
+                Some(mask) => node.within(mask, soft),
+                None => node,
+            }
         };
-        let mut node = stroke(shape.node, &points, normal);
+        let mut node = stroke(shape.node, &points, normal, mask.clone());
         if both {
             let other: Vec<Vec3A> = points.iter().map(mirrored).collect();
-            node = stroke(node, &other, mirrored(&normal));
+            node = stroke(
+                node,
+                &other,
+                mirrored(&normal),
+                mask.map(|m| m.mirrored_x()),
+            );
         }
         let mut frame = shape.frame;
         frame.bounds = node.bounds();
@@ -1597,8 +1768,10 @@ impl<'a> Builder<'a> {
     fn noise(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         const EXAMPLE: &str = "noise(rock, scale: 0.1, amp: 0.01)";
         let (scale, amp, seed) = (args.take("scale"), args.take("amp"), args.take("seed"));
-        self.finish(args, &["scale", "amp", "seed"], def);
+        let within = args.take("within");
+        self.finish(args, &["scale", "amp", "seed", "within"], def);
         let shape = self.only_shape(args, expr, EXAMPLE, def);
+        let mask = self.mask(within, def);
         let scale = match scale {
             Some(value) => self.positive_number(value, "`scale`", def).map(Some),
             None => Some(None),
@@ -1614,6 +1787,7 @@ impl<'a> Builder<'a> {
             None => Some(0.0),
         };
         let (shape, scale, amp, seed) = (shape?, scale?, amp?, seed?);
+        let mask = mask?;
         let scale = scale.unwrap_or(0.06 * shape.frame.bounds.size().max_element());
         let amp = match amp {
             Some((amp, value)) if amp > 0.5 * scale => {
@@ -1634,6 +1808,11 @@ impl<'a> Builder<'a> {
             None => 0.12 * scale,
         };
         let node = Node::noise(shape.node, scale, amp, seed.abs().min(65_535.0) as u32);
+        // Outside its mask the relief is gone one bump away.
+        let node = match mask {
+            Some(mask) => node.within(mask, scale),
+            None => node,
+        };
         let mut frame = shape.frame;
         frame.bounds = node.bounds();
         for (extreme, (_, d)) in frame.extremes.iter_mut().zip(DIRECTIONS) {

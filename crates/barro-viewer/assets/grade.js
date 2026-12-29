@@ -4,7 +4,8 @@
 // agent; nothing here changes the scene.
 //
 // Each model is drawn like in the viewer: exactly, from the program of its
-// distance field on the GPU (sdf.js), or as its mesh where there is no WebGPU.
+// distance field on the GPU (sdf.js), or as its mesh where there is no WebGPU
+// and while the camera moves, when the rays are more than a GPU can follow.
 
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
@@ -30,8 +31,15 @@ let filled = { grades: [], notes: [], comment: '' };
 // ------------------------------------------------------------------ drawing
 
 const DIRECTION = new THREE.Vector3(0.5, 0.36, 1).normalize();
-const CLAY = new THREE.Color(0xcda88f);
+// The clay of sdf.wgsl, in linear light: the mesh stands in for the exact
+// surface while the camera moves, and must not change colour.
+const CLAY = new THREE.Color().setRGB(0.72, 0.58, 0.49);
 const EXACT_PIXELS = 0.6e6; // for each model: rays cost more than triangles
+// The same while the camera moves and the mesh is not here yet.
+const MOVING_PIXELS = 0.03e6;
+const SETTLE_MS = 150;
+let settling = 0;
+let held = null; // the card whose camera the person has hold of
 let gpu = null;
 let webgl = null; // one renderer for every mesh, copied into the canvas of each card
 
@@ -98,24 +106,64 @@ function draw(card) {
     card.camera.aspect = width / height;
     card.camera.updateProjectionMatrix();
     const exact = card.exact && surface() === 'exact';
-    card.exactCanvas.hidden = !exact;
-    if (exact) {
-      card.meshCanvas.getContext('2d').clearRect(0, 0, card.meshCanvas.width, card.meshCanvas.height);
-      const scale = Math.min(1, Math.sqrt(EXACT_PIXELS / (width * height)));
-      card.exact.render(card.camera, mode(), Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
-    } else if (card.scene) {
-      const canvas = card.meshCanvas;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-      webgl.setSize(width, height, false);
-      webgl.render(card.scene, card.camera);
-      const context = canvas.getContext('2d');
-      context.clearRect(0, 0, width, height);
-      context.drawImage(webgl.domElement, 0, 0);
-    }
+    if (exact && !(card.moving && card.scene)) return drawExact(card, width, height);
+    if (!card.scene) return;
+    card.exact?.cancel();
+    drawMesh(card, width, height);
+    card.exactCanvas.hidden = true;
   });
+}
+
+function drawExact(card, width, height) {
+  // Without a mesh, coarse pictures follow the camera, each drawn whole.
+  if (card.moving && card.coarse && card.exact.busy) {
+    card.again = true;
+    return;
+  }
+  card.coarse = card.moving;
+  card.again = false;
+  const scale = Math.min(1, Math.sqrt((card.moving ? MOVING_PIXELS : EXACT_PIXELS) / (width * height)));
+  const size = [width, height].map((n) => Math.max(1, Math.round(n * scale)));
+  card.exact.render(card.camera, mode(), ...size).then((done) => {
+    if (!done || surface() !== 'exact') return;
+    card.meshCanvas.getContext('2d').clearRect(0, 0, card.meshCanvas.width, card.meshCanvas.height);
+    card.exactCanvas.hidden = false;
+    if (card.again) draw(card);
+    // What the next turn of the camera shows.
+    meshScene(card);
+  });
+}
+
+function drawMesh(card, width, height) {
+  const canvas = card.meshCanvas;
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  webgl.setSize(width, height, false);
+  webgl.render(card.scene, card.camera);
+  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, width, height);
+  context.drawImage(webgl.domElement, 0, 0);
+}
+
+function hold(card) {
+  held = card;
+  clearTimeout(settling);
+}
+
+// The camera was let go: once it settles, what moved is drawn exactly again.
+function release() {
+  held = null;
+  clearTimeout(settling);
+  // The wheel ends after every notch: wait for the last one.
+  settling = setTimeout(() => {
+    for (const card of cards) {
+      if (!card.moving) continue;
+      card.moving = false;
+      draw(card);
+    }
+  }, SETTLE_MS);
 }
 
 const drawAll = () => cards.forEach(draw);
@@ -135,6 +183,7 @@ function resetView(card) {
 let following = false;
 function follow(from) {
   if (following) return;
+  if (held === from) from.moving = true;
   if (!$('opt-link').checked) return draw(from);
   following = true;
   const offset = from.camera.position.clone().sub(from.controls.target).divideScalar(from.radius);
@@ -144,28 +193,42 @@ function follow(from) {
     card.controls.target.copy(card.center).addScaledVector(moved, card.radius);
     card.camera.position.copy(card.controls.target).addScaledVector(offset, card.radius);
     card.controls.update();
+    if (held === from) card.moving = true;
   }
   following = false;
   drawAll();
 }
 
-function applyMode() {
+function dress(card) {
   const m = mode();
-  for (const card of cards) {
-    card.view.classList.toggle('light', m === 'silhouette');
-    if (!card.mesh) continue;
-    const colored = m === 'parts' || m === 'curvature';
-    card.mesh.material = m === 'silhouette' ? card.ink : card.material;
-    card.material.vertexColors = colored;
-    card.material.color.copy(colored ? new THREE.Color(0xffffff) : CLAY);
-    card.material.needsUpdate = true;
-    const data = card.mesh.geometry.userData;
-    card.mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : data.parts);
-  }
+  card.view.classList.toggle('light', m === 'silhouette');
+  if (!card.mesh) return;
+  const colored = m === 'parts' || m === 'curvature';
+  card.mesh.material = m === 'silhouette' ? card.ink : card.material;
+  card.material.vertexColors = colored;
+  card.material.color.copy(colored ? new THREE.Color(0xffffff) : CLAY);
+  card.material.needsUpdate = true;
+  const data = card.mesh.geometry.userData;
+  card.mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : data.parts);
+}
+
+function applyMode() {
+  cards.forEach(dress);
   drawAll();
 }
 
-async function meshScene(card) {
+// Asks for the mesh of a model, once; the answer says whether it is here.
+function meshScene(card) {
+  card.meshing ??= buildScene(card).then((made) => {
+    if (made) dress(card);
+    else card.meshing = null; // it can be asked for again
+    if (card.moving) draw(card);
+    return made;
+  });
+  return card.meshing;
+}
+
+async function buildScene(card) {
   const response = await fetch(`/grade/mesh/${sheet.sheet}/${card.index}`).catch(() => null);
   const geometry = response?.ok ? geometryOf(await response.arrayBuffer()) : null;
   if (!geometry) return false;
@@ -210,8 +273,12 @@ async function load(card) {
     return;
   }
   hint.hidden = true;
+  // The others keep the view the person may have turned them to.
+  following = true;
   resetView(card);
-  applyMode();
+  following = false;
+  dress(card);
+  draw(card);
 }
 
 // ------------------------------------------------------------------- grades
@@ -350,6 +417,8 @@ function build() {
     const controls = new OrbitControls(camera, meshCanvas);
     const card = { index, root, view, meshCanvas, exactCanvas, camera, controls, center: new THREE.Vector3(), radius: 0, visible: false };
     controls.addEventListener('change', () => follow(card));
+    controls.addEventListener('start', () => hold(card));
+    controls.addEventListener('end', release);
     // The page scrolls with the wheel; a model zooms only with Ctrl held.
     view.addEventListener('wheel', (e) => !e.ctrlKey && e.stopPropagation(), { capture: true });
     new ResizeObserver(() => draw(card)).observe(view);

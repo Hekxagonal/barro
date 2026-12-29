@@ -19,3 +19,11 @@ a wizard with a hat, a cape, a satchel and a staff | references/wizard.png=front
 # the sentence of examples/dragon.barro, to compare words alone with words and a picture; not
 # symmetrical: the tail goes around one side
 a dragon sitting upright with its wings half open, two horns curving back, a row of spikes down the neck and tail, the tail curled around its feet, and a closed mouth with two nostrils | references/dragon-sitting.png=front,right,back
+# three sheets for the sculpting tools of 2026-12, one each (2026-12-28; a fourth, a baby giraffe
+# drawn for `stretch`, went away with that operation, so the round of that day had it as 8). Raised plates and bands
+# with flat tops: `layer`
+an armadillo | references/armadillo.png=front,right,back
+# jowls that hang, a muzzle pushed out, a belly that sags: `grab`
+a bulldog sitting upright | references/bulldog.png=front,right,back
+# wool all over the body and none on the face and the legs: relief or strokes `within` one part
+a sheep | references/sheep.png=front,right,back

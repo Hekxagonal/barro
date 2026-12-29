@@ -21,12 +21,12 @@ The first line registers the MCP server in Claude Code; any client that starts a
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-## Status: version 0.1.0
+## Status: version 0.2.0
 
 What exists:
 
-- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, the brushes `inflate`, `pinch`, `crease` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
-- an MCP server with five tools: `eval`, `view`, `inspect`, `history` and `export`;
+- the language: `sphere`, `ellipsoid`, `capsule`, `sweep`, `blend` (smooth everywhere, in one place only, with its own fillet at each point, or turned inward as a groove), `carve`, `mirror_x`, `flat_base`, `hollow`, the deformations `bend`, `twist` and `taper`, `grab` to pull a region, the brushes `inflate`, `pinch`, `crease`, `layer` and `flatten`, `noise` for surface relief, and anchors relative to other parts (`torso.top`, `head.local(0.4, 0.2, 0.9)`), with a scene, revisions and transactional eval;
+- an MCP server with seven tools: `eval`, `view`, `inspect`, `history`, `export`, `reference` and `guide`, which gives the agent the part of the language reference on one group of operations when it needs it;
 - print checks: loose pieces, thin walls, parts that would print in mid-air, overhangs and the parts that need supports (off for a scene that says `target display`), contact with the bed and balance;
 - export to STL, 3MF, GLB and OBJ, scaled to a height in millimetres, thinned to a triangle budget where the surface is flat;
 - CPU render to a PNG with four views (front, side, three-quarter and top), as lit clay, silhouette, colour by part or curvature;
@@ -56,7 +56,7 @@ mouth = crease(cheek, from: snout.local(-0.5, -0.3, 0.9), to: snout.local(0.5, -
 skin  = noise(mouth, scale: 0.08, amp: 0.008)                                 # fine relief all over
 ```
 
-`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. A brush deeper than 0.4 of its reach is widened, and the answer says so.
+`bend`, `twist` and `taper` deform a part along its centre line. The brushes `inflate`, `pinch`, `crease`, `layer` and `flatten` work at a point (`at:`) or along a stroke laid on the surface, straight (`from:`, `to:`) or curved (`spline[...]`), with a reach `r` and a depth `by`; a stroke fades out at its ends, and `both_sides` repeats a brush on the other side. `noise` adds relief. `grab` pulls what is near a point along a direction, and `within: part` keeps a brush or a relief inside one part of a joined model. A brush deeper than 0.4 of its reach is widened, and the answer says so.
 
 ### Junctions
 
@@ -76,7 +76,7 @@ A fillet too wide for its parts swells them into one mass; the answer says so wh
 
 The page draws the model in one of two ways, picked by "Surface" in the toolbar:
 
-- **Exact**, where the browser has WebGPU: the engine sends the program of the distance field (a few kilobytes) and a WGSL shader walks one ray per pixel through it. The true surface is on screen as soon as the eval ends.
+- **Exact**, where the browser has WebGPU: the engine sends the program of the distance field (a few kilobytes) and a WGSL shader walks one ray per pixel through it. The true surface is on screen as soon as the eval ends. While you turn, move or zoom the model, the mesh takes its place, and the exact surface comes back when the camera stops.
 - **Mesh**: the triangles, sent a moment later. It is what a browser without WebGPU shows, and what the wireframe and the side by side comparison use.
 
 The shader takes a few seconds to compile when the page first loads; the mesh shows until then.

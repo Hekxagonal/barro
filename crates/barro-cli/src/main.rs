@@ -548,7 +548,17 @@ struct Session {
     named: Vec<String>,
     /// Times `view` was asked to compare with the reference.
     matches: u32,
+    /// Groups of operations read with `guide`.
+    guides: u32,
+    /// Sculpting operations in the scene that was left.
+    sculpted: usize,
 }
+
+/// What a sculpting operation looks like in a scene.
+const SCULPTING: &[&str] = &[
+    "bend(", "twist(", "taper(", "grab(", "inflate(", "pinch(", "crease(", "layer(", "flatten(",
+    "noise(",
+];
 
 fn read_session(log: &Path) -> Option<Session> {
     let text = std::fs::read_to_string(log).ok()?;
@@ -583,6 +593,7 @@ fn read_session(log: &Path) -> Option<Session> {
                         .collect();
                 }
             }
+            Some("guide") => session.guides += (ok && entry["input"]["topic"].is_string()) as u32,
             Some("history") => {}
             Some("inspect") => session.inspects += 1,
             Some("export") => session.exports_ok += ok as u32,
@@ -599,6 +610,18 @@ fn read_session(log: &Path) -> Option<Session> {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
     // Input tokens are left out: nearly all of them are the client's own
     // prompt read again from cache on every turn, which says nothing of Barro.
+    if let Ok(scene) = std::fs::read_to_string(log.with_file_name("scene.barro")) {
+        session.sculpted = scene
+            .lines()
+            .map(|line| line.split('#').next().unwrap_or_default())
+            .map(|code| {
+                SCULPTING
+                    .iter()
+                    .map(|op| code.matches(op).count())
+                    .sum::<usize>()
+            })
+            .sum();
+    }
     if let Some(result) = &result {
         session.output_tokens = result["usage"]["output_tokens"].as_u64();
         session.cost_usd = result["total_cost_usd"].as_f64();
@@ -661,7 +684,7 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     println!(
-        "session                          evals  clean  looks  inspects  exported  minutes  out tokens    usd"
+        "session                          evals  clean  looks  guides  sculpted  inspects  exported  minutes  out tokens    usd"
     );
     let (mut evals, mut clean, mut exported) = (0, 0, 0);
     let (mut tokens, mut cost, mut counted) = (0, 0.0, 0u64);
@@ -671,10 +694,12 @@ fn eval_report(dirs: &[PathBuf]) -> ExitCode {
             |name| name.to_string_lossy().into_owned(),
         );
         println!(
-            "{name:<32} {:>5}  {:>5}  {:>5}  {:>8}  {:>8}  {:>7.1}  {:>10}  {:>5}",
+            "{name:<32} {:>5}  {:>5}  {:>5}  {:>6}  {:>8}  {:>8}  {:>8}  {:>7.1}  {:>10}  {:>5}",
             session.evals,
             session.evals_ok,
             session.views,
+            session.guides,
+            session.sculpted,
             session.inspects,
             if session.exports_ok > 0 { "yes" } else { "no" },
             session.seconds / 60.0,

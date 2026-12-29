@@ -380,13 +380,16 @@ fn spec_examples_are_valid() {
     }
     assert_eq!(model(&script).nodes.len(), 6);
     // And the one-line deformations, each over a part of the kind it names.
-    let sculpting = barro_lang::SPEC
-        .split("## Sculpting")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .nth(1)
-        .unwrap();
+    let block = |section: &str, nth: usize| {
+        let text = barro_lang::SPEC.split(section).nth(1).unwrap();
+        text.split("```").nth(nth).unwrap()
+    };
+    let sculpting = [
+        block("## Deformations", 1),
+        block("## Brushes", 1),
+        block("## Relief", 1),
+    ]
+    .concat();
     let mut script = String::from(
         "tail = sweep(from: (0, 0, 0), dir: back, len: 1.5, radius[0.2, 0.08])
 body = ellipsoid(at: (0, 1, 0), size[0.6, 1, 0.3])
@@ -394,10 +397,11 @@ leg = capsule(from: (0.5, 1, 0), to: (0.5, 0, 0), radius[0.2, 0.2])
 head = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
 foot = ellipsoid(at: (0.5, 0, 0.1), size[0.25, 0.15, 0.4])
 rock = sphere(at: (3, 0, 0), r: 1)
+shell = ellipsoid(at: (-4, 0.6, 0), size[0.9, 0.6, 0.8])
 ",
     );
     let lines: Vec<&str> = sculpting.lines().filter(|l| !l.trim().is_empty()).collect();
-    assert_eq!(lines.len(), 8);
+    assert_eq!(lines.len(), 10);
     for (i, line) in lines.iter().enumerate() {
         script += &format!("s{i} = {line}\n");
     }
@@ -424,16 +428,18 @@ rock = sphere(at: (3, 0, 0), r: 1)
         assert!(changed, "`{line}` left the shape as it was");
     }
     // And the face made of brushes, one over the other.
-    let face = barro_lang::SPEC
-        .split("## Sculpting")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .nth(3)
-        .unwrap();
-    let m = model(face);
+    let m = model(block("## Brushes", 3));
     assert_eq!(m.roots, ["face"]);
     assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    // And the two scenes that show the operations an agent reaches for last.
+    for (section, nth, root) in [
+        ("## Deformations", 3, "figure"),
+        ("## Brushes", 5, "plated"),
+    ] {
+        let m = model(block(section, nth));
+        assert_eq!(m.roots, [root]);
+        assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+    }
 }
 
 #[test]
@@ -447,7 +453,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
         .step_by(2)
         .filter(|block| !block.starts_with("text"))
         .collect();
-    assert_eq!(scripts.len(), 8);
+    assert_eq!(scripts.len(), 10);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");
@@ -903,7 +909,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 6);
+    assert_eq!(scenes.len(), 7);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");
@@ -1048,4 +1054,97 @@ fn target_is_a_statement() {
     assert_eq!(barro_lang::Target::from_name("game"), None);
     // The other two are parts, one of them named `target`.
     assert_eq!(parsed.definitions().len(), 2);
+}
+
+#[test]
+fn layer_raises_a_band_and_takes_half_the_depth_of_the_other_brushes() {
+    let shell = "shell = ellipsoid(at: (0, 0.6, 0), size[0.9, 0.6, 0.8])\n";
+    let m = model(&format!(
+        "{shell}band = layer(shell, from: shell.local(-0.5, 0.2, 0.9), to: shell.local(0.5, 0.2, 0.9), r: 0.15, by: 0.02)
+dip = layer(band, at: shell.top, r: 0.2, by: -0.03)
+plain = layer(dip, at: shell.local(1, 0, 0), r: 0.2)"
+    ));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    // Deeper than a fifth of its radius, the brush is widened and says so.
+    let m = model(&format!(
+        "{shell}deep = layer(shell, at: shell.top, r: 0.1, by: 0.04)"
+    ));
+    assert_eq!(m.warnings.len(), 1);
+    assert!(m.warnings[0].message.contains("0.2 of its radius"));
+    let e = errors(&format!("{shell}x = layer(shell, r: 0.1)"));
+    assert!(e[0].message.contains("needs one of"), "{}", e[0].message);
+}
+
+#[test]
+fn grab_pulls_a_region_and_what_is_anchored_there_follows() {
+    let head = "head = sphere(r: 1)\n";
+    let p = program(&format!(
+        "{head}snout = grab(head, at: head.front, r: 0.6, by: front * 0.2)"
+    ));
+    assert!(inside(&p, 0.0, 0.0, 1.15) && !inside(&p, 0.0, 0.0, 1.25));
+    assert!(!inside(&p, 0.0, 1.05, 0.0) && inside(&p, 0.0, 0.95, 0.0));
+    // On both sides, and the centre line of a limb goes with the pull.
+    let p = program(&format!(
+        "{head}cheeks = grab(head, at: head.right, r: 0.5, by: right * 0.15, both_sides)"
+    ));
+    assert!(inside(&p, 1.1, 0.0, 0.0) && inside(&p, -1.1, 0.0, 0.0));
+    let p = program(
+        "tail = sweep(from: (0, 0, 0), dir: up, len: 1, radius[0.2, 0.2])
+bent = grab(tail, at: tail.end, r: 0.5, by: right * 0.2)
+tip = sphere(at: bent.end, r: 0.3)
+all = blend(bent, tip, k: 0)",
+    );
+    // The ball is around the end where the pull left it, 0.2 to the right.
+    assert!(inside(&p, 0.45, 1.0, 0.0) && !inside(&p, -0.25, 1.0, 0.0));
+
+    // Pulled further than 0.4 of its radius, it is widened and says so.
+    let m = model(&format!(
+        "{head}far = grab(head, at: head.front, r: 0.2, by: front * 0.2)"
+    ));
+    assert_eq!(m.warnings.len(), 1);
+    assert!(m.warnings[0].message.contains("widened"));
+    let message = |line: &str| {
+        let e = errors(&format!("{head}x = {line}"));
+        assert!(!e.is_empty(), "{line} should fail");
+        e[0].message.clone()
+    };
+    assert!(message("grab(head, r: 0.3, by: front * 0.1)").contains("needs `at`"));
+    assert!(message("grab(head, at: head.front, by: front * 0.1)").contains("needs `r`"));
+    assert!(message("grab(head, at: head.front, r: 0.3)").contains("needs `by`"));
+    assert!(message("grab(head, at: head.front, r: 0.3, by: (0, 0, 0))").contains("zero"));
+    assert!(
+        message("grab(head, at: (5, 0, 0), r: 0.3, by: front * 0.1)").contains("does not reach")
+    );
+    assert!(
+        message("grab(head, at: head.front, r: 0.3, by: front * 0.1, both_sides)")
+            .contains("on the middle")
+    );
+}
+
+#[test]
+fn within_keeps_a_brush_and_a_relief_inside_a_part() {
+    let pair = "lobe = sphere(at: (-0.6, 0, 0), r: 1)
+other = sphere(at: (0.6, 0, 0), r: 1)
+both = blend(lobe, other, k: 0)\n";
+    let stroke = "from: (-1, 0, 0.92), to: (1, 0, 0.92), r: 0.1, by: 0.03";
+    let open = program(&format!("{pair}cut = crease(both, {stroke})"));
+    let kept = program(&format!("{pair}cut = crease(both, {stroke}, within: lobe)"));
+    // The groove is on the left ball and not on the right one.
+    // Half way down the groove, on the top of each ball.
+    let (l, r) = ((-0.6, 0.0, 0.985), (0.6, 0.0, 0.985));
+    assert!(!inside(&open, l.0, l.1, l.2) && !inside(&open, r.0, r.1, r.2));
+    assert!(!inside(&kept, l.0, l.1, l.2) && inside(&kept, r.0, r.1, r.2));
+    let m = model(&format!(
+        "{pair}skin = noise(both, scale: 0.1, amp: 0.01, within: lobe)"
+    ));
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+    // A mask the stroke never enters is a mistake, and says so.
+    let e = errors(&format!(
+        "{pair}far = sphere(at: (0, 5, 0), r: 0.5)
+cut = crease(both, {stroke}, within: far)
+all = blend(cut, far, k: 0)"
+    ));
+    assert!(e[0].message.contains("nowhere inside"), "{}", e[0].message);
+    let e = errors(&format!("{pair}cut = crease(both, {stroke}, within: 3)"));
+    assert!(!e.is_empty());
 }

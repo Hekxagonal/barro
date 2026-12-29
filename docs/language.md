@@ -125,6 +125,25 @@ all    = blend(curled, thin, turned, k: 0)
 | `from` | `taper` | How wide the start becomes. 1 when left out, which leaves it as it is. |
 | `axis` | all three | A direction to work along instead of the centre line, such as `axis: right`. |
 
+## Pulling a region
+
+`grab` moves what is near a point along a direction and leaves the rest of the shape where it is: a snout further out, a cheek lower, a belly to one side. It works on a model that is already joined, so no junction has to be made again.
+
+```barro
+head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
+snout  = grab(head, at: head.front, r: 0.3, by: front * 0.1)
+cheeks = grab(snout, at: head.local(0.8, -0.2, 0.4), r: 0.25, by: right * 0.06, both_sides)
+```
+
+| Parameter | Means |
+| --- | --- |
+| `at` | The middle of what is pulled. It must be within `r` of the shape. |
+| `r` | How far from `at` the pull reaches. The pull is whole at `at` and nothing at `r`. |
+| `by` | Which way and how far, as a direction times a length (`front * 0.1`) or a point (`(0, 0, 0.1)`). At most 0.4 of `r`: a longer pull widens the grab and says so. |
+| `both_sides` | A word, not a value: the grab is repeated on the other side of X. |
+
+Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `grab` counts as one deformation inside the others: a part takes eight of them, `bend`, `twist`, `taper` and `mirror_x` included.
+
 ## Brushes
 
 They move the surface of one shape in one place. A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
@@ -134,7 +153,8 @@ head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])
 cheek  = inflate(head, at: head.surface(0.55, -0.25, 0.75), r: 0.22, by: 0.05, both_sides)
 brow   = pinch(cheek, from: head.local(-0.5, 0.35, 0.9), to: head.local(0.5, 0.35, 0.9), r: 0.1, by: 0.03)
 mouth  = crease(brow, spline[head.surface(-0.3, -0.4, 1), head.surface(0, -0.5, 1), head.surface(0.3, -0.4, 1)], r: 0.06, by: 0.02)
-seat   = flatten(mouth, at: head.bottom, r: 0.3, by: 0.05)
+band   = layer(mouth, from: head.local(-0.6, 0.7, 0.7), to: head.local(0.6, 0.7, 0.7), r: 0.1, by: 0.015)
+seat   = flatten(band, at: head.bottom, r: 0.3, by: 0.05)
 skin   = noise(seat, scale: 0.1, amp: 0.01)
 ```
 
@@ -143,6 +163,7 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | `inflate` | A soft bump: a cheek, a belly, a knuckle. |
 | `pinch` | A sharp ridge: a brow, a spine, the edge of a fin. |
 | `crease` | A sharp groove: a mouth, an eyelid, a joint, a gill. |
+| `layer` | A band with a flat top and a soft edge: a plate of a shell, a belt, a hem, a thick brow. With a negative `by`, a panel sunk to a flat bottom. |
 | `flatten` | Presses a flat spot. |
 
 | Parameter | Means |
@@ -151,8 +172,9 @@ skin   = noise(seat, scale: 0.1, amp: 0.01)
 | `from`, `to` | The two ends of a straight stroke. It is laid on the surface, so a point near it is close enough. |
 | `spline[...]` | 2 to 12 points of a curved stroke, a smooth line through them laid on the surface: a smile, a gill, the line of a palm. |
 | `both_sides` | A word, not a value: the brush is repeated on the other side of X. For a brush that is all on one side, on a shape that is the same on both. |
+| `within` | A part the brush is kept inside, such as `within: body`: on the joined model, a groove of the body that stops where the fin begins. The brush is whole inside that part and gone half an `r` outside it. Also in `noise`, where the relief is gone one `scale` outside. |
 | `r` | How far the brush reaches from the dab or the stroke. |
-| `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` takes a negative one, for a dent. |
+| `by` | How far the surface moves there. A quarter of `r` when left out, and at most 0.4 of `r`: a deeper one widens the brush and says so. For `layer`, whose edge is steep, 0.15 of `r` when left out and at most 0.2. Positive for every brush: `crease` sinks and `pinch` raises on their own. Only `inflate` and `layer` take a negative one, for a dent or a sunk panel. |
 
 A stroke fades out at its two ends, over a length of `r` (less on a short stroke, never on a dab), like a line drawn with a lifted hand. A line of a face looks right with a narrow brush and `by` at about a third of `r`.
 

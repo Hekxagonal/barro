@@ -45,7 +45,10 @@ impl Client {
         );
         assert_eq!(init["serverInfo"]["name"], "barro");
         let instructions = init["instructions"].as_str().unwrap();
-        assert!(instructions.contains("How to work") && instructions.contains("## Sculpting"));
+        assert!(
+            instructions.contains("How to work")
+                && instructions.contains("- \"brushes\": `inflate`")
+        );
         client.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         client
     }
@@ -119,7 +122,15 @@ fn an_agent_can_model_look_and_export() {
     );
     assert_eq!(
         names,
-        ["eval", "export", "history", "inspect", "reference", "view"]
+        [
+            "eval",
+            "export",
+            "guide",
+            "history",
+            "inspect",
+            "reference",
+            "view"
+        ]
     );
 
     let (error, text, _) = client.call("view", json!({}));
@@ -566,6 +577,69 @@ fn an_agent_can_compare_the_model_with_pictures() {
     let log = std::fs::read_to_string(dir.join("session.jsonl")).unwrap();
     assert!(log.contains("\"tool\":\"reference\""), "{log}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_agent_reads_a_group_of_operations_when_it_needs_it() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-guide-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start(&dir);
+
+    // Without a topic, the groups; with one that does not exist, the groups too.
+    let (error, text, _) = client.call("guide", json!({}));
+    assert!(
+        !error && text.contains("\"junctions\"") && text.contains("\"relief\""),
+        "{text}"
+    );
+    let (error, text, _) = client.call("guide", json!({"topic": "sculpting"}));
+    assert!(
+        error && text.contains("no group `sculpting`") && text.contains("\"brushes\""),
+        "{text}"
+    );
+
+    // An error in an operation of a group not read yet says where to read.
+    let wrong = "a = sphere(r: 1)\nb = crease(a, r: 0.1)";
+    let (error, text, _) = client.call("eval", json!({"script": wrong}));
+    assert!(
+        error && text.contains("guide(topic: \"brushes\")"),
+        "{text}"
+    );
+    let (error, text, _) = client.call(
+        "eval",
+        json!({"script": "a = sphere(r: 1)\nb = sphere(at: a.topp, r: 1)"}),
+    );
+    assert!(error && !text.contains("guide("), "{text}");
+
+    // A joined model with many parts and no sculpting is told once.
+    let mut scene = String::from("p0 = sphere(r: 1)\n");
+    for i in 1..8 {
+        scene += &format!(
+            "p{i} = sphere(at: p0.local({}, 0.5, 0.5), r: 0.3)\n",
+            i as f32 / 8.0
+        );
+    }
+    scene += "m = blend(p0, p1, p2, p3, p4, p5, p6, p7, k: 0.05)";
+    let (error, text, _) = client.call("eval", json!({"script": scene}));
+    assert!(
+        !error && text.contains("guide(topic: \"brushes\")"),
+        "{text}"
+    );
+    let (error, text, _) =
+        client.call("eval", json!({"script": "p7 = sphere(at: p0.top, r: 0.3)"}));
+    assert!(!error && !text.contains("guide("), "{text}");
+
+    // The guide is the section of the reference, whole; once read, errors stop pointing to it.
+    let (error, text, _) = client.call("guide", json!({"topic": "Brushes"}));
+    assert!(
+        !error
+            && text.starts_with("## Brushes")
+            && text.contains("both_sides")
+            && text.contains("face   = crease("),
+        "{text}"
+    );
+    assert!(!text.contains("## Relief"), "{text}");
+    let (error, text, _) = client.call("eval", json!({"script": wrong}));
+    assert!(error && !text.contains("guide("), "{text}");
 }
 
 #[test]
