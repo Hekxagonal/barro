@@ -52,7 +52,96 @@ pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, 
         let last = radii[radii.len() - 1];
         return vec![(points[0], radii[0]), (points[1], last)];
     }
+    let (fine, _) = stepped(points, radii, coil);
+    let most = if coil.is_some() {
+        MOST_COILED
+    } else {
+        MOST_CONES
+    };
+    cones(&fine, least(points, radii), most)
+}
 
+/// Strands side by side on one curve: a lock of hair, a ribbon, a braid.
+pub struct Ribbon {
+    /// How many strands, at least one.
+    pub strands: usize,
+    /// From the first strand to the last, spread along the length like the
+    /// radii.
+    pub width: Vec<f32>,
+    /// How far the ribbon turns over about its curve from start to end, in
+    /// radians.
+    pub twist: f32,
+}
+
+/// The spheres of one tube, in order: centre and radius.
+pub type Chain = Vec<(Vec3, f32)>;
+
+/// Most strands of one lock.
+pub const MOST_STRANDS: usize = 24;
+
+/// The strands of a ribbon on the curve through `points`, wound when there
+/// is a `coil`: the middle of the ribbon, which is where it is anchored, and
+/// then each strand, all with the radii of `radii`.
+///
+/// The strands lie across the curve they follow, so the ribbon keeps its
+/// width where the curve turns. A wave has them in its own plane, a coil
+/// along the line it goes around, as a ringlet, and a plain curve towards
+/// the side asked for.
+pub fn ribbon(
+    points: &[Vec3],
+    radii: &[f32],
+    coil: Option<&Coil>,
+    ribbon: &Ribbon,
+) -> (Chain, Vec<Chain>) {
+    let (fine, across) = stepped(points, radii, coil);
+    let last = fine.len() - 1;
+    let heading =
+        |i: usize| (fine[(i + 1).min(last)].0 - fine[i.saturating_sub(1)].0).normalize_or_zero();
+    let least = least(points, radii);
+    let strand = |share: f32| -> Vec<(Vec3, f32)> {
+        let moved: Vec<(Vec3, f32)> = fine
+            .iter()
+            .enumerate()
+            .map(|(i, (point, radius))| {
+                let t = i as f32 / last as f32;
+                let (along, angle) = (heading(i), ribbon.twist * t);
+                let side = across[i] * angle.cos() + along.cross(across[i]) * angle.sin();
+                (
+                    *point + side * (radius_at(&ribbon.width, t).max(0.0) * share),
+                    *radius,
+                )
+            })
+            .collect();
+        cones(&moved, least, MOST_STRAND)
+    };
+    let strands = (0..ribbon.strands)
+        .map(|i| {
+            if ribbon.strands == 1 {
+                strand(0.0)
+            } else {
+                strand(i as f32 / (ribbon.strands - 1) as f32 - 0.5)
+            }
+        })
+        .collect();
+    (strand(0.0), strands)
+}
+
+/// Fewest cones of the curve through `points` with the profile `radii`.
+fn least(points: &[Vec3], radii: &[f32]) -> usize {
+    let spans = points.len() - 1;
+    let knots = radii.len().saturating_sub(1);
+    if spans == 1 {
+        knots * 6
+    } else {
+        (spans * 12).max(knots * 6)
+    }
+}
+
+/// The tube at even steps of length, fine enough to measure how it bends and
+/// wound when there is a `coil`, and at each step the direction across it in
+/// which the strands of a ribbon lie.
+fn stepped(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> (Vec<(Vec3, f32)>, Vec<Vec3>) {
+    let spans = points.len() - 1;
     // The curve as a fine polyline, to measure it.
     let mut line = vec![points[0]];
     if spans == 1 {
@@ -81,8 +170,7 @@ pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, 
     }
     let total = lengths[lengths.len() - 1];
 
-    // The tube at even steps of length, fine enough to measure how it bends.
-    // A coil needs enough of them in each turn.
+    // A coil needs enough steps in each turn.
     let steps = coil.map_or(STEPS, |coil| {
         STEPS.max((coil.turns.abs() * 64.0).ceil() as usize)
     });
@@ -99,14 +187,15 @@ pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, 
             (line[cursor].lerp(line[cursor + 1], f), radius_at(radii, t))
         })
         .collect();
-    if let Some(coil) = coil {
-        wind(&mut fine, coil);
-    }
-    let total = if coil.is_some() {
-        fine.windows(2).map(|w| (w[1].0 - w[0].0).length()).sum()
-    } else {
-        total
-    };
+    let across = wind(&mut fine, coil);
+    (fine, across)
+}
+
+/// Picks the cones of a tube given at even steps: at least `least`, at most
+/// `most`, and between the two as many as its turning asks for.
+fn cones(fine: &[(Vec3, f32)], least: usize, most: usize) -> Vec<(Vec3, f32)> {
+    let steps = fine.len() - 1;
+    let total: f32 = fine.windows(2).map(|w| (w[1].0 - w[0].0).length()).sum();
 
     // How much the outline turns up to each step, in radians: the turn of the
     // centre line plus the change of the slope of the profile. Each cone is
@@ -121,20 +210,7 @@ pub fn wound(points: &[Vec3], radii: &[f32], coil: Option<&Coil>) -> Vec<(Vec3, 
     }
     turned[steps] = turned[steps - 1];
     let turn = turned[steps];
-
-    let least = if spans == 1 {
-        knots * 6
-    } else {
-        (spans * 12).max(knots * 6)
-    };
-    let segments = least.max((turn / MOST_TURN).ceil() as usize).clamp(
-        1,
-        if coil.is_some() {
-            MOST_COILED
-        } else {
-            MOST_CONES
-        },
-    );
+    let segments = least.max((turn / MOST_TURN).ceil() as usize).clamp(1, most);
 
     // Cones are spent half evenly along the length and half where it turns.
     let measure = |i: usize| {
@@ -170,34 +246,46 @@ const MOST_TURN: f32 = 0.05;
 const MOST_CONES: usize = 128;
 /// Most cones of a coiled one, which turns all the way.
 const MOST_COILED: usize = 256;
+/// Most cones of one strand of a ribbon: a lock is many of them.
+const MOST_STRAND: usize = 96;
 /// Steps along a curve, to measure how it bends.
 const STEPS: usize = 256;
 
-/// Moves the points of a curve, given at even steps, onto a coil around it.
+/// Moves the points of a curve, given at even steps, onto a coil around it
+/// when there is one, and gives at each step the direction across the tube
+/// in which the strands of a ribbon lie.
 ///
 /// The side the coil starts on is carried along the curve without turning
 /// about it, so the coil turns only as much as it was asked. It starts
 /// towards the side asked for, or up, or in front of a curve that itself
 /// starts up or down.
-fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
+fn wind(fine: &mut [(Vec3, f32)], coil: Option<&Coil>) -> Vec<Vec3> {
     let last = fine.len() - 1;
     let centre: Vec<Vec3> = fine.iter().map(|(p, _)| *p).collect();
     let heading =
         |i: usize| (centre[(i + 1).min(last)] - centre[i.saturating_sub(1)]).normalize_or_zero();
     let across = |side: Vec3, along: Vec3| (side - along * side.dot(along)).normalize_or_zero();
     let start = heading(0);
-    let first = coil.towards.unwrap_or(if start.y.abs() > 0.9 {
-        Vec3::Z
-    } else {
-        Vec3::Y
-    });
+    let first = coil
+        .and_then(|coil| coil.towards)
+        .unwrap_or(if start.y.abs() > 0.9 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        });
     let mut side = across(first, start);
+    // The face of the ribbon at each step, and the side to fall back on.
+    let mut faces = Vec::with_capacity(fine.len());
     for (i, (point, _)) in fine.iter_mut().enumerate() {
         let along = heading(i);
         let carried = across(side, along);
         if carried != Vec3::ZERO {
             side = carried;
         }
+        let Some(coil) = coil else {
+            faces.push((along.cross(side), side));
+            continue;
+        };
         let t = i as f32 / last as f32;
         let angle = std::f32::consts::TAU * coil.turns * t + coil.phase;
         let out = if coil.flat {
@@ -206,7 +294,21 @@ fn wind(fine: &mut [(Vec3, f32)], coil: &Coil) {
             side * angle.cos() + along.cross(side) * angle.sin()
         };
         *point += out * radius_at(&coil.amplitude, t).max(0.0);
+        // A wave is a ribbon in its own plane; a coil faces out, a ringlet.
+        faces.push(if coil.flat {
+            (along.cross(side), side)
+        } else {
+            (out, along)
+        });
     }
+    (0..=last)
+        .map(|i| {
+            let along =
+                (fine[(i + 1).min(last)].0 - fine[i.saturating_sub(1)].0).normalize_or_zero();
+            let (face, spare) = faces[i];
+            face.cross(along).try_normalize().unwrap_or(spare)
+        })
+        .collect()
 }
 
 /// Radius at fraction `t` of the length.

@@ -29,6 +29,9 @@ pub struct Bytecode {
     pub min_scale: f32,
 }
 
+/// Cones of a sweep that share a box.
+const GROUP: usize = 8;
+
 /// Two spheres and the cone tangent to both, ready to be evaluated.
 #[derive(Clone, Copy, Debug)]
 struct Cone {
@@ -129,6 +132,9 @@ enum Op {
         count: u32,
         min: Vec3A,
         max: Vec3A,
+        /// Where its boxes start in the program: one for every [`GROUP`]
+        /// cones, in their order.
+        boxes: u32,
         part: PartId,
     },
     /// Pops two samples, pushes their smooth union.
@@ -217,6 +223,8 @@ pub struct Sample {
 pub struct Program {
     ops: Vec<Op>,
     cones: Vec<Cone>,
+    /// The box around each group of cones of a sweep.
+    boxes: Vec<(Vec3A, Vec3A)>,
     segments: Vec<Segment>,
     /// Points of the fillets that change around a junction, and their weights.
     pins: Vec<(Vec3A, f32)>,
@@ -239,6 +247,7 @@ impl Program {
         let mut program = Program {
             ops: Vec::new(),
             cones: Vec::new(),
+            boxes: Vec::new(),
             segments: Vec::new(),
             pins: Vec::new(),
             bounds: root.bounds(),
@@ -317,6 +326,7 @@ impl Program {
                     min,
                     max,
                     part,
+                    ..
                 } => {
                     (r[0], r[1], r[2], r[3]) = (4.0, part as f32, first as f32, count as f32);
                     v3(&mut r, 4, min);
@@ -567,6 +577,7 @@ impl Program {
                     count,
                     min,
                     max,
+                    boxes,
                     part,
                 } => {
                     // Distance to the box of the sweep: a lower bound of the
@@ -575,9 +586,22 @@ impl Program {
                     let distance = if outside > far {
                         outside
                     } else {
-                        self.cones[first as usize..(first + count) as usize]
-                            .iter()
-                            .fold(f32::MAX, |d, cone| d.min(cone.distance(p)))
+                        // The same for each group of cones: one whose box is
+                        // farther than the nearest cone so far cannot be the
+                        // nearest. A lock of many strands is mostly skipped.
+                        let cones = &self.cones[first as usize..(first + count) as usize];
+                        let boxes = &self.boxes[boxes as usize..];
+                        let mut nearest = f32::MAX;
+                        for (group, (min, max)) in cones.chunks(GROUP).zip(boxes) {
+                            let outside = (*min - p).max(p - *max).max(Vec3A::ZERO).length();
+                            if outside > 0.0 && outside >= nearest {
+                                continue;
+                            }
+                            for cone in group {
+                                nearest = nearest.min(cone.distance(p));
+                            }
+                        }
+                        nearest
                     };
                     stack[top] = (distance, leaf(part));
                     top += 1;
@@ -788,15 +812,37 @@ impl Program {
                 cone: Cone::new(*a, *b, *ra, *rb),
                 part: *part,
             }),
-            Node::Sweep { points, part } => {
+            Node::Sweep {
+                points,
+                strands,
+                part,
+            } => {
                 let first = self.cones.len() as u32;
-                for pair in points.windows(2) {
+                for (i, pair) in points.windows(2).enumerate() {
+                    // No cone from the end of a strand to the start of the next.
+                    if strands.contains(&(i as u32 + 1)) {
+                        continue;
+                    }
                     self.cones
                         .push(Cone::new(pair[0].0, pair[1].0, pair[0].1, pair[1].1));
                 }
                 let bounds = node.bounds();
+                let boxes = self.boxes.len() as u32;
+                for group in self.cones[first as usize..].chunks(GROUP) {
+                    let around = |cone: &Cone| {
+                        let b = cone.a + cone.axis * cone.len;
+                        let (ra, rb) = (Vec3A::splat(cone.ra), Vec3A::splat(cone.rb));
+                        ((cone.a - ra).min(b - rb), (cone.a + ra).max(b + rb))
+                    };
+                    let all = group.iter().map(around);
+                    self.boxes.push(
+                        all.reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+                            .expect("a group has a cone"),
+                    );
+                }
                 self.ops.push(Op::Sweep {
                     first,
+                    boxes,
                     count: self.cones.len() as u32 - first,
                     min: bounds.min.into(),
                     max: bounds.max.into(),

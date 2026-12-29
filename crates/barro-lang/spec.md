@@ -146,6 +146,22 @@ Turns stay apart while the length of the line divided by `turns` is more than tw
 
 `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around. A thin coil in the air prints badly: keep the tube thick and close to the body, or let it rest on the bed.
 
+## Locks
+
+`lock`: strands side by side on one line, as one part, for a lock of hair, a ribbon, a tassel, a braid; it waves or coils like a `sweep`.
+
+```
+lock(spline[(0.3, 1, 0.4), (0.45, 0.6, 0.45), (0.4, 0.1, 0.4)], strands: 6, width[0.11, 0.02], turns: 3, amplitude: 0.06, flat, towards: right)  # a wavy lock
+lock(from: (1, 1, 0), dir: down, len: 1.2, strands: 5, width[0.1, 0.03], turns: 5, amplitude[0.03, 0.09, 0.06])  # a ringlet
+lock(from: (2, 1, 0), dir: down, len: 1, strands: 3, width: 0.12, radius[0.04, 0.02], towards: right, twist: 180)  # a thick ribbon that turns over
+```
+
+The line is given as for a `sweep`: `spline[...]`, or `from`, `dir` and `len`. `strands` is how many, 2 to 24, 5 when left out. `width` is from the first strand to the last: one value, or a profile like `radius[...]`, where a small last one gathers the strands into a tip. `radius` is of each strand; left out, strands are as thick as it takes to touch their neighbours, with a groove between them.
+
+`turns`, `amplitude`, `flat`, `towards` and `phase` are those of a coiled `sweep` (the guide of "coils"), for the whole lock: with `flat` it waves as a ribbon in the plane of the wave and keeps its width round every bend; without, it winds as a ringlet, its strands along the line it goes around. With no `turns` the strands lie towards `towards`, or up, or front for a line that starts upright. `twist: 180` turns the ribbon over about its line from start to end.
+
+A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. Nothing keeps it off the head: give its line points on or just outside the surface, `head.surface(0.4, 0.8, 0.7) + front * 0.03`, and look from the side. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
+
 ## Anchors
 
 Place parts relative to other parts instead of computing coordinates:

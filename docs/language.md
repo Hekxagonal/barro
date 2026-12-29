@@ -62,12 +62,28 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `towards` | `sweep` | With `turns` and `amplitude`: the side a coil starts on, or a wave swings to first. Any direction that is not along the line where it starts; without it, up, or front for a line that starts upright. |
 | `phase` | `sweep` | With `turns` and `amplitude`: degrees added to the turn. A coil starts that far around its line, so coils on one line with `phase` 0, 120 and 240 are a rope; a wave starts that far into its swing, at a crest with 90. |
 
+| `strands` | `lock` | How many strands lie side by side, 2 to 24; 5 when left out. |
+| `width` | `lock` | From the first strand to the last, across the line. One value, or a profile spread evenly from start to end like `radius[...]`: no value below zero and at least one above. A small last value gathers the strands into a tip. It has to be given. |
+| `radius[...]` | `lock` | The thickness of each strand, as for a sweep. Left out, 0.6 of the distance between two strands where the lock is widest, so that neighbours touch and leave a groove. |
+| `twist` | `lock` | Degrees the ribbon turns over about its line from start to end. |
+
+`lock` takes its line as a `sweep` does, and `turns`, `amplitude`, `flat`, `towards` and `phase` with the same meaning, for the whole lock: a flat wave is a ribbon in the plane of the wave, a coil is a ringlet with its strands along the line it goes around, and with no `turns` the strands lie towards `towards`. It is one part, anchored along its middle.
+
 A coiled sweep, for a curly tail, a spring or a spiral horn. Its `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around:
 
 ```barro
 body = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.38, 0.55])
 tail = sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])
 pig  = blend(body, tail, k: 0.04)
+```
+
+A lock, for hair, a ribbon or a tassel:
+
+```barro
+target display
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+wavy = lock(spline[head.surface(0.2, 0.8, 0.7), head.surface(0.7, 0.5, 0.8) + front * 0.05, (0.85, -0.3, 0.6), (0.8, -1, 0.55)], strands: 6, width[0.1, 0.11, 0.07, 0.02], radius[0.014, 0.014, 0.01, 0.004], turns: 3, amplitude[0, 0.05, 0.08, 0.05], flat, towards: right)
+hair = blend(head, wavy, k: 0)
 ```
 
 ## Junctions

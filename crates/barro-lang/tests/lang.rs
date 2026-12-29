@@ -459,6 +459,144 @@ fn a_coil_takes_a_side_a_phase_and_a_flat_wave() {
 }
 
 #[test]
+fn a_lock_is_strands_side_by_side_on_one_line() {
+    // Three strands on an upright line, towards the right: at -0.1, 0 and 0.1.
+    let upright = "l = lock(from: (0, 0, 0), dir: up, len: 1, strands: 3, width: 0.2, radius: 0.02, towards: right";
+    let p = program(&format!("{upright})"));
+    for x in [-0.1, 0.0, 0.1] {
+        assert!(inside(&p, x, 0.5, 0.0), "a strand at {x}");
+    }
+    assert!(!inside(&p, 0.05, 0.5, 0.0), "nothing between two strands");
+    assert!(!inside(&p, 0.0, 0.5, 0.1), "and nothing in front");
+    // It is one shape, with no tube from the end of a strand to the next.
+    let m = model(&format!("{upright})"));
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a lock is one sweep of several strands");
+    };
+    assert_eq!((points.len(), strands.as_slice()), (6, &[2, 4][..]));
+    assert!(!inside(&p, -0.05, 0.75, 0.0) && !inside(&p, 0.05, 0.25, 0.0));
+    // Without a side the strands of an upright lock lie to the front.
+    let front = program(&format!("{})", upright.replace(", towards: right", "")));
+    assert!(inside(&front, 0.0, 0.5, 0.1) && !inside(&front, 0.1, 0.5, 0.0));
+
+    // A width that ends at nothing gathers the strands into a tip.
+    let tip = program(&format!(
+        "{})",
+        upright.replace("width: 0.2", "width[0.2, 0]")
+    ));
+    assert!(inside(&tip, 0.1, 0.0, 0.0) && inside(&tip, 0.05, 0.5, 0.0));
+    assert!(inside(&tip, 0.0, 1.0, 0.0) && !inside(&tip, 0.05, 1.0, 0.0));
+    // A twist of a quarter turn leaves the last strands front and back.
+    let turned = program(&format!("{upright}, twist: 90)"));
+    assert!(inside(&turned, 0.1, 0.0, 0.0) && !inside(&turned, 0.1, 1.0, 0.0));
+    assert!(inside(&turned, 0.0, 1.0, 0.1) && inside(&turned, 0.0, 1.0, -0.1));
+    // Left out, the radius is what makes neighbours touch: 0.6 of their
+    // distance.
+    let m = model("l = lock(from: (0, 0, 0), dir: up, len: 1, strands: 5, width: 0.2)");
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    assert_eq!(strands.len(), 4);
+    assert!(points.iter().all(|(_, r)| (*r - 0.03).abs() < 1e-6));
+
+    // A flat wave is a ribbon in the plane of the wave that keeps its width:
+    // every point of a strand is as far from the middle as it was asked.
+    let wave = "l = lock(from: (0, 0, 0), dir: up, len: 2, strands: 3, width: 0.1, radius: 0.01, turns: 2, amplitude: 0.2, flat, towards: right)";
+    let m = model(wave);
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    assert!(points.iter().all(|(p, _)| p.z.abs() < 1e-5));
+    let middle = program(
+        &wave
+            .replace("lock(", "sweep(")
+            .replace("strands: 3, width: 0.1, radius: 0.01", "radius: 0.001"),
+    );
+    let (first, last) = (
+        &points[..strands[0] as usize],
+        &points[strands[1] as usize..],
+    );
+    for (point, _) in first.iter().chain(last) {
+        let away = middle.eval(Vec3A::from(*point)) + 0.001;
+        assert!((away - 0.05).abs() < 3e-3, "{away}");
+    }
+    // A coil is a ringlet: its strands lie along the line it goes around,
+    // leaning as much as the coil climbs, so that the ribbon keeps its width.
+    let ringlet = model("l = lock(from: (0, 0, 0), dir: up, len: 2, strands: 3, width: 0.1, radius: 0.01, turns: 2, amplitude: 0.3)");
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &ringlet.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    let (first, last) = (points[0].0, points[strands[1] as usize].0);
+    assert!((last - first).y.abs() > 0.08, "{first} {last}");
+    for (point, _) in points {
+        assert!(
+            (point.truncate().with_y(point.z).length() - 0.3).abs() < 0.01,
+            "{point}"
+        );
+    }
+
+    // It is anchored along its middle, and what is deformed follows.
+    let at = |anchor: &str| {
+        let source =
+            format!("{upright})\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(l, probe, k: 0)");
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center.to_array()
+    };
+    assert_eq!(at("l.start"), [0.0, 0.0, 0.0]);
+    assert_eq!(at("l.end"), [0.0, 1.0, 0.0]);
+    let right = at("l.right");
+    assert!((right[0] - 0.12).abs() < 1e-6 && right[1] == 0.0 && right[2] == 0.0);
+
+    // The examples of the guide build, and say nothing.
+    let guide = barro_lang::SPEC.split("## Locks").nth(1).unwrap();
+    let mut script = String::new();
+    let lines: Vec<&str> = guide.split("```").nth(1).unwrap().lines().collect();
+    for (i, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    let m = model(&format!("{script}all = blend(s0, s1, s2, k: 0)"));
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    let lock = |rest: &str| format!("l = lock(from: (0, 0, 0), dir: up, len: 1, {rest})");
+    assert!(message(&lock("strands: 3")).contains("`lock` needs `width`"));
+    assert!(message(&lock("width: 0.2, strands: 1")).contains("one strand is a `sweep`"));
+    assert!(message(&lock("width: 0.2, strands: 30")).contains("from 2 to 24, got 30"));
+    assert!(message(&lock("width: 0.2, strands: 2.5")).contains("whole number"));
+    assert!(message(&lock("width[0.2, -0.1]")).contains("width[0.12, 0.03]"));
+    assert!(message(&lock("width: 0.2, towards: up")).contains("along the line the lock starts on"));
+    assert!(message(&lock("width: 0.2, phase: 90")).contains("no `turns` and `amplitude`"));
+    assert!(message("l = lock(width: 0.2)").contains("`lock` needs either `spline[...]`"));
+    // And a sweep has no strands.
+    assert!(
+        message("s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.1, strands: 3)")
+            .contains("strands")
+    );
+}
+
+#[test]
 fn a_coil_says_how_to_fix() {
     let message = |source: &str| {
         let e = errors(source);
@@ -1116,7 +1254,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 8);
+    assert_eq!(scenes.len(), 9);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");

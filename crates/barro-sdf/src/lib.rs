@@ -114,6 +114,10 @@ pub enum Node {
     /// A chain of capsules through `points` (position and radius). At least two.
     Sweep {
         points: Vec<(Vec3, f32)>,
+        /// Where a further strand begins in `points`: no capsule joins the
+        /// point before to it. Empty for one chain. Strands are a hard union
+        /// that shares one box, so many of them cost one test when far.
+        strands: Vec<u32>,
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
@@ -393,7 +397,30 @@ impl Node {
 
     pub fn sweep(points: Vec<(Vec3, f32)>, part: PartId) -> Self {
         debug_assert!(points.len() >= 2);
-        Node::Sweep { points, part }
+        Node::Sweep {
+            points,
+            strands: Vec::new(),
+            part,
+        }
+    }
+
+    /// Several chains of capsules as one shape: the strands of a lock. Each
+    /// has at least two points.
+    pub fn strands(chains: Vec<Vec<(Vec3, f32)>>, part: PartId) -> Self {
+        debug_assert!(!chains.is_empty() && chains.iter().all(|chain| chain.len() >= 2));
+        let mut points = Vec::new();
+        let mut strands = Vec::new();
+        for chain in chains {
+            if !points.is_empty() {
+                strands.push(points.len() as u32);
+            }
+            points.extend(chain);
+        }
+        Node::Sweep {
+            points,
+            strands,
+            part,
+        }
     }
 
     pub fn blend(a: Node, b: Node, k: f32) -> Self {
@@ -664,9 +691,15 @@ impl Node {
             Node::Capsule { a, b, ra, rb, part } => {
                 Node::capsule(flip(a), flip(b), *ra, *rb, *part)
             }
-            Node::Sweep { points, part } => {
-                Node::sweep(points.iter().map(|(p, r)| (flip(p), *r)).collect(), *part)
-            }
+            Node::Sweep {
+                points,
+                strands,
+                part,
+            } => Node::Sweep {
+                points: points.iter().map(|(p, r)| (flip(p), *r)).collect(),
+                strands: strands.clone(),
+                part: *part,
+            },
             Node::Blend { a, b, k, soft } => Node::Blend {
                 a: Box::new(a.mirrored_x()),
                 b: Box::new(b.mirrored_x()),

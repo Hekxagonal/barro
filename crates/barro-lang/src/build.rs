@@ -30,7 +30,7 @@ pub struct Model {
     pub warnings: Vec<Diagnostic>,
 }
 
-const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep"];
+const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock"];
 /// The name of every operation of the language.
 pub const OPERATIONS: &[&str] = &[
     "blend",
@@ -71,6 +71,8 @@ const INWARD: &str = "inward";
 const BOTH: &str = "both_sides";
 /// The word that makes a coiled `sweep` a wave in one plane.
 const FLAT: &str = "flat";
+/// What a `lock` takes and a `sweep` does not.
+const LOCK: &[&str] = &["strands", "width", "twist"];
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -787,7 +789,7 @@ impl<'a> Builder<'a> {
                 let frame = Frame::of_chain(&node, vec![(from, ra), (to, rb)]);
                 Some(Shape { node, frame })
             }
-            "sweep" => self.sweep(&mut args, part, def),
+            "sweep" | "lock" => self.sweep(&mut args, part, def),
             "blend" => {
                 let inward = args.take_inward();
                 if let Some(points) = args.take_list("k") {
@@ -1042,17 +1044,35 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// `sweep`, a tube on a curve, and `lock`, strands side by side on one.
     fn sweep(&mut self, args: &mut Args<'a>, part: PartId, def: usize) -> Option<Shape> {
-        const EXAMPLE: &str =
-            "sweep(spline[(0, 0, 0), (0, 1, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45]) or sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])";
         let function = args.function;
+        let lock = function.node == "lock";
+        let example = if lock {
+            "lock(spline[(0.3, 1, 0.4), (0.45, 0.6, 0.45), (0.4, 0.1, 0.4)], strands: 5, width[0.12, 0.03], turns: 2.5, amplitude: 0.06, flat, towards: right)"
+        } else {
+            "sweep(spline[(0, 0, 0), (0, 1, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45]) or sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])"
+        };
+        // Only a lock has these: on a sweep they are names it does not know.
+        let mut own = |name: &str| if lock { args.take(name) } else { None };
+        let (strands, width, twist) = (own("strands"), own("width"), own("twist"));
         let spline = args.take("spline");
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
         let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
         let (towards, phase) = (args.take("towards"), args.take("phase"));
         let flat = args.take_word(FLAT).then_some(&function.span);
-        let radii = self.radii(args, EXAMPLE, def);
-        self.no_positional(args, EXAMPLE, def);
+        // The strands of a lock are as thick as their spacing when no radius
+        // is given.
+        let given = args
+            .named
+            .iter()
+            .any(|(name, _, _)| name.node == "radius" || name.node == "r");
+        let radii = if lock && !given {
+            Some(Vec::new())
+        } else {
+            self.radii(args, example, def)
+        };
+        self.no_positional(args, example, def);
         self.finish(
             args,
             &[
@@ -1066,10 +1086,19 @@ impl<'a> Builder<'a> {
                 "amplitude",
                 "towards",
                 "phase",
-            ],
+            ]
+            .iter()
+            .chain(if lock { LOCK } else { &[] })
+            .copied()
+            .collect::<Vec<_>>(),
             def,
         );
-        let coil = self.coil(turns, amplitude, flat, towards, phase, def);
+        let coil = self.coil((turns, amplitude), flat, towards, phase, lock, def);
+        let ribbon = if lock {
+            self.ribbon(strands, width, twist, function, example, def)
+        } else {
+            None
+        };
 
         let points = match (spline, from, dir, len) {
             (Some(spline), None, None, None) => {
@@ -1078,7 +1107,7 @@ impl<'a> Builder<'a> {
                         def,
                         &spline.span,
                         Diagnostic::error("`spline` is a list of points")
-                            .help(format!("example: {EXAMPLE}")),
+                            .help(format!("example: {example}")),
                     );
                     return None;
                 };
@@ -1134,10 +1163,11 @@ impl<'a> Builder<'a> {
                 self.error(
                     def,
                     &function.span,
-                    Diagnostic::error(
-                        "`sweep` needs either `spline[...]` or `from`, `dir` and `len`",
-                    )
-                    .help(format!("example: {EXAMPLE}")),
+                    Diagnostic::error(format!(
+                        "`{}` needs either `spline[...]` or `from`, `dir` and `len`",
+                        function.node
+                    ))
+                    .help(format!("example: {example}")),
                 );
                 return None;
             }
@@ -1148,11 +1178,29 @@ impl<'a> Builder<'a> {
                 self.error(
                     def,
                     &towards.span,
-                    Diagnostic::error("`towards` points along the line the sweep starts on")
-                        .help("give the side the coil starts on, across the line: for a line that goes down, `towards: right` or `towards: front`"),
+                    Diagnostic::error(format!("`towards` points along the line the {} starts on", function.node))
+                        .help("give a side across the line: for a line that goes down, `towards: right` or `towards: front`"),
                 );
                 return None;
             }
+        }
+        if lock {
+            let ribbon = ribbon?;
+            let radii = if radii.is_empty() {
+                // A little more than half the way to the next strand, so that
+                // neighbours touch and leave a groove between them.
+                let widest = ribbon.width.iter().copied().fold(0.0, f32::max);
+                vec![0.6 * widest / (ribbon.strands - 1) as f32]
+            } else {
+                radii
+            };
+            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), &ribbon);
+            let all: Vec<(Vec3, f32)> = strands.iter().flatten().copied().collect();
+            let node = Node::strands(strands, part);
+            let mut frame = Frame::of_chain(&node, all);
+            // It is anchored along its middle, not along one of its strands.
+            frame.axis = Some(Arc::new(middle));
+            return Some(Shape { node, frame });
         }
         if let (Some(coil), Some(turns)) = (coil.as_ref().filter(|c| !c.flat), turns) {
             // Turns closer than the tube is thick are one ribbed body.
@@ -1185,25 +1233,39 @@ impl<'a> Builder<'a> {
     /// The outer `None` is an error; the inner one is a plain sweep.
     fn coil(
         &mut self,
-        turns: Option<&'a Spanned<Expr>>,
-        amplitude: Option<&'a Spanned<Expr>>,
+        (turns, amplitude): (Option<&'a Spanned<Expr>>, Option<&'a Spanned<Expr>>),
         flat: Option<&Span>,
         towards: Option<&'a Spanned<Expr>>,
         phase: Option<&'a Spanned<Expr>>,
+        lock: bool,
         def: usize,
     ) -> Option<Option<spline::Coil>> {
         const EXAMPLE: &str =
             "sweep(from: (0, 0, 0), dir: back, len: 0.6, radius[0.05, 0.02], turns: 2.5, amplitude: 0.1)";
         let (turns, amplitude) = match (turns, amplitude) {
             (None, None) => {
-                // What shapes a coil means nothing without one.
+                // What shapes a coil means nothing without one, but for the
+                // side the strands of a lock lie towards.
                 let stray = [
                     flat.map(|span| ("flat", span)),
-                    towards.map(|value| ("towards", &value.span)),
+                    towards
+                        .filter(|_| !lock)
+                        .map(|value| ("towards", &value.span)),
                     phase.map(|value| ("phase", &value.span)),
                 ];
                 let Some((name, span)) = stray.into_iter().flatten().next() else {
-                    return Some(None);
+                    let Some(towards) = towards else {
+                        return Some(None);
+                    };
+                    return self.direction(towards, "towards", def).map(|side| {
+                        Some(spline::Coil {
+                            turns: 0.0,
+                            amplitude: vec![0.0],
+                            flat: true,
+                            towards: Some(side),
+                            phase: 0.0,
+                        })
+                    });
                 };
                 self.error(
                     def,
@@ -1276,6 +1338,70 @@ impl<'a> Builder<'a> {
             towards,
             phase: phase.to_radians(),
         }))
+    }
+
+    /// `strands`, `width` and `twist` of a `lock`: its strands side by side.
+    fn ribbon(
+        &mut self,
+        strands: Option<&'a Spanned<Expr>>,
+        width: Option<&'a Spanned<Expr>>,
+        twist: Option<&'a Spanned<Expr>>,
+        function: &'a Spanned<String>,
+        example: &str,
+        def: usize,
+    ) -> Option<spline::Ribbon> {
+        let count = match strands {
+            Some(value) => self.number(value, def),
+            None => Some(5.0),
+        };
+        let twist = match twist {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let Some(width) = width else {
+            self.error(
+                def,
+                &function.span,
+                Diagnostic::error("`lock` needs `width`: from its first strand to its last")
+                    .help(format!("example: {example}")),
+            );
+            return None;
+        };
+        let items: Vec<&'a Spanned<Expr>> = match &width.node {
+            Expr::List(items) => items.iter().collect(),
+            _ => vec![width],
+        };
+        let wide: Vec<Option<f32>> = items.iter().map(|item| self.number(item, def)).collect();
+        let wide = wide.into_iter().collect::<Option<Vec<f32>>>();
+        let (count, twist, wide) = (count?, twist?, wide?);
+        if count.fract() != 0.0 || count < 2.0 || count > spline::MOST_STRANDS as f32 {
+            self.error(
+                def,
+                strands.map_or(&function.span, |value| &value.span),
+                Diagnostic::error(format!(
+                    "`strands` is a whole number from 2 to {}, got {count}",
+                    spline::MOST_STRANDS
+                ))
+                .help("one strand is a `sweep`; for more, lay two locks side by side"),
+            );
+            return None;
+        }
+        if wide.iter().any(|w| *w < 0.0) || !wide.iter().any(|w| *w > 0.0) {
+            self.error(
+                def,
+                &width.span,
+                Diagnostic::error(
+                    "`width` is from the first strand to the last: no value below zero and at least one above",
+                )
+                .help("one value all along, `width: 0.12`, or a profile like the radius, `width[0.12, 0.03]`, where a small last one gathers the strands into a tip"),
+            );
+            return None;
+        }
+        Some(spline::Ribbon {
+            strands: count as usize,
+            width: wide,
+            twist: twist.to_radians(),
+        })
     }
 
     /// `twist`, `bend` and `taper`: the shape deformed along an axis.
