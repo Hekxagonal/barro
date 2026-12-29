@@ -104,8 +104,9 @@ struct Shared {
     resolution: u32,
     revisions: Mutex<VecDeque<Arc<Revision>>>,
     built: Mutex<HashMap<u32, Built>>,
-    /// The `inspect` message of each revision measured, without its stamp.
-    inspected: Mutex<HashMap<u32, Value>>,
+    /// The `inspect` message of each revision measured or being measured,
+    /// without its stamp. `None` inside when the measuring broke.
+    inspected: Mutex<HashMap<u32, Measured>>,
     grading: grading::Grading,
 }
 
@@ -328,18 +329,17 @@ async fn mesher(mut latest: watch::Receiver<Option<Arc<Revision>>>, shared: Arc<
                 shared.mesh.send_replace(Some(built.frame.clone()));
                 shared.built.lock().unwrap().insert(id, built);
             }
-            let measuring = tokio::task::spawn_blocking(move || measure(&revision));
+            let measuring = measured(&shared, revision);
             tokio::select! {
                 report = measuring => {
-                    if let Ok(report) = report {
-                        shared.publish(report.clone());
-                        shared.inspected.lock().unwrap().insert(id, report);
+                    if let Some(report) = report {
+                        shared.publish(report);
                     }
                     break;
                 }
                 // A newer revision: its mesh first. The measures of this one
-                // are left to end on their own and are not shown; a page
-                // that goes back to it asks for them.
+                // end on their own and are kept for a page that goes back
+                // to it.
                 changed = latest.changed() => {
                     if changed.is_err() {
                         return;
@@ -376,18 +376,31 @@ async fn built(shared: &Arc<Shared>, id: u32) -> Option<Built> {
 
 /// The same for the measures of a revision.
 async fn inspected(shared: &Arc<Shared>, id: u32) -> Option<Value> {
-    if let Some(report) = shared.inspected.lock().unwrap().get(&id) {
-        return Some(report.clone());
-    }
     let revision = kept(shared, id)?;
-    let report = tokio::task::spawn_blocking(move || measure(&revision))
-        .await
-        .ok()?;
-    if kept(shared, id).is_some() {
-        shared.inspected.lock().unwrap().insert(id, report.clone());
-    }
-    Some(report)
+    measured(shared, revision).await
 }
+
+/// The measures of a revision, taken once however many ask: the mesher and
+/// a page that got the mesh first wait for the same run. It goes on when
+/// whoever asked stops waiting.
+async fn measured(shared: &Arc<Shared>, revision: Arc<Revision>) -> Option<Value> {
+    let cell = {
+        let mut inspected = shared.inspected.lock().unwrap();
+        inspected.entry(revision.id).or_default().clone()
+    };
+    let run = tokio::spawn(async move {
+        let measuring = || async {
+            tokio::task::spawn_blocking(move || measure(&revision))
+                .await
+                .ok()
+        };
+        cell.get_or_init(measuring).await.clone()
+    });
+    run.await.ok().flatten()
+}
+
+/// The measures of one revision, shared by all who wait for them.
+type Measured = Arc<tokio::sync::OnceCell<Option<Value>>>;
 
 const GONE: &str = "this revision is no longer kept by the viewer";
 

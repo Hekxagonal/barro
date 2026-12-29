@@ -401,9 +401,11 @@ pub fn inspect(
 
     let on_bed = bed_area / footprint;
     let mut issues = Vec::new();
-    let apart = piece_reports[1..].iter().filter(|p| !p.thin_link).count();
+    // Every piece but the main one; none when the mesh has no solid.
+    let others = piece_reports.get(1..).unwrap_or_default();
+    let apart = others.iter().filter(|p| !p.thin_link).count();
     if apart > 0 {
-        let loose: Vec<String> = piece_reports[1..]
+        let loose: Vec<String> = others
             .iter()
             .filter(|p| !p.thin_link)
             .take(4)
@@ -425,7 +427,7 @@ pub fn inspect(
     }
     // What the mesh of this check broke off is not loose in the model.
     let mut broken: Vec<String> = Vec::new();
-    for piece in piece_reports[1..].iter().filter(|p| p.thin_link) {
+    for piece in others.iter().filter(|p| p.thin_link) {
         let name = piece
             .part
             .as_ref()
@@ -434,7 +436,7 @@ pub fn inspect(
             broken.push(name);
         }
     }
-    let fragments = piece_reports.len() - 1 - apart;
+    let fragments = others.len() - apart;
     let broken = (fragments > 0).then(|| {
         format!(
             "{} of {} {} thinner than a cell of this check ({}), so its mesh shows {} apart from the model, which does join {}. An export with a cell under half that thickness keeps the model whole; for a print, thicken the part there",
