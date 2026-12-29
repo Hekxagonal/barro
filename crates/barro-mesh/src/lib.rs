@@ -61,6 +61,10 @@ impl Default for MeshOptions {
 /// Hard cap of samples per axis, so a bad option cannot ask for gigabytes.
 const MAX_SAMPLES_PER_AXIS: u32 = 1024;
 
+/// Most grid cells along the longest side of a model: a higher resolution is
+/// brought down to it.
+pub const MAX_RESOLUTION: u32 = MAX_SAMPLES_PER_AXIS - 8;
+
 /// Extracts the zero level set of `program` with Surface Nets.
 pub fn extract(program: &Program, options: MeshOptions) -> Mesh {
     extract_shifted(program, options, Vec3::ZERO)
@@ -78,7 +82,7 @@ pub fn extract_shifted(program: &Program, options: MeshOptions, shift: Vec3) -> 
     if program.is_empty() || !longest.is_finite() || longest <= 0.0 {
         return Mesh::default();
     }
-    let resolution = options.resolution.clamp(4, MAX_SAMPLES_PER_AXIS - 8);
+    let resolution = options.resolution.clamp(4, MAX_RESOLUTION);
     let cell = longest / resolution as f32;
 
     // Two cells of margin on every side: Surface Nets needs the surface to

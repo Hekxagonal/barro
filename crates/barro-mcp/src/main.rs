@@ -877,6 +877,7 @@ impl Barro {
             format,
             height_mm: params.height_mm,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
+            cell_mm: None,
             max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
         };
         let temporary = self.temporary;
