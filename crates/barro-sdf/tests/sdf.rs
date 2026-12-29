@@ -1601,11 +1601,63 @@ fn a_shell_is_triangles_with_a_thickness() {
         .find(|op| op[0] == 19.0)
         .expect("a shell");
     assert_eq!((op[1], op[2], op[3]), (1.0, 2.0, 2.0));
-    assert_eq!(code.cones.len(), 12 * 4);
+    // Two cones, two triangles, and a box for the cones and one for the triangles.
+    assert_eq!(code.cones.len(), 12 * 6);
+    assert_eq!(
+        (
+            op[12],
+            code.ops.chunks(16).find(|op| op[0] == 4.0).unwrap()[12]
+        ),
+        (5.0, 4.0)
+    );
     assert_eq!(&code.cones[24..28], &[0.0, 0.0, 0.0, 0.1]);
     assert_eq!(&code.cones[44..48], &[2.0, 0.0, 0.0, 0.1]);
     let Node::Shell { triangles, .. } = Node::shell(vec![flat], 0).mirrored_x() else {
         panic!("a shell");
     };
     assert_eq!(triangles[0][1].0, Vec3::new(-2.0, 0.0, 0.0));
+}
+
+#[test]
+fn the_bytecode_gives_a_box_for_every_group_of_cones_and_triangles() {
+    // Twenty cones and three triangles: three boxes and one, last in the list.
+    let line: Vec<(Vec3, f32)> = (0..=20)
+        .map(|i| (Vec3::new(i as f32 * 0.1, 0.0, 0.0), 0.05))
+        .collect();
+    let corner = |x: f32, z: f32| (Vec3::new(x, 1.0, z), 0.02);
+    let face: Vec<[(Vec3, f32); 3]> = (0..3)
+        .map(|i| {
+            let x = i as f32;
+            [corner(x, 0.0), corner(x + 1.0, 0.0), corner(x, 1.0)]
+        })
+        .collect();
+    let scene = Node::blend(Node::sweep(line, 0), Node::shell(face, 1), 0.0);
+    let code = Program::compile(&scene).bytecode();
+    assert_eq!(code.cones.len(), (20 + 3 + 3 + 1) * 12);
+    let record = |i: usize| &code.cones[12 * i..12 * i + 12];
+    for op in code
+        .ops
+        .chunks(16)
+        .filter(|op| op[0] == 4.0 || op[0] == 19.0)
+    {
+        let (first, count, boxes) = (op[2] as usize, op[3] as usize, op[12] as usize);
+        assert_eq!(boxes, if op[0] == 4.0 { 23 } else { 26 });
+        let groups = count.div_ceil(8);
+        assert!((boxes + groups) * 12 <= code.cones.len());
+        // The boxes are inside the box of the whole, and together reach it.
+        let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for g in boxes..boxes + groups {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(record(g)[axis]);
+                max[axis] = max[axis].max(record(g)[4 + axis]);
+            }
+        }
+        assert_eq!(min, op[4..7]);
+        assert_eq!(max, op[8..11]);
+        // The first box holds the start of the first cone or triangle.
+        let start = record(first);
+        let (min, max) = (&record(boxes)[..3], &record(boxes)[4..7]);
+        assert!(start.iter().zip(min).all(|(s, min)| min <= s));
+        assert!(start.iter().zip(max).all(|(s, max)| s <= max));
+    }
 }

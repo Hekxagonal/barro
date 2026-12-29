@@ -17,7 +17,8 @@ pub const MAX_WARPS: usize = 8;
 /// part, two values and three groups of four. `cones` has twelve per cone
 /// then twelve per segment of a brush stroke (start, one over the length
 /// squared, the way to the other end) and then twelve per point of a blend
-/// with a fillet for each (point, weight).
+/// with a fillet for each (point, weight), twelve per triangle of a shell and
+/// twelve per box of a group of cones or triangles (min, max).
 /// The layout of each instruction is in `Program::bytecode`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bytecode {
@@ -359,7 +360,7 @@ impl Program {
     /// | 1 | sphere | | centre, radius | | |
     /// | 2 | ellipsoid | | centre, smallest radius | 1 / radii | |
     /// | 3 | cone | | start, length | axis, start radius | end radius, sin, cos |
-    /// | 4 | sweep | first cone, count | box min | box max | |
+    /// | 4 | sweep | first cone, count | box min | box max | first box of its groups |
     /// | 5, 6 | blend, carve | k | | | |
     /// | 7, 8 | flat base, hollow | y or wall | | | |
     /// | 9, 10, 11 | twist, bend, taper | length, angle or `from` | origin, `to` | side | axis |
@@ -368,11 +369,14 @@ impl Program {
     /// | 16 | noise | 1 / scale, height | seed | | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
-    /// | 19 | shell | first triangle, count | box min | box max | |
+    /// | 19 | shell | first triangle, count | box min | box max | first box of its groups |
     /// | 20 | grab | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
+        // The boxes of the groups go last in the list, after the triangles.
+        let first_box =
+            (self.cones.len() + self.segments.len() + self.pins.len() + self.tris.len()) as u32;
         for op in &self.ops {
             let mut r = [0.0f32; 16];
             let v3 = |r: &mut [f32; 16], at: usize, v: Vec3A| {
@@ -406,27 +410,29 @@ impl Program {
                     count,
                     min,
                     max,
+                    boxes,
                     part,
-                    ..
                 } => {
                     (r[0], r[1], r[2], r[3]) = (4.0, part as f32, first as f32, count as f32);
                     v3(&mut r, 4, min);
                     v3(&mut r, 8, max);
+                    r[12] = (first_box + boxes) as f32;
                 }
                 Op::Shell {
                     first,
                     count,
                     min,
                     max,
+                    boxes,
                     part,
-                    ..
                 } => {
-                    // The triangles go last in the list, after the pins.
+                    // The triangles go after the pins.
                     let first =
                         (self.cones.len() + self.segments.len() + self.pins.len()) as u32 + first;
                     (r[0], r[1], r[2], r[3]) = (19.0, part as f32, first as f32, count as f32);
                     v3(&mut r, 4, min);
                     v3(&mut r, 8, max);
+                    r[12] = (first_box + boxes) as f32;
                 }
                 Op::Blend { k } => (r[0], r[2]) = (5.0, k),
                 Op::BlendAt {
@@ -522,6 +528,12 @@ impl Program {
             record[3] = *weight;
             record
         });
+        let boxes = self.boxes.iter().flat_map(|(min, max)| {
+            let mut record = [0.0; 12];
+            record[..3].copy_from_slice(&min.to_array());
+            record[4..7].copy_from_slice(&max.to_array());
+            record
+        });
         Bytecode {
             slack: (1.25 * self.max_k + self.moved + self.reach) / self.min_scale,
             min_scale: self.min_scale,
@@ -533,6 +545,7 @@ impl Program {
                 .chain(segments)
                 .chain(pins)
                 .chain(self.tris.iter().flat_map(Tri::numbers))
+                .chain(boxes)
                 .collect(),
         }
     }

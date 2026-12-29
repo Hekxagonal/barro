@@ -294,8 +294,24 @@ fn map(start: vec3f, band: f32) -> vec4f {
         if (d <= far) {
           d = 3.4e38;
           let first = i32(h.z);
-          for (var j = first; j < first + i32(h.w); j++) {
-            d = min(d, cone(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+          let last = first + i32(h.w);
+          // A group of 8 cones whose box is farther than the nearest
+          // so far cannot be the nearest; farther than matters, its box
+          // will do.
+          var box = 3 * i32(c.x);
+          for (var g = first; g < last; g += 8) {
+            let out = length(max(max(records[box].xyz - p, p - records[box + 1].xyz), vec3f(0.0)));
+            box += 3;
+            if (out > 0.0 && out >= d) {
+              continue;
+            }
+            if (out > far) {
+              d = min(d, out);
+              continue;
+            }
+            for (var j = g; j < min(g + 8, last); j++) {
+              d = min(d, cone(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+            }
           }
         }
         stack[top] = vec4f(part_color(h.y), d);
@@ -307,8 +323,24 @@ fn map(start: vec3f, band: f32) -> vec4f {
         if (d <= far) {
           d = 3.4e38;
           let first = i32(h.z);
-          for (var j = first; j < first + i32(h.w); j++) {
-            d = min(d, tri(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+          let last = first + i32(h.w);
+          // A group of 8 triangles whose box is farther than the nearest
+          // so far cannot be the nearest; farther than matters, its box
+          // will do.
+          var box = 3 * i32(c.x);
+          for (var g = first; g < last; g += 8) {
+            let out = length(max(max(records[box].xyz - p, p - records[box + 1].xyz), vec3f(0.0)));
+            box += 3;
+            if (out > 0.0 && out >= d) {
+              continue;
+            }
+            if (out > far) {
+              d = min(d, out);
+              continue;
+            }
+            for (var j = g; j < min(g + 8, last); j++) {
+              d = min(d, tri(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+            }
           }
         }
         stack[top] = vec4f(part_color(h.y), d);
