@@ -55,6 +55,16 @@ impl Default for Placement {
     }
 }
 
+/// The direction that is usually up in a file of this kind: Z in an STL,
+/// which comes from printing and CAD, and Y in the others.
+pub fn usual_up(extension: &str) -> Vec3 {
+    if extension.eq_ignore_ascii_case("stl") {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    }
+}
+
 /// A mesh as a field, centred on the origin, and what is worth telling
 /// about it.
 #[derive(Debug)]

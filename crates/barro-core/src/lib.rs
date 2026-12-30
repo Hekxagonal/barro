@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 pub use barro_lang::Target;
-use barro_lang::{build, parse, Definition, Diagnostic, Statement};
+use barro_lang::{build_with, parse, Definition, Diagnostic, Statement};
+pub use barro_lang::{LoadedMesh, MeshInfo, Meshes, Placing};
 use barro_sdf::{Aabb, Node, Program};
 use tokio::sync::broadcast;
 
@@ -30,6 +31,16 @@ pub struct Revision {
     pub roots: Vec<String>,
     /// The compiled model; `None` when the scene has no shape.
     pub program: Option<Arc<Program>>,
+    /// The parts that are a mesh made elsewhere: built on and measured
+    /// against, never a piece of the model.
+    pub references: Vec<String>,
+    /// The references, compiled; `None` when the scene has none.
+    pub reference: Option<Arc<Program>>,
+    /// The model and the references together, to look at: the model alone
+    /// when there is no reference.
+    pub shown: Option<Arc<Program>>,
+    /// The meshes the scene read.
+    pub meshes: Vec<MeshInfo>,
     /// The shape of each part; `None` for numbers and points.
     pub nodes: Vec<Option<Node>>,
     /// Parts the eval that made this revision defined, redefined or removed.
@@ -45,11 +56,26 @@ impl Revision {
         match part {
             Some(name) => Ok(Arc::new(Program::compile(self.node_of(name)?))),
             None => self.program.clone().ok_or_else(|| {
-                Box::new(
-                    Diagnostic::error("the scene has no shape yet")
+                Box::new(match self.references.first() {
+                    Some(name) => Diagnostic::error(
+                        "the scene has a reference and no model yet",
+                    )
+                    .help(format!(
+                        "model on it, such as `hat = sphere(at: {name}.top, r: 0.2)`: a mesh that was read is never the model"
+                    )),
+                    None => Diagnostic::error("the scene has no shape yet")
                         .help("define one first, such as `body = sphere(r: 0.5)`"),
-                )
+                })
             }),
+        }
+    }
+
+    /// The program to look at: the model with the meshes it is built on, or
+    /// one named part.
+    pub fn shown_of(&self, part: Option<&str>) -> Result<Arc<Program>, Box<Diagnostic>> {
+        match (part, &self.shown) {
+            (None, Some(shown)) => Ok(shown.clone()),
+            _ => self.program_of(part),
         }
     }
 
@@ -144,6 +170,9 @@ pub enum Event {
 const EVENT_CAPACITY: usize = 256;
 
 pub struct Engine {
+    /// Reads the files of `mesh(...)`: whoever runs the engine gives it, as
+    /// the engine itself never touches the disk.
+    meshes: Option<Arc<dyn Meshes>>,
     scene: Vec<Definition>,
     target: Target,
     revisions: Vec<Arc<Revision>>,
@@ -159,10 +188,20 @@ impl Default for Engine {
 impl Engine {
     pub fn new() -> Self {
         Self {
+            meshes: None,
             scene: Vec::new(),
             target: Target::default(),
             revisions: Vec::new(),
             events: broadcast::channel(EVENT_CAPACITY).0,
+        }
+    }
+
+    /// An engine whose scenes can read meshes made elsewhere, through
+    /// `meshes`.
+    pub fn with_meshes(meshes: Arc<dyn Meshes>) -> Self {
+        Self {
+            meshes: Some(meshes),
+            ..Self::new()
         }
     }
 
@@ -303,7 +342,7 @@ impl Engine {
                 }
             }
             if failed.is_empty() {
-                build(&scene)
+                build_with(&scene, self.meshes.as_deref())
             } else {
                 Err(failed)
             }
@@ -312,6 +351,18 @@ impl Engine {
         match result {
             Ok(model) => {
                 warnings.extend(model.warnings);
+                let program = model.root.as_ref().map(|n| Arc::new(Program::compile(n)));
+                let reference = model
+                    .reference
+                    .as_ref()
+                    .map(|n| Arc::new(Program::compile(n)));
+                let shown = match (&model.root, &model.reference) {
+                    (Some(root), Some(reference)) => Some(Arc::new(Program::compile(
+                        &Node::blend(root.clone(), reference.clone(), 0.0),
+                    ))),
+                    (None, Some(_)) => reference.clone(),
+                    _ => program.clone(),
+                };
                 let revision = Arc::new(Revision {
                     id: self.revisions.len() as u32 + 1,
                     // The default is not written, so a scene that never
@@ -325,7 +376,11 @@ impl Engine {
                     target,
                     parts: model.parts,
                     roots: model.roots,
-                    program: model.root.as_ref().map(|n| Arc::new(Program::compile(n))),
+                    program,
+                    references: model.references,
+                    reference,
+                    shown,
+                    meshes: model.meshes,
                     nodes: model.nodes,
                     changed: changed.clone(),
                     warnings,

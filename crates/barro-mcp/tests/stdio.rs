@@ -670,3 +670,64 @@ fn a_scene_for_display_is_not_checked_for_printing() {
     assert!(error && text.contains("unknown target `game`"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_agent_can_build_on_a_mesh_made_elsewhere() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-mesh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start(&dir);
+
+    // A body made elsewhere: here, one this server wrote.
+    let body = "torso = ellipsoid(size[0.4, 0.7, 0.3])\nhead = sphere(at: torso.top, r: 0.3)\nbody = blend(torso, head, k: 0.1)";
+    let (error, text, _) = client.call("eval", json!({"script": body}));
+    assert!(!error, "{text}");
+    let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 170}));
+    assert!(!error && dir.join("body.stl").is_file(), "{text}");
+
+    // Read back, it is a reference and not a model.
+    let scene = "body = mesh(\"body.stl\", height: 1.7)";
+    let (error, text, _) = client.call("eval", json!({"script": scene, "replace": true}));
+    assert!(!error, "{text}");
+    assert!(
+        text.contains("a mesh to build on and no model yet")
+            && text.contains("mesh `body`:")
+            && text.contains("whose Z is up")
+            && text.contains("1.70 tall"),
+        "{text}"
+    );
+    let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 170}));
+    assert!(
+        error && text.contains("a reference and no model yet"),
+        "{text}"
+    );
+
+    // Parts go on it by its anchors and on its surface.
+    let hat = "hat = sphere(at: body.top, r: 0.2)\nbelt = sweep(spline[(-0.5, 0, 0), (0, 0, 0.5), (0.5, 0, 0)], radius: 0.03, width[0.1, 0.1], on: body)\nlook = blend(hat, belt, k: 0)";
+    let (error, text, _) = client.call("eval", json!({"script": hat}));
+    assert!(!error && text.contains("model `look`"), "{text}");
+    let (error, text, images) = client.call("view", json!({}));
+    assert!(!error && images == 1, "{text}");
+    assert!(text.contains("Grey is what `mesh` read (body)"), "{text}");
+    let (error, text, _) = client.call("view", json!({"mesh": false}));
+    assert!(!error && !text.contains("Grey is what"), "{text}");
+    let (_, text, _) = client.call("view", json!({"mode": "parts"}));
+    assert!(
+        text.contains("hat = ") && !text.contains("body = "),
+        "{text}"
+    );
+
+    // What is measured and written is the model alone.
+    let (error, text, _) = client.call("inspect", json!({"height_mm": 40}));
+    assert!(!error, "{text}");
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    assert_eq!(report["size_mm"][1], 40.0, "{text}");
+    let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 40}));
+    assert!(!error && dir.join("look.stl").is_file(), "{text}");
+
+    let (error, text, _) = client.call("eval", json!({"script": "arm = mesh(\"arm.stl\")"}));
+    assert!(
+        error && text.contains("there is no file `arm.stl`"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -233,3 +233,67 @@ fn a_file_that_cannot_be_read_says_why() {
     bytes.truncate(bytes.len() / 2);
     assert!(error(&bytes, "glb").contains("damaged"));
 }
+
+#[test]
+fn a_library_reads_a_file_once_and_says_when_it_changed() {
+    use barro_mesh::import::usual_up;
+    use barro_mesh::library::Library;
+
+    let dir = std::env::temp_dir().join(format!("barro-library-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |radius: f32| {
+        let (bytes, _) = encode_scaled(&ball(radius).1, Format::Stl, 25.0).unwrap();
+        std::fs::write(dir.join("ball.stl"), bytes).unwrap();
+    };
+    write(0.8);
+    let library = Library::new(&dir);
+    let placement = Placement {
+        height: Some(1.0),
+        up: usual_up("STL"),
+        detail: 48,
+        ..Placement::default()
+    };
+    assert_eq!(placement.up, Vec3::Z);
+    assert_eq!(usual_up("glb"), Vec3::Y);
+
+    let first = library.load("ball.stl", placement).unwrap();
+    assert!(first.notes.is_empty(), "{:?}", first.notes);
+    assert_eq!(first.hash.len(), 8);
+    assert!(first.file.ends_with("ball.stl") && first.bytes > 84);
+    assert!((first.size[1] - 1.0).abs() < 1e-4);
+    // The same file asked for the same way is the same field.
+    let again = library.load("ball.stl", placement).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.field, &again.field));
+    // Asked for another way, it is read again, and nothing changed.
+    let taller = Placement {
+        height: Some(2.0),
+        ..placement
+    };
+    let other = library.load("ball.stl", taller).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&first.field, &other.field));
+    assert!(other.notes.is_empty());
+    assert_eq!(other.hash, first.hash);
+
+    // Another mesh under the same name: said once.
+    write(0.5);
+    let changed = library.load("ball.stl", placement).unwrap();
+    assert_ne!(changed.hash, first.hash);
+    assert!(
+        changed.notes.iter().any(|n| n.contains("changed since")),
+        "{:?}",
+        changed.notes
+    );
+    let settled = library.load("ball.stl", placement).unwrap();
+    assert!(settled.notes.is_empty(), "{:?}", settled.notes);
+
+    let missing = library.load("nothing.stl", placement).unwrap_err();
+    assert!(
+        missing.contains("there is no file `nothing.stl`"),
+        "{missing}"
+    );
+    std::fs::write(dir.join("notes.txt"), "not a mesh").unwrap();
+    let unknown = library.load("notes.txt", placement).unwrap_err();
+    assert!(unknown.contains("notes.txt"), "{unknown}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

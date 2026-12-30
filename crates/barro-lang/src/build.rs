@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use barro_sdf::{
     bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
-    GRAB_MOST, MAX_DEPTH, MAX_WARPS,
+    GRAB_MOST, MAX_DEPTH, MAX_WARPS, REFERENCE,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
 use crate::diag::Diagnostic;
+use crate::mesh::{MeshInfo, Meshes, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
 use crate::spline;
 
 /// A scene, resolved.
@@ -24,13 +25,21 @@ pub struct Model {
     /// The shape of each definition; `None` for numbers and points.
     pub nodes: Vec<Option<Node>>,
     /// The shapes no other definition uses. With exactly one, it is the model.
+    /// A reference is never one of them.
     pub roots: Vec<String>,
     /// Hard union of the roots; `None` when the scene has no shape.
     pub root: Option<Node>,
+    /// The parts that are a mesh made elsewhere: something to build on and
+    /// to measure against, not a piece of the model.
+    pub references: Vec<String>,
+    /// Hard union of the references; `None` when the scene has none.
+    pub reference: Option<Node>,
+    /// The meshes the scene read.
+    pub meshes: Vec<MeshInfo>,
     pub warnings: Vec<Diagnostic>,
 }
 
-const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock"];
+const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock", "mesh"];
 /// The name of every operation of the language.
 pub const OPERATIONS: &[&str] = &[
     "blend",
@@ -203,9 +212,20 @@ impl Value {
 }
 
 /// Resolves `definitions` (unique names, in scene order). Returns every error
-/// found, not only the first.
+/// found, not only the first. A scene with a `mesh(...)` needs
+/// [`build_with`]: nothing here reads a file.
 pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
+    build_with(definitions, None)
+}
+
+/// Like [`build`], with `meshes` to read the files of `mesh(...)`.
+pub fn build_with(
+    definitions: &[Definition],
+    meshes: Option<&dyn Meshes>,
+) -> Result<Model, Vec<Diagnostic>> {
     let mut builder = Builder {
+        meshes,
+        loaded: Vec::new(),
         definitions,
         index: definitions
             .iter()
@@ -250,6 +270,8 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
 
     let mut roots = Vec::new();
     let mut root: Option<Node> = None;
+    let mut references = Vec::new();
+    let mut reference: Option<Node> = None;
     let mut nodes = Vec::with_capacity(definitions.len());
     for (i, definition) in definitions.iter().enumerate() {
         let State::Done(Value::Shape(shape)) = &builder.state[i] else {
@@ -257,7 +279,14 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             continue;
         };
         nodes.push(Some(shape.node.clone()));
-        if !builder.used[i] {
+        // A mesh is there to build on, used or not: it is never the model.
+        if let Node::Grid { .. } = shape.node {
+            references.push(definition.name.node.clone());
+            reference = Some(match reference {
+                Some(r) => Node::blend(r, shape.node.clone(), 0.0),
+                None => shape.node.clone(),
+            });
+        } else if !builder.used[i] {
             roots.push(definition.name.node.clone());
             root = Some(match root {
                 Some(r) => Node::blend(r, shape.node.clone(), 0.0),
@@ -281,6 +310,9 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
         nodes,
         roots,
         root,
+        references,
+        reference,
+        meshes: std::mem::take(&mut builder.loaded),
         warnings,
     })
 }
@@ -294,6 +326,10 @@ enum State {
 }
 
 struct Builder<'a> {
+    /// Reads the files of `mesh(...)`, where files can be read.
+    meshes: Option<&'a dyn Meshes>,
+    /// The meshes read so far.
+    loaded: Vec<MeshInfo>,
     definitions: &'a [Definition],
     index: HashMap<&'a str, usize>,
     state: Vec<State>,
@@ -421,6 +457,15 @@ impl<'a> Builder<'a> {
     fn eval(&mut self, expr: &'a Spanned<Expr>, def: usize) -> Option<Value> {
         match &expr.node {
             Expr::Number(n) => Some(Value::Number(*n as f32)),
+            Expr::Text(_) => {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("a text between quotes only names the file of a `mesh`")
+                        .help("example: body = mesh(\"body.stl\", height: 1.7)"),
+                );
+                None
+            }
             Expr::Tuple(items) => {
                 if items.len() != 3 {
                     self.error(
@@ -798,6 +843,7 @@ impl<'a> Builder<'a> {
                 Some(Shape { node, frame })
             }
             "sweep" | "lock" => self.sweep(&mut args, part, def),
+            "mesh" => self.mesh(&mut args, expr, def),
             "blend" => {
                 let inward = args.take_inward();
                 if let Some(points) = args.take_list("k") {
@@ -1050,6 +1096,122 @@ impl<'a> Builder<'a> {
                 None
             }
         }
+    }
+
+    /// `mesh`: a model made elsewhere, read from a file, as a reference to
+    /// build on.
+    fn mesh(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        const EXAMPLE: &str = "mesh(\"body.stl\", height: 1.7)";
+        let (height, up, turn) = (args.take("height"), args.take("up"), args.take("turn"));
+        let detail = args.take("detail");
+        let at = self.center(args, def);
+        self.finish(args, &["height", "up", "turn", "at", "detail"], def);
+        let file = match args.positional.as_slice() {
+            [Spanned {
+                node: Expr::Text(file),
+                span,
+            }] if !file.trim().is_empty() => Some((file.trim(), span)),
+            _ => {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`mesh` takes the name of one file, between quotes")
+                        .help(format!("example: {EXAMPLE}; STL, OBJ and GLB are read")),
+                );
+                None
+            }
+        };
+        let height = match height {
+            Some(value) => self
+                .positive_number(value, "the `height` of the mesh", def)
+                .map(Some),
+            None => Some(None),
+        };
+        let up = match up {
+            Some(value) => self.direction(value, "up", def).map(Some),
+            None => Some(None),
+        };
+        let turn = match turn {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let detail = match detail {
+            Some(value) => match self.number(value, def) {
+                Some(cells)
+                    if cells.fract() == 0.0
+                        && (DETAIL.0 as f32..=DETAIL.1 as f32).contains(&cells) =>
+                {
+                    Some(cells as u32)
+                }
+                Some(cells) => {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "`detail` is a whole number from {} to {}, got {cells}",
+                            DETAIL.0, DETAIL.1
+                        ))
+                        .help(format!(
+                            "it is how many cells the longest side of the mesh is kept in: {DEFAULT_DETAIL} when left out, {} for a small piece with fine detail",
+                            DETAIL.1
+                        )),
+                    );
+                    None
+                }
+                None => None,
+            },
+            None => Some(DEFAULT_DETAIL),
+        };
+        let ((file, span), at, height, up) = (file?, at?, height?, up?);
+        let placing = Placing {
+            height,
+            up,
+            turn: turn?,
+            detail: detail?,
+        };
+        let Some(meshes) = self.meshes else {
+            self.error(
+                def,
+                span,
+                Diagnostic::error("no file can be read here, so a `mesh` cannot be built")
+                    .help("run the scene with the `barro` command or through the MCP server"),
+            );
+            return None;
+        };
+        if self.loaded.len() >= MOST_MESHES {
+            self.error(
+                def,
+                span,
+                Diagnostic::error(format!("a scene reads {MOST_MESHES} meshes at most"))
+                    .help("join the meshes into one file in the program that made them"),
+            );
+            return None;
+        }
+        let loaded = match meshes.load(file, &placing) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                self.error(def, span, Diagnostic::error(message));
+                return None;
+            }
+        };
+        for note in &loaded.notes {
+            self.warn(def, span, Diagnostic::warning(note.clone()));
+        }
+        let name = self.definitions[def].name.node.clone();
+        self.loaded.push(MeshInfo {
+            part: name,
+            ..loaded.info
+        });
+        let extremes = loaded.field.extremes().map(|p| p + at);
+        let node = Node::grid(loaded.field, at, REFERENCE);
+        Some(Shape {
+            frame: Frame {
+                bounds: node.bounds(),
+                extremes,
+                axis: None,
+            },
+            node,
+        })
     }
 
     /// `sweep`, a tube on a curve, and `lock`, strands side by side on one.

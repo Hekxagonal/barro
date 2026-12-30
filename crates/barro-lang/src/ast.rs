@@ -34,6 +34,8 @@ impl BinOp {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Expr {
     Number(f64),
+    /// `"body.stl"`: the name of a file.
+    Text(String),
     /// `(x, y, z)`
     Tuple(Vec<Spanned<Expr>>),
     /// `[a, b, c]`
@@ -65,7 +67,7 @@ impl Expr {
     /// Calls `visit` with every name this expression refers to.
     pub fn references(&self, visit: &mut impl FnMut(&str)) {
         match self {
-            Expr::Number(_) => {}
+            Expr::Number(_) | Expr::Text(_) => {}
             Expr::Ref(name) => visit(name),
             Expr::Tuple(items) | Expr::List(items) => {
                 items.iter().for_each(|i| i.node.references(visit))

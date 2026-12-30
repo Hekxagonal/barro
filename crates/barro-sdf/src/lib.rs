@@ -29,6 +29,10 @@ pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_WARPS};
 /// part that created it, so the surface can be coloured and inspected by part.
 pub type PartId = u16;
 
+/// The part of a mesh made elsewhere, whatever its name in the scene: a
+/// reference to build on, drawn in a colour of its own.
+pub const REFERENCE: PartId = PartId::MAX;
+
 /// How a [`Node::Warp`] moves the shape. Every warp works along an axis that
 /// starts at the base of the shape and is `len` long.
 #[derive(Clone, Copy, Debug, PartialEq)]

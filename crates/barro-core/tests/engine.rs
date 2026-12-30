@@ -305,3 +305,69 @@ fn a_target_line_says_what_the_scene_is_for_and_stays_with_it() {
     let named = engine.eval("target = sphere(r: 1)").unwrap();
     assert!(named.parts.contains(&"target".to_string()));
 }
+
+/// Reads any file as a ball as tall as asked.
+struct Balls;
+
+impl barro_core::Meshes for Balls {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_core::Placing,
+    ) -> Result<barro_core::LoadedMesh, String> {
+        use barro_sdf::{sample_grid, Field, Node, Program, Vec3};
+        let radius = 0.5 * placing.height.unwrap_or(2.0);
+        let ball = Program::compile(&Node::sphere(Vec3::ZERO, radius, 0));
+        let cell = 2.0 * radius / 48.0;
+        let side = 61usize;
+        let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
+        let values = sample_grid(&ball, origin, cell, [side; 3], f32::INFINITY);
+        let field = Field::new(origin.into(), cell, [side as u32; 3], values);
+        Ok(barro_core::LoadedMesh::new(
+            std::sync::Arc::new(field),
+            file.to_string(),
+            84,
+            "01234567".to_string(),
+            12,
+            1000.0,
+            Vec3::Z,
+            [2.0 * radius; 3],
+            Vec::new(),
+        ))
+    }
+}
+
+#[test]
+fn a_mesh_is_shown_with_the_model_and_is_not_the_model() {
+    let mut engine = Engine::with_meshes(std::sync::Arc::new(Balls));
+    let only = engine.eval("body = mesh(\"body.stl\", height: 2)").unwrap();
+    assert!(only.program.is_none() && only.roots.is_empty());
+    assert_eq!(only.references, ["body"]);
+    assert_eq!(only.meshes[0].part, "body");
+    // There is something to look at, and nothing to export.
+    let shown = only.shown_of(None).unwrap();
+    assert!(shown.eval(Vec3A::ZERO) < -0.8);
+    let nothing = only.program_of(None).unwrap_err();
+    assert!(
+        nothing.message.contains("a reference and no model"),
+        "{}",
+        nothing.message
+    );
+
+    let hat = engine.eval("hat = sphere(at: body.top, r: 0.3)").unwrap();
+    assert_eq!(
+        (hat.roots.as_slice(), hat.references.as_slice()),
+        (&["hat".to_string()][..], &["body".to_string()][..])
+    );
+    let (model, shown) = (hat.program.clone().unwrap(), hat.shown_of(None).unwrap());
+    let (inside_body, inside_hat) = (Vec3A::ZERO, Vec3A::new(0.0, 1.1, 0.0));
+    assert!(model.eval(inside_body) > 0.0 && model.eval(inside_hat) < 0.0);
+    assert!(shown.eval(inside_body) < 0.0 && shown.eval(inside_hat) < 0.0);
+    assert!(shown.has_field() && !model.has_field());
+    // The mesh alone can still be asked for by name.
+    assert!(hat.program_of(Some("body")).unwrap().eval(inside_body) < 0.0);
+
+    // An engine that reads no file says so.
+    let errors = Engine::new().eval("body = mesh(\"body.stl\")").unwrap_err();
+    assert!(errors[0].message.contains("no file can be read here"));
+}

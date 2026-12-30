@@ -637,6 +637,11 @@ impl Program {
     /// Blends one value per part (a colour, say) the same way the surface is
     /// blended at `p`: inside a fillet the values of both sides mix smoothly,
     /// away from it the value is the one of the closest part.
+    /// Whether some shape of the program is a field read from a grid.
+    pub fn has_field(&self) -> bool {
+        !self.fields.is_empty()
+    }
+
     pub fn mix(&self, p: Vec3A, values: &[Vec3A]) -> Vec3A {
         self.run(
             p,

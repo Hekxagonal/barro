@@ -219,3 +219,29 @@ fn a_close_grid_is_centred_on_the_place_and_keeps_the_rest_of_the_model() {
     let (_, closer) = barro_render::render_grid_close(&program, options, &all);
     assert_eq!(closer, 1.0);
 }
+
+#[test]
+fn a_mesh_that_was_read_is_grey_beside_the_clay() {
+    use barro_sdf::{sample_grid, Field, Vec3A, REFERENCE};
+    let ball = Program::compile(&Node::sphere(Vec3::ZERO, 0.5, 0));
+    let (cell, side) = (1.0 / 32.0, 49usize);
+    let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
+    let values = sample_grid(&ball, origin, cell, [side; 3], f32::INFINITY);
+    let field = std::sync::Arc::new(Field::new(origin.into(), cell, [side as u32; 3], values));
+    let program = Program::compile(&Node::blend(
+        Node::grid(field, Vec3::new(-0.6, 0.0, 0.0), REFERENCE),
+        Node::sphere(Vec3::new(0.6, 0.0, 0.0), 0.5, 0),
+        0.0,
+    ));
+    let image = render_view(&program, View::Front, OPTIONS);
+    // Left of the middle the mesh, right of it the clay.
+    let (mesh, clay) = (image.get_pixel(26, 48).0, image.get_pixel(70, 48).0);
+    let warmth = |p: [u8; 3]| p[0] as i32 - p[2] as i32;
+    assert!(warmth(mesh) < 0, "the mesh is a cool grey: {mesh:?}");
+    assert!(warmth(clay) > 20, "the clay is warm: {clay:?}");
+    assert_eq!(
+        barro_render::part_color_name(REFERENCE),
+        "grey",
+        "and has its own name in the legend"
+    );
+}

@@ -10,7 +10,8 @@
 //! product    = unary { ("*" | "/") unary }
 //! unary      = [ "-" ] postfix
 //! postfix    = atom { "." name [ "(" items ")" ] }
-//! atom       = number | call | name | "(" items ")" | "[" items "]"
+//! atom       = number | text | call | name | "(" items ")" | "[" items "]"
+//! text       = '"' anything but '"' and the end of the line '"'
 //! call       = name "(" [ arg { "," arg } [ "," ] ] ")"
 //! arg        = name ":" expr | name "[" items "]" | expr
 //! items      = [ expr { "," expr } [ "," ] ]
@@ -123,6 +124,15 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
         .labelled("a number")
         .boxed();
 
+    // The name of a file: taken as it is written, backslashes and all.
+    let text = none_of("\"\n")
+        .repeated()
+        .to_slice()
+        .delimited_by(just('"'), just('"'))
+        .map(|s: &str| Expr::Text(s.to_string()))
+        .labelled("a text")
+        .boxed();
+
     let expr = recursive(|expr| {
         let items = expr
             .clone()
@@ -179,6 +189,7 @@ fn script<'a>() -> impl Parser<'a, &'a str, Vec<Option<Raw>>, Extra<'a>> {
 
         let atom = choice((
             number,
+            text,
             call.clone()
                 .map(|(name, args, _)| Expr::Call { name, args }),
             text::ascii::ident().map(|s: &str| Expr::Ref(s.to_string())),

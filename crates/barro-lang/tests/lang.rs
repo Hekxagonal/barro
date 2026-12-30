@@ -1853,3 +1853,163 @@ all = blend(cut, far, k: 0)"
     let e = errors(&format!("{pair}cut = crease(both, {stroke}, within: 3)"));
     assert!(!e.is_empty());
 }
+
+/// Reads a ball for any file: `height` across, or 2. Files named after what
+/// goes wrong with them go wrong.
+struct Balls;
+
+impl barro_lang::Meshes for Balls {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_lang::Placing,
+    ) -> Result<barro_lang::LoadedMesh, String> {
+        if file == "missing.stl" {
+            return Err("the file `missing.stl` is not there".to_string());
+        }
+        let radius = 0.5 * placing.height.unwrap_or(2.0);
+        let ball = Program::compile(&barro_sdf::Node::sphere(barro_sdf::Vec3::ZERO, radius, 0));
+        let cell = 2.0 * radius / placing.detail as f32;
+        let side = placing.detail as usize + 2 * (placing.detail as usize / 8) + 1;
+        let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
+        let values = barro_sdf::sample_grid(&ball, origin, cell, [side; 3], f32::INFINITY);
+        let field = barro_sdf::Field::new(origin.into(), cell, [side as u32; 3], values);
+        Ok(barro_lang::LoadedMesh::new(
+            std::sync::Arc::new(field),
+            format!("/models/{file}"),
+            84,
+            "01234567".to_string(),
+            12,
+            1000.0,
+            placing.up.unwrap_or(barro_sdf::Vec3::Z),
+            [2.0 * radius; 3],
+            (file == "holes.stl")
+                .then(|| "the mesh has 8 open edges".to_string())
+                .into_iter()
+                .collect(),
+        ))
+    }
+}
+
+fn with_meshes(source: &str) -> Result<Model, Vec<Diagnostic>> {
+    let parsed = parse(source);
+    assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+    barro_lang::build_with(&parsed.definitions(), Some(&Balls))
+}
+
+#[test]
+fn a_mesh_is_a_reference_to_build_on_and_never_the_model() {
+    let m = with_meshes(
+        "
+body = mesh(\"ball.stl\", height: 1, at: (0, 1, 0), detail: 64)
+hat = sphere(at: body.top, r: 0.2)
+strand = sweep(spline[(-1, 1.1, 0), (1, 1.1, 0)], radius: 0.04, on: body)
+top = body.top
+side = body.surface(1, 0, 0)
+",
+    )
+    .unwrap();
+    // Used by another part or not, the mesh is not a piece of the model.
+    assert_eq!(m.roots, ["hat", "strand"]);
+    assert_eq!(m.references, ["body"]);
+    assert_eq!(m.meshes.len(), 1);
+    let info = &m.meshes[0];
+    assert_eq!(
+        (info.part.as_str(), info.file.as_str()),
+        ("body", "/models/ball.stl")
+    );
+    let whole = Program::compile(m.root.as_ref().unwrap());
+    assert!(whole.eval(Vec3A::new(0.0, 1.0, 0.0)) > 0.2);
+    let reference = Program::compile(m.reference.as_ref().unwrap());
+    assert!((reference.eval(Vec3A::new(0.0, 1.0, 0.0)) + 0.5).abs() < 0.02);
+    assert_eq!(
+        reference.sample(Vec3A::new(0.0, 1.6, 0.0)).part,
+        barro_sdf::REFERENCE
+    );
+
+    // It is anchored to like any part, on the surface the file has.
+    let cell = 1.0 / 64.0;
+    let hat = m.nodes[1].as_ref().unwrap().bounds().center();
+    assert!((hat - barro_sdf::Vec3::new(0.0, 1.5, 0.0)).length() < 1.5 * cell);
+    let model_of = |source: &str| with_meshes(source).unwrap();
+    let side = model_of(
+        "body = mesh(\"ball.stl\", height: 1, at: (0, 1, 0))\nmark = sphere(at: body.surface(1, 0, 0), r: 0.05)",
+    );
+    let mark = side.nodes[1].as_ref().unwrap().bounds().center();
+    assert!(
+        (mark - barro_sdf::Vec3::new(0.5, 1.0, 0.0)).length() < 0.01,
+        "{mark}"
+    );
+
+    // A line lies on it: no point of the strand is inside the ball.
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[2] else {
+        panic!("a sweep");
+    };
+    assert!(points.len() > 12);
+    let nearest = points
+        .iter()
+        .map(|(p, _)| (*p - barro_sdf::Vec3::new(0.0, 1.0, 0.0)).length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 0.52).abs() < 0.01, "{nearest}");
+
+    // What is carved by it, or grown from it, is a piece of the model.
+    let cut = model_of(
+        "body = mesh(\"ball.stl\", height: 1)\ncap = sphere(at: (0, 0.3, 0), r: 0.5)\nfitted = carve(cap, body, k: 0)",
+    );
+    assert_eq!(
+        (cut.roots, cut.references),
+        (vec!["fitted".to_string()], vec!["body".to_string()])
+    );
+    let fitted = Program::compile(cut.root.as_ref().unwrap());
+    assert!(fitted.eval(Vec3A::new(0.0, 0.3, 0.0)) > 0.0);
+    assert!(fitted.eval(Vec3A::new(0.0, 0.65, 0.0)) < 0.0);
+
+    // Alone in the scene, there is a reference and no model.
+    let alone = model_of("body = mesh(\"ball.stl\")");
+    assert!(alone.root.is_none() && alone.roots.is_empty() && alone.reference.is_some());
+    assert!(alone.warnings.is_empty());
+}
+
+#[test]
+fn a_mesh_says_what_is_wrong_with_it() {
+    let failed = |source: &str| {
+        let errors = with_meshes(source).expect_err("an error");
+        format!("{:?}", errors[0])
+    };
+    assert!(failed("a = mesh(\"missing.stl\")").contains("is not there"));
+    assert!(failed("a = mesh()").contains("between quotes"));
+    assert!(failed("a = mesh(body)").contains("between quotes"));
+    assert!(failed("a = mesh(\"a.stl\", \"b.stl\")").contains("one file"));
+    assert!(failed("a = mesh(\"a.stl\", detail: 1000)").contains("from 32 to 256"));
+    assert!(failed("a = mesh(\"a.stl\", height: 0)").contains("greater than zero"));
+    assert!(failed("a = mesh(\"a.stl\", up: (0, 0, 0))").contains("`up` cannot be zero"));
+    assert!(failed("a = mesh(\"a.stl\", size: 2)").contains("height, up, turn, at, detail"));
+    assert!(failed("a = sphere(r: \"big\")").contains("only names the file"));
+    let many: String = (0..5)
+        .map(|i| format!("m{i} = mesh(\"{i}.stl\")\n"))
+        .collect();
+    assert!(failed(&many).contains("4 meshes at most"));
+    // Where no file can be read, the scene says so instead of building.
+    let parsed = parse("a = mesh(\"a.stl\")");
+    let errors = build(&parsed.definitions()).expect_err("an error");
+    assert!(format!("{:?}", errors[0]).contains("no file can be read here"));
+
+    // What the reader notes is a warning on the part.
+    let noted = with_meshes("a = mesh(\"holes.stl\")").unwrap();
+    assert_eq!(noted.warnings.len(), 1);
+    assert!(format!("{:?}", noted.warnings[0]).contains("8 open edges"));
+
+    // A name is taken as it is written.
+    let parsed = parse("a = mesh(\"C:\\models\\my body.stl\", up: front)");
+    assert!(parsed.errors.is_empty());
+    let Expr::Call { args, .. } = &parsed.definitions()[0].value.node else {
+        panic!("a call");
+    };
+    assert_eq!(
+        args[0].value.node,
+        Expr::Text("C:\\models\\my body.stl".to_string())
+    );
+    assert!(!parse("a = mesh(\"no end)\nb = sphere(r: 1)")
+        .errors
+        .is_empty());
+}
