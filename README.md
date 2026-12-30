@@ -21,7 +21,7 @@ The first line registers the MCP server in Claude Code; any client that starts a
 
 What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-## Status: version 0.2.0
+## Status: version 0.3.0
 
 What exists:
 

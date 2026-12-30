@@ -1,6 +1,6 @@
 {
   "name": "barro-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Barro: an engine that models organic shapes for 3D printing, driven by an agent over MCP.",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "git+https://github.com/Hekxagonal/barro.git" },
