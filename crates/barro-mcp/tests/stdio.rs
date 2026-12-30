@@ -733,6 +733,18 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
     );
     let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 40}));
     assert!(!error && dir.join("look.stl").is_file(), "{text}");
+    assert!(text.contains("body is not in the file"), "{text}");
+    let alone = std::fs::metadata(dir.join("look.stl")).unwrap().len();
+    // Asked for, the mesh goes with it, as it is kept here.
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "stl", "height_mm": 40, "name": "both", "with_mesh": true}),
+    );
+    assert!(
+        !error && text.contains("the file also holds body"),
+        "{text}"
+    );
+    assert!(std::fs::metadata(dir.join("both.stl")).unwrap().len() > alone);
 
     let (error, text, _) = client.call("eval", json!({"script": "arm = mesh(\"arm.stl\")"}));
     assert!(

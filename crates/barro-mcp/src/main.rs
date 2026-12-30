@@ -94,6 +94,7 @@ const TOPICS: &[(&str, &[&str])] = &[
     ("coils", &["turns:", "amplitude"]),
     ("locks", &["lock(", "width"]),
     ("copies", &["copies:"]),
+    ("meshes", &["mesh(", "offset(", "keep("]),
 ];
 
 const GROUPS: &str = "\
@@ -181,7 +182,7 @@ struct EvalParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct GuideParams {
-    /// The group: "junctions", "deformations", "brushes", "relief", "coils", "locks" or "copies". Leave out to list them.
+    /// The group: "junctions", "deformations", "brushes", "relief", "coils", "locks", "copies" or "meshes". Leave out to list them.
     #[serde(default)]
     topic: Option<String>,
 }
@@ -265,6 +266,9 @@ struct ExportParams {
     /// Most triangles in the file. Beyond it the mesh is thinned where the surface is flat, keeping the shape. Default 100000; 0 keeps every triangle.
     #[serde(default)]
     triangles: Option<usize>,
+    /// Also write the meshes read with `mesh`, as one object with the model. Default false: they are what the model was built on, not the model. `height_mm` is then the height of both together.
+    #[serde(default)]
+    with_mesh: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -719,7 +723,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`), \"locks\" (`lock`, strands side by side, and a `sweep` with `width`, a flat band) or \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`), \"locks\" (`lock`, strands side by side, and a `sweep` with `width`, a flat band), \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation) or \"meshes\" (`mesh`, a model made elsewhere to build on, with `offset` and `keep` for a piece that fits it). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
     )]
     async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
         let input = json!(params);
@@ -932,7 +936,13 @@ impl Barro {
         let temporary = self.temporary;
         let unseen = params.part.is_none() && !self.was_seen(&revision);
         self.run("export", input, move || {
-            let program = match revision.program_of(params.part.as_deref()) {
+            let together = params.with_mesh == Some(true) && !revision.meshes.is_empty();
+            let program = if together {
+                revision.shown_of(params.part.as_deref())
+            } else {
+                revision.program_of(params.part.as_deref())
+            };
+            let program = match program {
                 Ok(program) => program,
                 Err(diagnostic) => return failure(describe(&diagnostic)),
             };
@@ -956,6 +966,19 @@ impl Barro {
                         out += "\n  fix: export again with a higher `resolution`, or thicken the thinnest parts";
                     } else if report.pinched_edges > 0 {
                         out += "\n  fix: slicers usually repair this; another `resolution` usually removes it";
+                    }
+                    if together && params.part.is_none() {
+                        let coarsest = revision.meshes.iter().map(|m| m.cell).fold(0.0, f32::max);
+                        out += &format!(
+                            "\nnote: the file also holds {}, as it is kept here: nothing of it thinner than {:.3} units is there. For its every detail, join this piece to the original file in the program that made it",
+                            revision.references.join(", "),
+                            coarsest
+                        );
+                    } else if !revision.meshes.is_empty() && params.part.is_none() {
+                        out += &format!(
+                            "\nnote: {} is not in the file: it is what the model was built on. `with_mesh: true` writes both together",
+                            revision.references.join(", ")
+                        );
                     }
                     if revision.roots.len() > 1 && params.part.is_none() {
                         out += &format!(

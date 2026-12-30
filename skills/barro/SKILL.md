@@ -5,7 +5,7 @@ description: Model organic shapes for 3D printing with the Barro MCP tools (eval
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils, locks, copies) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils, locks, copies, meshes) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
 
 ## Requirements
 
@@ -361,6 +361,16 @@ DO NOT INCLUDE
 For an **organic object** (a jacket, a shoe, a plush toy, a fruit) the request changes more: "three orthographic views of this object", "top" and "bottom" for head and feet, and the FRONT view named by what it shows ("the side with the zip"), since an object may have no front; tell the person which side you took. POSE becomes ARRANGEMENT. When the picture shows the object folded, closed, rolled or packed, **suggest once that it be asked for opened,** and say why: the model comes out in the arrangement of the sheet, and the outline of the opened object shows its parts. A jacket "as if worn by an invisible body standing upright, sleeves held about 40 degrees away from the sides, not folded, no hanger, no mannequin". The person decides; write "exactly as arranged in the reference" if they want it folded. Ask for cloth, shells and anything thin or hollow as "a solid, thick form, with no view into the inside", and tell the person that the model will be solid.
 
 **When the sheet comes back wrong:** image models often add labels and a shadow all the same. The follow-up to send is *remove all text and all shadows, keep everything else identical*. Suggest making two or three sheets and keeping the one whose views agree most.
+
+## On a model made elsewhere
+
+When the person has a model already (a body to dress, a scan, a part something must fit) and wants a piece made on it, read it with `mesh` instead of modelling it again; the guide of "meshes" has the parameters. The file has to be on the machine where the server runs: ask for its path.
+
+1. Read it alone first, `body = mesh("C:/models/body.stl", height: 1.7)`, and `view` it. What `eval` answers says its size, the scale and which way was taken as up. Lying down or showing its back, fix it with `up` and `turn` before anything else: every part after that hangs on it.
+2. It has no parts: there is no `body.head`. Point at places with `body.local(u, v, w)` and `body.surface(u, v, w)`, and check where they landed with a `view`. Lay bands, straps and locks on it with `on: body`.
+3. A piece that must fit (a shirt, a helmet, a ring, a tooth against its neighbours) is the mesh moved out and cut: `carve(keep(offset(body, by: thickness + gap), inside: zone), offset(body, by: gap), k: 0)`, where `zone` is a simple shape around the place of the piece. A piece modelled freely and only cut, `carve(piece, offset(body, by: gap), k: 0)`, fits the same way.
+4. `inspect` with `height_mm` says how deep the model goes into the mesh, or the smallest gap, in millimetres. Take the gap from the scale it reports: 0.2 to 0.4 mm for a printed part that slides on. The numbers are no finer than the `precision` it gives; when that is coarser than the gap wanted, read the mesh with a higher `detail`, or read only the piece of it that matters.
+5. The mesh is grey in the views and is not in the file `export` writes: the model is the piece. `view` with `mesh: false` shows the piece alone, which is how its inside is checked. `export` with `with_mesh: true` writes both, the mesh as it is kept here, without what is thinner than a cell.
 
 ## Asking the person to choose
 

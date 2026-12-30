@@ -2096,3 +2096,22 @@ fn scattered(count: usize, half: f32) -> impl Iterator<Item = Vec3A> {
     };
     (0..count).map(move |_| Vec3A::new(next(), next(), next()))
 }
+
+#[test]
+fn the_examples_of_the_meshes_group_build() {
+    let section = barro_lang::SPEC.split("## Meshes").nth(1).unwrap();
+    let script = section.split("```").nth(1).unwrap();
+    let scene = format!("{script}look = blend(hat, strap, shirt, k: 0)\n");
+    let model = with_meshes(&scene).unwrap();
+    assert!(model.warnings.is_empty(), "{:#?}", model.warnings);
+    assert_eq!(model.roots, ["look"]);
+    assert_eq!(model.references, ["body"]);
+    // What the text says of the limits is what the language keeps to.
+    assert!(section.contains(&format!("reads {} at most", barro_lang::MOST_MESHES)));
+    assert!(section.contains(&format!(
+        "{} when left out, {} to {}",
+        barro_lang::DEFAULT_DETAIL,
+        barro_lang::DETAIL.0,
+        barro_lang::DETAIL.1
+    )));
+}

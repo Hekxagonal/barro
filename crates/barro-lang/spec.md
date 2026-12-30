@@ -194,6 +194,26 @@ sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies
 
 `on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line from the same crown, with a few copies in the gap the fan of the back leaves over the face. Hair that all leaves the crown needs no seam; a lock drawn down one side and mirrored meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
 
+## Meshes
+
+`mesh`: a model made elsewhere (a body, a scan, a part to fit), read from a file as something to build on and to measure against; `offset` moves a surface out or in and `keep` cuts a shape by another, which together make a piece that fits it: a shirt, a helmet, a tooth.
+
+```
+body = mesh("body.stl", height: 1.7)                 # STL, OBJ or GLB; stands on the ground, 1.7 tall
+hat = sphere(at: body.top, r: 0.15)                  # its anchors work as on any part
+strap = sweep(spline[body.local(-1, 0.4, 0), body.local(0, 0.4, 1), body.local(1, 0.4, 0)], radius: 0.02, width[0.08, 0.08], on: body)
+chest = ellipsoid(at: body.local(0, 0.3, 0), size[0.5, 0.25, 0.5])
+shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.005), k: 0)
+```
+
+A mesh is a reference, not clay: it is drawn in grey, it is never the model and `export` leaves it out unless asked (`with_mesh: true`). It has no parts of its own: point at places of it with `body.local(u, v, w)`, `body.surface(u, v, w)` and `body.top`, and lay a `sweep` or a `lock` on it with `on: body`. `inspect` says how deep the model goes into it, or the smallest gap between them.
+
+The file is named between quotes, by its whole path; a short name is looked for in the folder of the scene, which for the server is its output folder. A scene reads 4 at most. `height` is how tall it is made (left out, its longest side is 2). `up` is the direction of the file that is up: Z for an STL and Y for the others when left out, so say `up: front` or `up: (0, 0, 1)` when it comes in lying down. `turn` turns it about the way up, in degrees: `turn: 180` when it shows its back. Without `at` it stands on the ground (y = 0) in the middle; `at` is where its centre goes. What `eval` answers says its size here, how many units of the file one unit is and which way was taken as up: check them with a `view` before building on it.
+
+A mesh is kept on a grid of `detail` cells along its longest side: 128 when left out, 32 to 256. Nothing thinner than a cell is kept, so fingers and thin edges of a whole body round off: for a small piece with fine detail, read only that piece, or raise `detail`. Each mesh takes a few seconds the first time.
+
+`offset(shape, by: 0.04)` moves the surface out by that much; a negative number moves it in. It works on any shape, and what comes from a mesh becomes a part of the model, in clay. A mesh can be moved by about a tenth of its longest side at most. `keep(shape, inside: zone)` leaves only what of `shape` is inside `zone`. A piece that fits is the three together, as `shirt` above: the mesh moved out by the thickness of the piece plus the gap, kept where the piece is, and with the mesh moved out by the gap carved from it (`k: 0` keeps the cut clean). The gap is what the piece needs to go on: 0.2 to 0.4 mm for a printed part, so give it in units from the scale `inspect` reports.
+
 ## Anchors
 
 Place parts relative to other parts instead of computing coordinates:

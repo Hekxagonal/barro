@@ -104,6 +104,9 @@ struct Run {
     /// Leaves the meshes read with `mesh` out of the views: they are drawn in grey otherwise
     #[arg(long)]
     no_mesh: bool,
+    /// With --export: also writes the meshes read with `mesh`, as one object with the model; --height is then the height of both together
+    #[arg(long, requires = "export", conflicts_with_all = ["each_part", "in_place"])]
+    with_mesh: bool,
     /// Opens the live viewer on a local page
     #[arg(long)]
     viewer: bool,
@@ -866,7 +869,12 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
     if run.each_part || run.in_place {
         return write_parts(revision, run, path, options);
     }
-    let program = match revision.program_of(run.part.as_deref()) {
+    let program = if run.with_mesh {
+        revision.shown_of(run.part.as_deref())
+    } else {
+        revision.program_of(run.part.as_deref())
+    };
+    let program = match program {
         Ok(program) => program,
         Err(diagnostic) => {
             eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
