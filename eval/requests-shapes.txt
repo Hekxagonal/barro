@@ -1,0 +1,13 @@
+# The shapes that came after 0.2.0: a coiled sweep, a lock, a line laid on a shape, copies and a
+# band. Each request has something one of them is for; none names an operation. A series of its
+# own, from 2026-12-29 on: do not compare its grades with the cartoon rounds.
+# long hair on a head: locks that lie on it, copied
+a girl with long wavy hair
+# a coil
+a pig with a curly tail
+# a ring of locks around a face
+a lion with a mane
+# limbs repeated about an axis
+an octopus
+# flat bands, one that loops
+a gift box with a ribbon and a bow

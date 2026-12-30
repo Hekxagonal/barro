@@ -55,6 +55,63 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. A sweep draws a smooth curve through its values that never passes them and keeps its slope up to each end, so a small last value gives a tip that narrows to a point. `radius: 0.2` or `r: 0.2` is one thickness all along. |
 | `spline[...]` | `sweep` | The points the tube passes through, as a smooth curve. |
 | `from`, `dir`, `len` | `sweep` | A straight tube instead of a curve: where it starts, which way it goes and how long it is. |
+| `turns` | `sweep` | Winds the tube around its line instead of laying it on it: how many times it goes around from start to end. From -10 to 10, not zero, and it need not be whole; a negative number winds the other way. Always with `amplitude`. The coil starts above the line, or in front of a line that starts upright. Turns closer than the tube is thick (the length of the line divided by `turns`, under twice the radius) join into one ribbed body, with a warning. |
+| `amplitude` | `sweep` | How far from its line a coiled tube goes. `amplitude: 0.1` is one distance all along; `amplitude[0, 0.1, 0.04]` is a profile spread evenly from start to end, like `radius[...]`: no value below zero and at least one above. A first value of 0 starts the coil on the line. |
+
+| `flat` | `sweep` | With `turns` and `amplitude`: a wave in one plane instead of a coil. The tube swings to one side of its line and to the other, `turns` whole waves from start to end, and begins on the line. |
+| `towards` | `sweep` | With `turns` and `amplitude`: the side a coil starts on, or a wave swings to first. Any direction that is not along the line where it starts; without it, up, or front for a line that starts upright. |
+| `phase` | `sweep` | With `turns` and `amplitude`: degrees added to the turn. A coil starts that far around its line, so coils on one line with `phase` 0, 120 and 240 are a rope; a wave starts that far into its swing, at a crest with 90. |
+
+| `strands` | `lock` | How many strands lie side by side, 2 to 24; 5 when left out. |
+| `width` | `lock` | From the first strand to the last, across the line. One value, or a profile spread evenly from start to end like `radius[...]`: no value below zero and at least one above. A small last value gathers the strands into a tip. It has to be given. |
+| `radius[...]` | `lock` | The thickness of each strand, as for a sweep. Left out, 0.6 of the distance between two strands where the lock is widest, so that neighbours touch and leave a groove. |
+| `twist` | `lock` | Degrees the ribbon turns over about its line from start to end. |
+| `on` | `sweep`, `lock` | A shape the line lies on: wherever the centre of the tube, or of a strand, would be inside it or nearer than `lift`, it is moved out to that distance, the way the shape's field grows. Where the line is clear of the shape it stays as given. The shape is what its name stands for on that line of the script. |
+| `lift` | `sweep`, `lock` | How far the centre of the tube stays out of the shape of `on`, zero or more. Left out, half the radius there, so the tube is half sunk and joins the shape. It needs `on`. |
+
+`lock` takes its line as a `sweep` does, and `turns`, `amplitude`, `flat`, `towards` and `phase` with the same meaning, for the whole lock: a flat wave is a ribbon in the plane of the wave, a coil is a ringlet with its strands along the line it goes around, and with no `turns` the strands lie towards `towards`. It is one part, anchored along its middle.
+
+A coiled sweep, for a curly tail, a spring or a spiral horn. Its `.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around:
+
+```barro
+body = ellipsoid(at: (0, 0.5, 0), size[0.4, 0.38, 0.55])
+tail = sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])
+pig  = blend(body, tail, k: 0.04)
+```
+
+| `copies` | `sweep`, `lock` | Repeats the line about an axis, as one part: how many there are, the line as written included, a whole number from 2 to 64. A lock has at most 384 strands in all its copies. It needs `around`. |
+| `around` | `sweep`, `lock` | With `copies`: a point of the axis the copies turn about. |
+| `axis` | `sweep`, `lock` | With `copies`: the direction of that axis; `up` when left out. |
+| `spread` | `sweep`, `lock` | With `copies`: degrees from the first copy to the last, up to 360 and not zero. 360, or left out, is all the way round, the first copy on the line as written; less is a fan with the line as written in its middle. |
+| `vary` | `sweep`, `lock` | With `copies`: how much each copy differs from the others, 0 to 1; 0 when left out. It moves a copy within its place in the fan (up to 0.4 of a step at 1), leans it (up to 0.12 of its length each way), shortens it (up to 35%), scales its radius and width (25%), the amplitude (40%) and the turns (30%), and shifts the phase (up to half a turn). `on` is applied to each copy after that. |
+| `seed` | `sweep`, `lock` | With `copies`: a whole number from 0 to 65535 that picks the draw of `vary`; the same seed gives the same copies. 0 when left out. |
+
+| `width` | `sweep` | Makes the sweep a band, one flat body with round edges: its width from edge to edge, one value or a profile, and `radius` is then half its thickness. No wider than the thickness, it is the tube. It lies with its width towards `towards`, and takes the coil, `on` and `copies` as a lock does. Its face is straight across, and in three lanes that bend around the shape when it lies on one. All the copies of a band are at most 24000 triangles. |
+| `twist` | `sweep` | With `width`: degrees the band turns over about its line from start to end. |
+
+A lock, for hair, a ribbon or a tassel:
+
+```barro
+target display
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+wavy = lock(spline[head.surface(0.2, 0.8, 0.7), head.surface(0.7, 0.5, 0.8) + front * 0.05, (0.85, -0.3, 0.6), (0.8, -1, 0.55)], strands: 6, width[0.1, 0.11, 0.07, 0.02], radius[0.014, 0.014, 0.01, 0.004], turns: 3, amplitude[0, 0.05, 0.08, 0.05], flat, towards: right)
+hair = blend(head, wavy, k: 0)
+```
+
+A band, for a ribbon, a strap or a leaf:
+
+```barro
+leaf = sweep(spline[(0, 0, 0), (0.1, 0.5, 0), (0.4, 0.9, 0)], radius[0.03, 0.02, 0.01], width[0.08, 0.3, 0.02], towards: front)
+```
+
+Copies of one lock for a head of hair: `towards`, `on` and the wave turn with each copy.
+
+```barro
+target display
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+locks = lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], width[0.14, 0.16, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: right, on: head, copies: 18, around: head.center, spread: 250, vary: 0.5, seed: 3)
+hair = blend(head, locks, k: 0)
+```
 
 ## Junctions
 
@@ -146,7 +203,7 @@ Anchors of a limb (`.end`, `.axis(t)`) inside the region move with it. Each `gra
 
 ## Brushes
 
-They move the surface of one shape in one place. A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
+They move the surface of one shape in one place. `flatten` is a dab only; any other brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[...]`).
 
 ```barro
 head   = ellipsoid(at: (0, 2, 0), size[0.5, 0.6, 0.5])

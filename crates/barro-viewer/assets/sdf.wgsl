@@ -118,6 +118,46 @@ fn cone(p: vec3f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
   return x * c.z + y * c.y - b.w;
 }
 
+// A point to a straight edge: the square of the distance to its nearest
+// point, and the radius there.
+fn edge(p: vec3f, a: vec4f, b: vec4f) -> vec2f {
+  let along = b.xyz - a.xyz;
+  let len2 = dot(along, along);
+  var t = 0.0;
+  if (len2 > 1e-12) {
+    t = clamp(dot(p - a.xyz, along) / len2, 0.0, 1.0);
+  }
+  let off = p - (a.xyz + along * t);
+  return vec2f(dot(off, off), a.w + (b.w - a.w) * t);
+}
+
+// A triangle with a radius at each corner, a piece of a shell: how far the
+// point is from the nearest point of it, less the radius there.
+fn tri(p: vec3f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
+  let ab = b.xyz - a.xyz;
+  let ac = c.xyz - a.xyz;
+  let ap = p - a.xyz;
+  let n = cross(ab, ac);
+  let n2 = dot(n, n);
+  if (n2 > 1e-14) {
+    let wc = dot(cross(ab, ap), n) / n2;
+    let wb = dot(cross(ap, ac), n) / n2;
+    if (wb >= 0.0 && wc >= 0.0 && wb + wc <= 1.0) {
+      return abs(dot(ap, n)) / sqrt(n2) - (a.w + (b.w - a.w) * wb + (c.w - a.w) * wc);
+    }
+  }
+  var near = edge(p, a, b);
+  let bc = edge(p, b, c);
+  if (bc.x < near.x) {
+    near = bc;
+  }
+  let ca = edge(p, c, a);
+  if (ca.x < near.x) {
+    near = ca;
+  }
+  return sqrt(near.x) - near.y;
+}
+
 fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
   var h = (bitcast<u32>(x) * 0x8da6b343u) ^ (bitcast<u32>(y) * 0xd8163841u)
     ^ (bitcast<u32>(z) * 0xcb1ab31fu) ^ (seed * 0x9e3779b9u);
@@ -254,8 +294,53 @@ fn map(start: vec3f, band: f32) -> vec4f {
         if (d <= far) {
           d = 3.4e38;
           let first = i32(h.z);
-          for (var j = first; j < first + i32(h.w); j++) {
-            d = min(d, cone(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+          let last = first + i32(h.w);
+          // A group of 8 cones whose box is farther than the nearest
+          // so far cannot be the nearest; farther than matters, its box
+          // will do.
+          var box = 3 * i32(c.x);
+          for (var g = first; g < last; g += 8) {
+            let out = length(max(max(records[box].xyz - p, p - records[box + 1].xyz), vec3f(0.0)));
+            box += 3;
+            if (out > 0.0 && out >= d) {
+              continue;
+            }
+            if (out > far) {
+              d = min(d, out);
+              continue;
+            }
+            for (var j = g; j < min(g + 8, last); j++) {
+              d = min(d, cone(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+            }
+          }
+        }
+        stack[top] = vec4f(part_color(h.y), d);
+        top++;
+      }
+      case 19 {
+        // A shell: as a sweep, with triangles for cones.
+        var d = length(max(max(a.xyz - p, p - b.xyz), vec3f(0.0)));
+        if (d <= far) {
+          d = 3.4e38;
+          let first = i32(h.z);
+          let last = first + i32(h.w);
+          // A group of 8 triangles whose box is farther than the nearest
+          // so far cannot be the nearest; farther than matters, its box
+          // will do.
+          var box = 3 * i32(c.x);
+          for (var g = first; g < last; g += 8) {
+            let out = length(max(max(records[box].xyz - p, p - records[box + 1].xyz), vec3f(0.0)));
+            box += 3;
+            if (out > 0.0 && out >= d) {
+              continue;
+            }
+            if (out > far) {
+              d = min(d, out);
+              continue;
+            }
+            for (var j = g; j < min(g + 8, last); j++) {
+              d = min(d, tri(p, records[3 * j], records[3 * j + 1], records[3 * j + 2]));
+            }
           }
         }
         stack[top] = vec4f(part_color(h.y), d);

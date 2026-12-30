@@ -1368,3 +1368,296 @@ fn a_brush_and_a_relief_stay_within_their_mask() {
         }
     }
 }
+
+#[test]
+fn the_extent_is_the_box_of_the_surface_whatever_its_thickness() {
+    let close = |extent: barro_sdf::Aabb, min: Vec3, max: Vec3| {
+        let off = (extent.min - min)
+            .abs()
+            .max_element()
+            .max((extent.max - max).abs().max_element());
+        assert!(off < 2e-5, "{extent:?} is {off} from {min} to {max}");
+    };
+    let ball = Node::sphere(Vec3::new(0.3, -0.2, 1.0), 0.8, 0);
+    close(
+        Program::compile(&ball).extent().unwrap(),
+        Vec3::new(-0.5, -1.0, 0.2),
+        Vec3::new(1.1, 0.6, 1.8),
+    );
+    // Cut flat under the centre: the bottom is the cut.
+    let sitting = Node::flat_base(Node::sphere(Vec3::ZERO, 1.0, 0), -0.6);
+    close(
+        Program::compile(&sitting).extent().unwrap(),
+        Vec3::new(-1.0, -0.6, -1.0),
+        Vec3::ONE,
+    );
+    // A strand whose tip no grid would catch.
+    let strand = Node::sweep(
+        vec![
+            (Vec3::new(0.1, 1.6, 0.0), 0.003),
+            (Vec3::new(0.1, 1.4, 0.0), 0.0004),
+        ],
+        0,
+    );
+    close(
+        Program::compile(&strand).extent().unwrap(),
+        Vec3::new(0.097, 1.3996, -0.003),
+        Vec3::new(0.103, 1.603, 0.003),
+    );
+    // The same strand standing out of a ball much larger than it.
+    let spiked = Node::blend(
+        Node::sphere(Vec3::new(0.0, 1.0, 0.0), 0.45, 0),
+        strand,
+        0.002,
+    );
+    let extent = Program::compile(&spiked).extent().unwrap();
+    assert!((extent.max.y - 1.603).abs() < 2e-5, "{extent:?}");
+    assert!((extent.min.y - 0.55).abs() < 2e-5, "{extent:?}");
+}
+
+#[test]
+fn strands_are_the_union_of_their_chains() {
+    // Chains that wander, cross and lie far apart, with thick and thin
+    // places: every group of cones has its own box, and skipping one must
+    // never change the distance, outside or inside.
+    let mut seed = 7u32;
+    let mut next = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    let chains: Vec<Vec<(Vec3, f32)>> = (0..9)
+        .map(|_| {
+            let mut at = Vec3::new(next() * 4.0 - 2.0, next() * 4.0 - 2.0, next() * 4.0 - 2.0);
+            (0..37)
+                .map(|_| {
+                    at += Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5) * 0.3;
+                    (at, 0.02 + 0.4 * next() * next())
+                })
+                .collect()
+        })
+        .collect();
+    let lock = Program::compile(&Node::strands(chains.clone(), 0));
+    let each: Vec<Program> = chains
+        .iter()
+        .map(|chain| Program::compile(&Node::sweep(chain.clone(), 0)))
+        .collect();
+    let mut inside = 0;
+    for _ in 0..4000 {
+        let p = Vec3A::new(next() * 6.0 - 3.0, next() * 6.0 - 3.0, next() * 6.0 - 3.0);
+        let union = each.iter().fold(f32::MAX, |d, one| d.min(one.eval(p)));
+        assert_eq!(lock.eval(p), union, "at {p}");
+        inside += usize::from(union < 0.0);
+    }
+    assert!(inside > 20, "the points tried reach inside: {inside}");
+    // No cone joins the end of a chain to the start of the next.
+    let apart = vec![
+        vec![(Vec3::ZERO, 0.1), (Vec3::X, 0.1)],
+        vec![
+            (Vec3::new(0.0, 5.0, 0.0), 0.1),
+            (Vec3::new(1.0, 5.0, 0.0), 0.1),
+        ],
+    ];
+    let two = Program::compile(&Node::strands(apart, 0));
+    assert!((two.eval(Vec3A::new(0.5, 2.5, 0.0)) - 2.4).abs() < 1e-5);
+    // And the mirror of strands is strands.
+    let Node::Sweep { strands, .. } = Node::strands(chains, 0).mirrored_x() else {
+        panic!("a sweep");
+    };
+    assert_eq!(strands.len(), 8);
+}
+
+#[test]
+fn a_shell_is_triangles_with_a_thickness() {
+    // One flat triangle, 0.1 thick each way: over its face the distance is
+    // the height less the radius, beside an edge and off a corner it is
+    // round.
+    let flat = [
+        (Vec3::ZERO, 0.1),
+        (Vec3::new(2.0, 0.0, 0.0), 0.1),
+        (Vec3::new(0.0, 0.0, 2.0), 0.1),
+    ];
+    let one = Program::compile(&Node::shell(vec![flat], 0));
+    let at = |x: f32, y: f32, z: f32| one.eval(Vec3A::new(x, y, z));
+    assert!((at(0.5, 0.7, 0.5) - 0.6).abs() < 1e-6);
+    assert!((at(0.5, -0.03, 0.5) + 0.07).abs() < 1e-6);
+    assert!((at(0.5, 0.3, -0.4) - 0.4).abs() < 1e-6);
+    assert!((at(-0.3, 0.0, -0.4) - 0.4).abs() < 1e-6);
+    assert!((at(1.5, 0.0, 1.5) - (0.5f32.sqrt() - 0.1)).abs() < 1e-6);
+    // A triangle with no area is the tube along it, thick at one end.
+    let line = [
+        (Vec3::ZERO, 0.3),
+        (Vec3::new(1.0, 0.0, 0.0), 0.2),
+        (Vec3::new(2.0, 0.0, 0.0), 0.1),
+    ];
+    let tube = Program::compile(&Node::shell(vec![line], 0));
+    assert!((tube.eval(Vec3A::new(1.0, 0.5, 0.0)) - 0.3).abs() < 1e-6);
+    assert!((tube.eval(Vec3A::new(-1.0, 0.0, 0.0)) - 0.7).abs() < 1e-6);
+
+    let mut seed = 11u32;
+    let mut next = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    // Strips that wander, as a band does, thick and thin: the field is the
+    // distance to the nearest point of the nearest triangle less the radius
+    // there, the boxes of the groups never change it, and far away the
+    // cheaper field keeps its sign and is never farther.
+    let mut triangles = Vec::new();
+    for _ in 0..6 {
+        let mut at = Vec3::new(next() * 4.0 - 2.0, next() * 4.0 - 2.0, next() * 4.0 - 2.0);
+        let side = Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5) * 0.6;
+        let mut row = [
+            (at - side, 0.05 + 0.1 * next()),
+            (at + side, 0.05 + 0.1 * next()),
+        ];
+        for _ in 0..30 {
+            at += Vec3::new(next() - 0.5, next() - 0.5, next() - 0.5) * 0.3;
+            let after = [
+                (at - side, 0.03 + 0.12 * next()),
+                (at + side, 0.03 + 0.12 * next()),
+            ];
+            triangles.push([row[0], row[1], after[1]]);
+            triangles.push([row[0], after[1], after[0]]);
+            row = after;
+        }
+    }
+    let shell = Program::compile(&Node::shell(triangles.clone(), 3));
+    let each: Vec<Program> = triangles
+        .iter()
+        .map(|t| Program::compile(&Node::shell(vec![*t], 3)))
+        .collect();
+    let mut inside = 0;
+    for _ in 0..3000 {
+        let p = Vec3A::new(next() * 6.0 - 3.0, next() * 6.0 - 3.0, next() * 6.0 - 3.0);
+        let union = each.iter().fold(f32::MAX, |d, one| d.min(one.eval(p)));
+        let exact = shell.eval(p);
+        assert_eq!(exact, union, "at {p}");
+        inside += usize::from(union < 0.0);
+        for band in [0.05, 0.4] {
+            let near = shell.eval_near(p, band);
+            if exact.abs() < band {
+                assert_eq!(near, exact, "at {p}");
+            } else {
+                assert!(
+                    near * exact > 0.0 && near.abs() <= exact.abs(),
+                    "at {p}: {near} {exact}"
+                );
+            }
+        }
+    }
+    assert!(inside > 20, "the points tried reach inside: {inside}");
+    // By hand, for some triangles: the nearest of many points of the face.
+    for t in triangles.iter().step_by(37) {
+        let one = Program::compile(&Node::shell(vec![*t], 0));
+        for _ in 0..20 {
+            let p = Vec3::new(next() * 6.0 - 3.0, next() * 6.0 - 3.0, next() * 6.0 - 3.0);
+            let mut best = (f32::MAX, 0.0);
+            for i in 0..=60 {
+                for j in 0..=60 - i {
+                    let (u, v) = (i as f32 / 60.0, j as f32 / 60.0);
+                    let q = t[0].0 + (t[1].0 - t[0].0) * u + (t[2].0 - t[0].0) * v;
+                    let r = t[0].1 + (t[1].1 - t[0].1) * u + (t[2].1 - t[0].1) * v;
+                    let d = (p - q).length();
+                    if d < best.0 {
+                        best = (d, r);
+                    }
+                }
+            }
+            let got = one.eval(Vec3A::from(p));
+            assert!((got - (best.0 - best.1)).abs() < 0.02, "{got} {best:?}");
+        }
+    }
+    // Its radius changes from corner to corner, so a step is a little
+    // shorter than the field says, and such a step never goes inside.
+    let scale = shell.step_scale();
+    assert!(scale < 1.0 && scale > 0.3, "{scale}");
+    let mut steps = 0;
+    for _ in 0..4000 {
+        let p = Vec3A::new(next() * 6.0 - 3.0, next() * 6.0 - 3.0, next() * 6.0 - 3.0);
+        let safe = shell.eval(p) * scale;
+        if safe <= 0.0 {
+            continue;
+        }
+        let way = Vec3A::new(next() - 0.5, next() - 0.5, next() - 0.5).normalize_or_zero();
+        assert!(
+            shell.eval(p + way * safe) > -1e-5,
+            "a step of {safe} from {p} went inside"
+        );
+        steps += 1;
+    }
+    assert!(steps > 3000);
+
+    // In the numbers of the program its triangles come last, after the
+    // cones, and its mirror is a shell.
+    let both = Node::blend(
+        Node::sweep(vec![(Vec3::ZERO, 0.1), (Vec3::Y, 0.1), (Vec3::X, 0.1)], 0),
+        Node::shell(vec![flat, line], 1),
+        0.0,
+    );
+    let code = Program::compile(&both).bytecode();
+    let op = code
+        .ops
+        .chunks(16)
+        .find(|op| op[0] == 19.0)
+        .expect("a shell");
+    assert_eq!((op[1], op[2], op[3]), (1.0, 2.0, 2.0));
+    // Two cones, two triangles, and a box for the cones and one for the triangles.
+    assert_eq!(code.cones.len(), 12 * 6);
+    assert_eq!(
+        (
+            op[12],
+            code.ops.chunks(16).find(|op| op[0] == 4.0).unwrap()[12]
+        ),
+        (5.0, 4.0)
+    );
+    assert_eq!(&code.cones[24..28], &[0.0, 0.0, 0.0, 0.1]);
+    assert_eq!(&code.cones[44..48], &[2.0, 0.0, 0.0, 0.1]);
+    let Node::Shell { triangles, .. } = Node::shell(vec![flat], 0).mirrored_x() else {
+        panic!("a shell");
+    };
+    assert_eq!(triangles[0][1].0, Vec3::new(-2.0, 0.0, 0.0));
+}
+
+#[test]
+fn the_bytecode_gives_a_box_for_every_group_of_cones_and_triangles() {
+    // Twenty cones and three triangles: three boxes and one, last in the list.
+    let line: Vec<(Vec3, f32)> = (0..=20)
+        .map(|i| (Vec3::new(i as f32 * 0.1, 0.0, 0.0), 0.05))
+        .collect();
+    let corner = |x: f32, z: f32| (Vec3::new(x, 1.0, z), 0.02);
+    let face: Vec<[(Vec3, f32); 3]> = (0..3)
+        .map(|i| {
+            let x = i as f32;
+            [corner(x, 0.0), corner(x + 1.0, 0.0), corner(x, 1.0)]
+        })
+        .collect();
+    let scene = Node::blend(Node::sweep(line, 0), Node::shell(face, 1), 0.0);
+    let code = Program::compile(&scene).bytecode();
+    assert_eq!(code.cones.len(), (20 + 3 + 3 + 1) * 12);
+    let record = |i: usize| &code.cones[12 * i..12 * i + 12];
+    for op in code
+        .ops
+        .chunks(16)
+        .filter(|op| op[0] == 4.0 || op[0] == 19.0)
+    {
+        let (first, count, boxes) = (op[2] as usize, op[3] as usize, op[12] as usize);
+        assert_eq!(boxes, if op[0] == 4.0 { 23 } else { 26 });
+        let groups = count.div_ceil(8);
+        assert!((boxes + groups) * 12 <= code.cones.len());
+        // The boxes are inside the box of the whole, and together reach it.
+        let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for g in boxes..boxes + groups {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(record(g)[axis]);
+                max[axis] = max[axis].max(record(g)[4 + axis]);
+            }
+        }
+        assert_eq!(min, op[4..7]);
+        assert_eq!(max, op[8..11]);
+        // The first box holds the start of the first cone or triangle.
+        let start = record(first);
+        let (min, max) = (&record(boxes)[..3], &record(boxes)[4..7]);
+        assert!(start.iter().zip(min).all(|(s, min)| min <= s));
+        assert!(start.iter().zip(max).all(|(s, max)| s <= max));
+    }
+}

@@ -7,11 +7,11 @@
 
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use barro_sdf::Program;
 
-use crate::{extract_shifted, Mesh, MeshOptions};
+use crate::{extract_shifted, Mesh, MeshOptions, MAX_RESOLUTION};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -57,6 +57,11 @@ pub struct ExportOptions {
     pub height_mm: f32,
     /// Grid cells along the longest side of the model.
     pub resolution: u32,
+    /// Side of a grid cell in millimetres, instead of `resolution`: the same
+    /// detail for a piece of any size. The grid never has more than
+    /// [`MAX_RESOLUTION`] cells along a side: a cell too small for the piece
+    /// is refused.
+    pub cell_mm: Option<f32>,
     /// Most triangles the file may have. A mesh with more is thinned where
     /// the surface is flat; `None` keeps every triangle of the grid.
     pub max_triangles: Option<usize>,
@@ -75,13 +80,43 @@ pub struct Report {
     pub open_edges: usize,
     /// Edges where the closed surface touches itself. Slicers usually cope.
     pub pinched_edges: usize,
-    /// Width (X), depth (Z of the model) and height (Y of the model), in millimetres.
+    /// Solid pieces in the file. More than one is parts that do not touch,
+    /// or a part thinner than a cell of the grid, which the grid breaks up.
+    pub pieces: usize,
+    /// Width (X), depth (Z of the model) and height (Y of the model) of the
+    /// mesh, in millimetres. The height is the one asked for, less what the
+    /// grid lost of a tip thinner than its cells.
     pub size_mm: [f32; 3],
+    /// Millimetres per model unit: the height asked for over the true height
+    /// of the surface. It does not change with the resolution.
+    pub mm_per_unit: f32,
     pub bytes: u64,
 }
 
-/// Meshes `program` at full resolution and writes it to `path`.
-pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Result<Report> {
+impl Report {
+    /// What to tell whoever asked for the file when it is not one solid: a
+    /// closed mesh in loose pieces is not what "watertight" promises.
+    pub fn loose(&self) -> Option<String> {
+        (self.pieces > 1).then(|| {
+            format!(
+                "in {} separate pieces: parts that do not touch, or one thinner than a cell of the grid, which a smaller cell keeps whole",
+                self.pieces
+            )
+        })
+    }
+}
+
+/// A mesh ready to write, and how clean it is.
+struct Built {
+    mesh: Mesh,
+    thinned_from: Option<usize>,
+    open_edges: usize,
+    pinched_edges: usize,
+}
+
+/// Meshes `program` with sharp vertices at `resolution` cells, and thins the
+/// mesh to `max_triangles` when it has more.
+fn build(program: &Program, resolution: u32, max_triangles: Option<usize>) -> Built {
     // A pinched edge depends on where the grid falls on the model: other
     // placements are tried, and the cleanest mesh is kept.
     const SHIFTS: [[f32; 3]; 8] = [
@@ -95,7 +130,7 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
         [0.89, 0.41, 0.67],
     ];
     let mesh_options = MeshOptions {
-        resolution: options.resolution,
+        resolution,
         sharp: true,
     };
     let mut best: Option<(Mesh, (usize, usize))> = None;
@@ -112,10 +147,10 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
     let (mut mesh, (mut open_edges, mut pinched_edges)) =
         best.expect("at least one placement was tried");
     let mut thinned_from = None;
-    if let Some(budget) = options.max_triangles.filter(|b| *b < mesh.triangle_count()) {
+    if let Some(budget) = max_triangles.filter(|b| *b < mesh.triangle_count()) {
         let mut thin = crate::decimate(&mesh, budget);
         // Back onto the surface, by less than the cell the vertices came from.
-        let cell = program.bounds().size().max_element() / options.resolution.max(1) as f32;
+        let cell = program.bounds().size().max_element() / resolution.max(1) as f32;
         thin.refit(program, cell);
         let defects = thin.edge_defects();
         // Thinning must not cost a clean mesh.
@@ -124,30 +159,194 @@ pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Res
             (mesh, (open_edges, pinched_edges)) = (thin, defects);
         }
     }
-    let (bytes, size_mm) = encode(&mesh, options.format, options.height_mm)?;
-    std::fs::write(path, &bytes)?;
-    Ok(Report {
-        triangles: mesh.triangle_count(),
+    Built {
+        mesh,
         thinned_from,
-        vertices: mesh.positions.len(),
-        watertight: open_edges == 0 && pinched_edges == 0,
         open_edges,
         pinched_edges,
-        size_mm,
-        bytes: bytes.len() as u64,
-    })
+    }
 }
 
-/// Encodes `mesh` scaled so that it is `height_mm` tall. Returns the file and
-/// the size of the piece in millimetres (width, depth, height).
-pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
-    let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidInput, message.to_string());
-    if mesh.is_empty() {
-        return Err(invalid("the model has no surface to export"));
+impl Built {
+    fn report(&self, mm_per_unit: f32, bytes: u64) -> Report {
+        let (min, max) = corners(&self.mesh);
+        Report {
+            triangles: self.mesh.triangle_count(),
+            thinned_from: self.thinned_from,
+            vertices: self.mesh.positions.len(),
+            watertight: self.open_edges == 0 && self.pinched_edges == 0,
+            open_edges: self.open_edges,
+            pinched_edges: self.pinched_edges,
+            pieces: self.mesh.solids(),
+            size_mm: [
+                (max[0] - min[0]) * mm_per_unit,
+                (max[2] - min[2]) * mm_per_unit,
+                (max[1] - min[1]) * mm_per_unit,
+            ],
+            mm_per_unit,
+            bytes,
+        }
     }
+}
+
+/// The scale that makes `whole` `height_mm` tall, in millimetres per unit,
+/// and the height its lowest point is at. Both come from the surface, not
+/// from a mesh: a grid that loses a thin tip makes a shorter mesh, and must
+/// not make a larger piece.
+fn scale(whole: &Program, height_mm: f32) -> io::Result<(f32, f32)> {
     if !(height_mm.is_finite() && height_mm > 0.0) {
         return Err(invalid("the height must be greater than zero"));
     }
+    let extent = whole
+        .extent()
+        .filter(|extent| extent.size().y > 0.0)
+        .ok_or_else(|| invalid("the model has no surface to export"))?;
+    Ok((height_mm / extent.size().y, extent.min.y))
+}
+
+/// Grid cells along the longest side of `program`: the ones asked for, or as
+/// many as cells of `cell_mm` it takes. `what` names the piece in the error.
+fn cells(
+    program: &Program,
+    options: &ExportOptions,
+    mm_per_unit: f32,
+    what: &str,
+) -> io::Result<u32> {
+    let Some(cell_mm) = options.cell_mm else {
+        return Ok(options.resolution);
+    };
+    if !(cell_mm.is_finite() && cell_mm > 0.0) {
+        return Err(invalid("the cell must be greater than zero"));
+    }
+    let longest_mm = program.bounds().size().max_element() * mm_per_unit;
+    let cells = (longest_mm / cell_mm).ceil();
+    if cells > MAX_RESOLUTION as f32 {
+        return Err(invalid(&format!(
+            "a cell of {cell_mm} mm asks for {cells} cells along the longest side of {what}, and the most is {MAX_RESOLUTION}: use a cell of at least {:.3} mm",
+            longest_mm / MAX_RESOLUTION as f32 + 0.0005
+        )));
+    }
+    // A piece of a few cells is still meshed with enough of them to close.
+    Ok((cells as u32).max(8))
+}
+
+/// Meshes `program` at full resolution and writes it to `path`, scaled to
+/// `height_mm` tall.
+pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Result<Report> {
+    let (mm_per_unit, _) = scale(program, options.height_mm)?;
+    let resolution = cells(program, &options, mm_per_unit, "the model")?;
+    let built = build(program, resolution, options.max_triangles);
+    let (bytes, _) = encode_scaled(&built.mesh, options.format, mm_per_unit)?;
+    std::fs::write(path, &bytes)?;
+    Ok(built.report(mm_per_unit, bytes.len() as u64))
+}
+
+/// A part to write on its own.
+pub struct Piece<'a> {
+    pub name: &'a str,
+    pub program: &'a Program,
+}
+
+/// What [`export_in_place`] wrote.
+#[derive(Clone, Debug)]
+pub struct InPlace {
+    /// Millimetres per model unit, the same for every part.
+    pub mm_per_unit: f32,
+    /// The files, in the order of the parts: one for all of them, or one
+    /// for each part in a format that holds a single mesh.
+    pub files: Vec<PathBuf>,
+    /// Each part by name; `bytes` is the size of the file it is in.
+    pub parts: Vec<(String, Report)>,
+}
+
+/// Meshes each of `pieces` on a grid of its own and writes them where they
+/// are in `whole`, all at the scale that makes `whole` `height_mm` tall: put
+/// together again they are the model.
+///
+/// GLB, OBJ and 3MF hold one object for each part, under its name, in the
+/// file `path`. STL holds a single mesh: each part goes to a file of its own,
+/// `path` with the name of the part added, unless there is only one part.
+/// In the formats with Z up the lowest point of `whole` is on `z = 0`, so a
+/// part that does not touch the bed in the model does not touch it here.
+///
+/// `resolution` counts cells along the longest side of each part, and
+/// `max_triangles` is for each part.
+pub fn export_in_place(
+    pieces: &[Piece],
+    whole: &Program,
+    path: &Path,
+    options: ExportOptions,
+) -> io::Result<InPlace> {
+    if pieces.is_empty() {
+        return Err(invalid("there is no part to export"));
+    }
+    let (mm_per_unit, floor) = scale(whole, options.height_mm)?;
+    let mut built = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        let what = format!("`{}`", piece.name);
+        let resolution = cells(piece.program, &options, mm_per_unit, &what)?;
+        let part = build(piece.program, resolution, options.max_triangles);
+        if part.mesh.is_empty() {
+            return Err(invalid(&format!("{what} has no surface to export")));
+        }
+        built.push(part);
+    }
+    let objects: Vec<Object> = pieces
+        .iter()
+        .zip(&built)
+        .map(|(piece, part)| Object {
+            name: piece.name,
+            positions: placed(&part.mesh, options.format, mm_per_unit, floor),
+            mesh: &part.mesh,
+        })
+        .collect();
+
+    let mut files = Vec::new();
+    let mut sizes = Vec::new();
+    if options.format == Format::Stl && objects.len() > 1 {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        for object in &objects {
+            let safe: String = object
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_alphanumeric() || c == '-' || c == '_' {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let file = path.with_file_name(format!("{stem}-{safe}.stl"));
+            let bytes = write(options.format, std::slice::from_ref(object))?;
+            std::fs::write(&file, &bytes)?;
+            files.push(file);
+            sizes.push(bytes.len() as u64);
+        }
+    } else {
+        let bytes = write(options.format, &objects)?;
+        std::fs::write(path, &bytes)?;
+        files.push(path.to_path_buf());
+        sizes = vec![bytes.len() as u64; objects.len()];
+    }
+    Ok(InPlace {
+        mm_per_unit,
+        files,
+        parts: pieces
+            .iter()
+            .zip(&built)
+            .zip(sizes)
+            .map(|((piece, part), bytes)| (piece.name.to_string(), part.report(mm_per_unit, bytes)))
+            .collect(),
+    })
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.to_string())
+}
+
+/// The lowest and the highest corner of the box of `mesh`.
+fn corners(mesh: &Mesh) -> ([f32; 3], [f32; 3]) {
     let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in &mesh.positions {
         for i in 0..3 {
@@ -155,38 +354,109 @@ pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8
             max[i] = max[i].max(p[i]);
         }
     }
+    (min, max)
+}
+
+/// The scale, in millimetres per unit, that makes `mesh` itself `height_mm`
+/// tall.
+fn scale_of(mesh: &Mesh, height_mm: f32) -> io::Result<f32> {
+    if mesh.is_empty() {
+        return Err(invalid("the model has no surface to export"));
+    }
+    if !(height_mm.is_finite() && height_mm > 0.0) {
+        return Err(invalid("the height must be greater than zero"));
+    }
+    let (min, max) = corners(mesh);
     let height = max[1] - min[1];
     if height <= 0.0 {
         return Err(invalid("the model has no height"));
     }
-    let scale = height_mm / height;
+    Ok(height_mm / height)
+}
+
+/// Encodes `mesh` scaled so that it is `height_mm` tall. Returns the file and
+/// the size of the piece in millimetres (width, depth, height).
+pub fn encode(mesh: &Mesh, format: Format, height_mm: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
+    encode_scaled(mesh, format, scale_of(mesh, height_mm)?)
+}
+
+/// Encodes `mesh` at `scale` millimetres per unit, sitting on the bed in the
+/// formats with Z up. Returns the file and the size of the mesh in
+/// millimetres (width, depth, height).
+pub fn encode_scaled(mesh: &Mesh, format: Format, scale: f32) -> io::Result<(Vec<u8>, [f32; 3])> {
+    if mesh.is_empty() {
+        return Err(invalid("the model has no surface to export"));
+    }
+    if !(scale.is_finite() && scale > 0.0) {
+        return Err(invalid("the height must be greater than zero"));
+    }
+    let (min, max) = corners(mesh);
     let size_mm = [
         (max[0] - min[0]) * scale,
         (max[2] - min[2]) * scale,
-        height_mm,
+        (max[1] - min[1]) * scale,
     ];
+    let object = Object {
+        name: "model",
+        positions: placed(mesh, format, scale, min[1]),
+        mesh,
+    };
+    Ok((write(format, &[object])?, size_mm))
+}
 
+/// A mesh as it goes into a file.
+struct Object<'a> {
+    name: &'a str,
+    /// In millimetres, in the axes of the format.
+    positions: Vec<[f32; 3]>,
+    mesh: &'a Mesh,
+}
+
+/// The vertices of `mesh` in millimetres, in the axes of `format`. In the
+/// formats with Z up, the height `floor` of the model is the bed.
+fn placed(mesh: &Mesh, format: Format, scale: f32, floor: f32) -> Vec<[f32; 3]> {
     // Y up to Z up is a quarter turn around X: the front of the model (+Z)
     // ends up facing -Y, the front of the print bed.
-    let positions: Vec<[f32; 3]> = mesh
-        .positions
+    mesh.positions
         .iter()
         .map(|p| {
             if format.z_up() {
-                [p[0] * scale, -p[2] * scale, (p[1] - min[1]) * scale]
+                [p[0] * scale, -p[2] * scale, (p[1] - floor) * scale]
             } else {
                 [p[0] * scale, p[1] * scale, p[2] * scale]
             }
         })
-        .collect();
+        .collect()
+}
 
-    let bytes = match format {
-        Format::Stl => stl(&positions, &mesh.indices),
-        Format::ThreeMf => three_mf(&positions, &mesh.indices)?,
-        Format::Obj => obj(&positions, &mesh.normals, &mesh.indices),
-        Format::Glb => glb(&positions, &mesh.normals, &mesh.indices),
-    };
-    Ok((bytes, size_mm))
+fn write(format: Format, objects: &[Object]) -> io::Result<Vec<u8>> {
+    Ok(match format {
+        Format::Stl => {
+            // One mesh is all an STL holds: several are written as one.
+            let mut positions = Vec::new();
+            let mut indices = Vec::new();
+            for object in objects {
+                let base = positions.len() as u32;
+                positions.extend_from_slice(&object.positions);
+                indices.extend(object.mesh.indices.iter().map(|i| i + base));
+            }
+            stl(&positions, &indices)
+        }
+        Format::ThreeMf => three_mf(objects)?,
+        Format::Obj => obj(objects),
+        Format::Glb => glb(objects),
+    })
+}
+
+/// `text` as the inside of a JSON string or of an XML attribute.
+fn escaped(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .map(|c| match c {
+            '"' | '\\' | '<' | '>' | '&' | '\'' => '_',
+            c => c,
+        })
+        .collect()
 }
 
 fn stl(positions: &[[f32; 3]], indices: &[u32]) -> Vec<u8> {
@@ -221,63 +491,107 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn obj(positions: &[[f32; 3]], normals: &[[f32; 3]], indices: &[u32]) -> Vec<u8> {
-    let mut out = String::with_capacity(positions.len() * 60 + indices.len() * 12);
-    out.push_str("# Barro, units: millimetres, Y up\no model\n");
-    for p in positions {
-        let _ = writeln!(out, "v {:.4} {:.4} {:.4}", p[0], p[1], p[2]);
-    }
-    for n in normals {
-        let _ = writeln!(out, "vn {:.4} {:.4} {:.4}", n[0], n[1], n[2]);
-    }
-    for t in indices.as_chunks::<3>().0 {
-        let [a, b, c] = t.map(|i| i + 1);
-        let _ = writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}");
+fn obj(objects: &[Object]) -> Vec<u8> {
+    let vertices: usize = objects.iter().map(|o| o.positions.len()).sum();
+    let mut out = String::with_capacity(vertices * 100);
+    out.push_str("# Barro, units: millimetres, Y up\n");
+    let mut base = 1;
+    for object in objects {
+        let _ = writeln!(out, "o {}", escaped(object.name).replace(' ', "_"));
+        for p in &object.positions {
+            let _ = writeln!(out, "v {:.4} {:.4} {:.4}", p[0], p[1], p[2]);
+        }
+        for n in &object.mesh.normals {
+            let _ = writeln!(out, "vn {:.4} {:.4} {:.4}", n[0], n[1], n[2]);
+        }
+        for t in object.mesh.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| i + base);
+            let _ = writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}");
+        }
+        base += object.positions.len() as u32;
     }
     out.into_bytes()
 }
 
-fn glb(positions_mm: &[[f32; 3]], normals: &[[f32; 3]], indices: &[u32]) -> Vec<u8> {
-    let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
-    let mut bin = Vec::with_capacity(positions_mm.len() * 24 + indices.len() * 4);
-    for p in positions_mm {
-        for i in 0..3 {
-            // glTF is in metres.
-            let v = p[i] / 1000.0;
-            min[i] = min[i].min(v);
-            max[i] = max[i].max(v);
-            bin.extend_from_slice(&v.to_le_bytes());
+fn glb(objects: &[Object]) -> Vec<u8> {
+    let mut bin = Vec::new();
+    let (mut nodes, mut meshes) = (Vec::new(), Vec::new());
+    let (mut accessors, mut views) = (Vec::new(), Vec::new());
+    for (i, object) in objects.iter().enumerate() {
+        let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
+        let start = bin.len();
+        for p in &object.positions {
+            for axis in 0..3 {
+                // glTF is in metres.
+                let v = p[axis] / 1000.0;
+                min[axis] = min[axis].min(v);
+                max[axis] = max[axis].max(v);
+                bin.extend_from_slice(&v.to_le_bytes());
+            }
         }
+        for value in object.mesh.normals.iter().flatten() {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        for index in &object.mesh.indices {
+            bin.extend_from_slice(&index.to_le_bytes());
+        }
+        let (vertices, indices) = (object.positions.len(), object.mesh.indices.len());
+        let block = vertices * 12;
+        nodes.push(format!(
+            r#"{{"mesh":{i},"name":"{}"}}"#,
+            escaped(object.name)
+        ));
+        meshes.push(format!(
+            r#"{{"primitives":[{{"attributes":{{"POSITION":{},"NORMAL":{}}},"indices":{},"material":0}}]}}"#,
+            3 * i,
+            3 * i + 1,
+            3 * i + 2
+        ));
+        accessors.push(format!(
+            concat!(
+                r#"{{"bufferView":{},"componentType":5126,"count":{v},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},"#,
+                r#"{{"bufferView":{},"componentType":5126,"count":{v},"type":"VEC3"}},"#,
+                r#"{{"bufferView":{},"componentType":5125,"count":{n},"type":"SCALAR"}}"#
+            ),
+            3 * i,
+            min[0],
+            min[1],
+            min[2],
+            max[0],
+            max[1],
+            max[2],
+            3 * i + 1,
+            3 * i + 2,
+            v = vertices,
+            n = indices,
+        ));
+        views.push(format!(
+            concat!(
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{b},"target":34962}},"#,
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{b},"target":34962}},"#,
+                r#"{{"buffer":0,"byteOffset":{},"byteLength":{},"target":34963}}"#
+            ),
+            start,
+            start + block,
+            start + 2 * block,
+            indices * 4,
+            b = block,
+        ));
     }
-    for value in normals.iter().flatten() {
-        bin.extend_from_slice(&value.to_le_bytes());
-    }
-    for i in indices {
-        bin.extend_from_slice(&i.to_le_bytes());
-    }
-    let vertices = positions_mm.len();
-    let block = vertices * 12;
+    let scene: Vec<String> = (0..objects.len()).map(|i| i.to_string()).collect();
     let mut json = format!(
         concat!(
-            r#"{{"asset":{{"version":"2.0","generator":"Barro"}},"scene":0,"scenes":[{{"nodes":[0]}}],"#,
-            r#""nodes":[{{"mesh":0,"name":"model"}}],"#,
-            r#""meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1}},"indices":2,"material":0}}]}}],"#,
+            r#"{{"asset":{{"version":"2.0","generator":"Barro"}},"scene":0,"scenes":[{{"nodes":[{}]}}],"#,
+            r#""nodes":[{}],"meshes":[{}],"#,
             r#""materials":[{{"pbrMetallicRoughness":{{"baseColorFactor":[0.8,0.66,0.56,1],"metallicFactor":0,"roughnessFactor":0.8}}}}],"#,
-            r#""accessors":[{{"bufferView":0,"componentType":5126,"count":{v},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},"#,
-            r#"{{"bufferView":1,"componentType":5126,"count":{v},"type":"VEC3"}},"#,
-            r#"{{"bufferView":2,"componentType":5125,"count":{i},"type":"SCALAR"}}],"#,
-            r#""bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{b},"target":34962}},"#,
-            r#"{{"buffer":0,"byteOffset":{b},"byteLength":{b},"target":34962}},"#,
-            r#"{{"buffer":0,"byteOffset":{o},"byteLength":{l},"target":34963}}],"#,
-            r#""buffers":[{{"byteLength":{total}}}]}}"#
+            r#""accessors":[{}],"bufferViews":[{}],"buffers":[{{"byteLength":{}}}]}}"#
         ),
-        min[0], min[1], min[2], max[0], max[1], max[2],
-        v = vertices,
-        i = indices.len(),
-        b = block,
-        o = block * 2,
-        l = indices.len() * 4,
-        total = bin.len(),
+        scene.join(","),
+        nodes.join(","),
+        meshes.join(","),
+        accessors.join(","),
+        views.join(","),
+        bin.len(),
     )
     .into_bytes();
     while json.len() % 4 != 0 {
@@ -296,34 +610,45 @@ fn glb(positions_mm: &[[f32; 3]], normals: &[[f32; 3]], indices: &[u32]) -> Vec<
     out
 }
 
-fn three_mf(positions: &[[f32; 3]], indices: &[u32]) -> io::Result<Vec<u8>> {
-    let mut model = String::with_capacity(positions.len() * 48 + indices.len() * 16 + 512);
+fn three_mf(objects: &[Object]) -> io::Result<Vec<u8>> {
+    let vertices: usize = objects.iter().map(|o| o.positions.len()).sum();
+    let mut model = String::with_capacity(vertices * 150 + 512);
     model.push_str(concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
         "<model unit=\"millimeter\" xml:lang=\"en-US\" ",
         "xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\">\n",
         "<metadata name=\"Application\">Barro</metadata>\n",
-        "<resources>\n<object id=\"1\" type=\"model\">\n<mesh>\n<vertices>\n"
+        "<resources>\n"
     ));
-    for p in positions {
+    for (i, object) in objects.iter().enumerate() {
         let _ = writeln!(
             model,
-            "<vertex x=\"{:.4}\" y=\"{:.4}\" z=\"{:.4}\"/>",
-            p[0], p[1], p[2]
+            "<object id=\"{}\" name=\"{}\" type=\"model\">\n<mesh>\n<vertices>",
+            i + 1,
+            escaped(object.name)
         );
+        for p in &object.positions {
+            let _ = writeln!(
+                model,
+                "<vertex x=\"{:.4}\" y=\"{:.4}\" z=\"{:.4}\"/>",
+                p[0], p[1], p[2]
+            );
+        }
+        model.push_str("</vertices>\n<triangles>\n");
+        for t in object.mesh.indices.as_chunks::<3>().0 {
+            let _ = writeln!(
+                model,
+                "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
+                t[0], t[1], t[2]
+            );
+        }
+        model.push_str("</triangles>\n</mesh>\n</object>\n");
     }
-    model.push_str("</vertices>\n<triangles>\n");
-    for t in indices.as_chunks::<3>().0 {
-        let _ = writeln!(
-            model,
-            "<triangle v1=\"{}\" v2=\"{}\" v3=\"{}\"/>",
-            t[0], t[1], t[2]
-        );
+    model.push_str("</resources>\n<build>\n");
+    for i in 0..objects.len() {
+        let _ = writeln!(model, "<item objectid=\"{}\"/>", i + 1);
     }
-    model.push_str(concat!(
-        "</triangles>\n</mesh>\n</object>\n</resources>\n",
-        "<build>\n<item objectid=\"1\"/>\n</build>\n</model>\n"
-    ));
+    model.push_str("</build>\n</model>\n");
 
     const CONTENT_TYPES: &str = concat!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",

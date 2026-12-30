@@ -8,6 +8,7 @@
 //! Axes follow the Barro convention: X right, Y up, +Z is the front of the model.
 
 mod aabb;
+mod extent;
 mod fillet;
 mod grid;
 mod ops;
@@ -113,6 +114,17 @@ pub enum Node {
     /// A chain of capsules through `points` (position and radius). At least two.
     Sweep {
         points: Vec<(Vec3, f32)>,
+        /// Where a further strand begins in `points`: no capsule joins the
+        /// point before to it. Empty for one chain. Strands are a hard union
+        /// that shares one box, so many of them cost one test when far.
+        strands: Vec<u32>,
+        part: PartId,
+    },
+    /// Triangles with a thickness: every point nearer a triangle than the
+    /// radius there, which is given at each corner and goes evenly between
+    /// them. A band is rows of them. At least one.
+    Shell {
+        triangles: Vec<[(Vec3, f32); 3]>,
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
@@ -392,7 +404,35 @@ impl Node {
 
     pub fn sweep(points: Vec<(Vec3, f32)>, part: PartId) -> Self {
         debug_assert!(points.len() >= 2);
-        Node::Sweep { points, part }
+        Node::Sweep {
+            points,
+            strands: Vec::new(),
+            part,
+        }
+    }
+
+    /// Several chains of capsules as one shape: the strands of a lock. Each
+    /// has at least two points.
+    pub fn strands(chains: Vec<Vec<(Vec3, f32)>>, part: PartId) -> Self {
+        debug_assert!(!chains.is_empty() && chains.iter().all(|chain| chain.len() >= 2));
+        let mut points = Vec::new();
+        let mut strands = Vec::new();
+        for chain in chains {
+            if !points.is_empty() {
+                strands.push(points.len() as u32);
+            }
+            points.extend(chain);
+        }
+        Node::Sweep {
+            points,
+            strands,
+            part,
+        }
+    }
+
+    pub fn shell(triangles: Vec<[(Vec3, f32); 3]>, part: PartId) -> Self {
+        debug_assert!(!triangles.is_empty());
+        Node::Shell { triangles, part }
     }
 
     pub fn blend(a: Node, b: Node, k: f32) -> Self {
@@ -542,6 +582,12 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
+            Node::Shell { triangles, .. } => triangles
+                .iter()
+                .flatten()
+                .map(|(p, r)| ball(*p, *r))
+                .reduce(|a, b| a.union(&b))
+                .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
             // The fillet of a smooth union bulges at most k/6 beyond the hard
             // union; a groove only takes off.
             Node::Blend { a, b, k, soft } => {
@@ -663,9 +709,22 @@ impl Node {
             Node::Capsule { a, b, ra, rb, part } => {
                 Node::capsule(flip(a), flip(b), *ra, *rb, *part)
             }
-            Node::Sweep { points, part } => {
-                Node::sweep(points.iter().map(|(p, r)| (flip(p), *r)).collect(), *part)
-            }
+            Node::Sweep {
+                points,
+                strands,
+                part,
+            } => Node::Sweep {
+                points: points.iter().map(|(p, r)| (flip(p), *r)).collect(),
+                strands: strands.clone(),
+                part: *part,
+            },
+            Node::Shell { triangles, part } => Node::Shell {
+                triangles: triangles
+                    .iter()
+                    .map(|corners| corners.map(|(p, r)| (flip(&p), r)))
+                    .collect(),
+                part: *part,
+            },
             Node::Blend { a, b, k, soft } => Node::Blend {
                 a: Box::new(a.mirrored_x()),
                 b: Box::new(b.mirrored_x()),

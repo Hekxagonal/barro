@@ -5,7 +5,7 @@ description: Model organic shapes for 3D printing with the Barro MCP tools (eval
 
 # Modelling with Barro
 
-Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
+Barro turns a short script of named, smoothly joined parts into a closed mesh. You sculpt by describing structure, then looking. The language reference comes with the server: the shapes, the basic operations and the anchors in the description of `eval`, and each group of further operations (junctions, deformations, brushes, relief, coils, locks, copies) from `guide`, which the server's instructions list. Read the guide of a group before its first operation: it has the parameters and limits this text leaves out. This is how to use it well.
 
 ## Requirements
 
@@ -173,11 +173,25 @@ line   = crease(pad, spline[palm.surface(-0.7, 0.3, 1), palm.surface(-0.1, 0.12,
 hand   = flat_base(line, y: 0)
 ```
 
+Hair with a fringe. A cap of hair, a little larger than the head and cut away over the face, is the body of the hair, so no scalp shows between the locks. Every lock starts at the crown and lies on the cap: the back and the sides are one line with its `copies`, with the gap of the fan over the face, and the fringe is a second, shorter line with its own copies in that gap. Hair that all leaves one point needs no seam. Do not draw a lock down one side and mirror it: each lock then meets its mirror head-on at the middle of the head, and a row of them is a stack of arches over the forehead. For a parting, one wide lock a side is enough, swept from the parting down past the temple
+
+```
+head   = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+scalp  = ellipsoid(at: (0, 0.12, -0.08), size[0.74, 0.86, 0.82])
+window = ellipsoid(at: (0, -0.25, 0.55), size[0.62, 0.8, 0.6])
+cap    = carve(scalp, window, k: 0.05)
+mane   = lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], strands: 3, width[0.2, 0.24, 0.05], turns: 2.5, amplitude[0, 0.05], flat, towards: right, on: cap, copies: 11, around: head.center, spread: 250, vary: 0.3)
+fringe = lock(spline[head.top, (0, 0.75, 0.6), (0, 0.4, 0.84)], strands: 3, width[0.16, 0.26, 0.08], towards: right, on: cap, copies: 5, around: head.center, spread: 100, vary: 0.3)
+eye    = sphere(at: head.local(0.35, 0, 0.95), r: 0.07)
+girl   = blend(head, cap, k: 0.03) |> blend(mane, fringe, k: 0.02) |> blend(mirror_x(eye), k: 0.01)
+```
+
 ## Fixing what `inspect` lists
 
 | It says | Do |
 | --- | --- |
 | separate pieces | move the named part until it overlaps its neighbour, and `blend` them |
+| a note of stretches thinner than a cell, or an export "in N separate pieces" | nothing is out of place: a part there is thinner than the grid. Thicken it for a print, or export with a smaller cell |
 | nothing flat touches the bed / only a sliver | end with `flat_base()`, or cut higher with `flat_base(y: ...)`; give a round belly a foot or a base disc |
 | may tip over | widen what touches the bed, lower the heavy parts, or lean the pose back over the feet |
 | stands on the bed by a small patch of its own / small patches each carry a part | a part that reaches the bed alone and goes far before it joins the rest (a staff, a tail lying low, toes, a paw under a long leg, the end of a tentacle): cut the base a little higher so its patch widens or joins the next one, thicken its end, or stand everything on a base disc; a brim is the choice of the person who prints |
@@ -218,7 +232,7 @@ Fractions of the total height `H` to the top of the head, ears not counted. Star
 
 Sitting: the body is an upright pear 0.48 wide, straight front legs 0.085 either side, haunches as two ellipsoids low at the sides, feet ahead of them, the tail lying on the bed against the body.
 
-Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw.
+Ears name the animal: cones for a cat or a fox (a `sweep` whose radius goes from 0.11 to 0.02), hanging lobes for a dog, long blades for a rabbit (the recipe above), discs for a mouse or a bear. A `sweep` narrows all the way to its end, so a small last radius makes the point of a tail, a horn or a claw. A tail that curls, a spring or a spiral horn is a `sweep` with `turns` and `amplitude` (the guide of "coils"), and a wavy lock or ribbon is the same with `flat`, not points of a helix or a wave worked out by hand. Strands of hair side by side are one `lock` (the guide of "locks"), not one `sweep` for each strand, and `on: head` keeps a lock or a sweep out of the head, so its points need only be near the surface. A ribbon, a strap, a leaf or a flat lock of cartoon hair is a `sweep` with `width` (the same guide): a band, flat and smooth, where a squashed `ellipsoid` cannot follow a curve. Many of one thing around a centre (locks all over a head, a mane, tentacles, petals) are one line with `copies`, `around` and `vary` (the guide of "copies"), not a line written out for each; for a print, keep its tube as thick as any tail and the coil close to the body.
 
 ### Other subjects
 

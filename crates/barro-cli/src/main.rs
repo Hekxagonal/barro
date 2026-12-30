@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use barro_core::{Engine, Revision};
-use barro_mesh::export::{export, ExportOptions, Format};
+use barro_mesh::export::{export, export_in_place, ExportOptions, Format, Piece, Report};
 use barro_render::outline::{self, Mask, OutlineError};
 use barro_render::{render_grid, render_grid_close, render_turnaround, Mode, RenderOptions, View};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
@@ -81,12 +81,21 @@ struct Run {
     /// Grid cells along the longest side of the exported mesh
     #[arg(long, default_value_t = 200, value_name = "CELLS")]
     resolution: u32,
+    /// Side of a grid cell of the exported mesh, in millimetres, instead of --resolution: the same detail whatever the size of the piece
+    #[arg(long, value_name = "MM", conflicts_with = "resolution")]
+    cell: Option<f32>,
     /// Most triangles of the exported mesh: beyond it, flat areas are thinned; 0 keeps them all
     #[arg(long, default_value_t = 100_000, value_name = "COUNT")]
     triangles: usize,
     /// Shows and exports only this part instead of the whole model
     #[arg(long, value_name = "NAME")]
     part: Option<String>,
+    /// With --part and --export: writes the part where it is in the model and at the scale of the whole model, so --height is the height of the whole model
+    #[arg(long, requires = "part", requires = "export")]
+    in_place: bool,
+    /// Exports each shape of the scene that is not joined to another as an object of its own, in place and at the scale of the whole model; --resolution and --triangles are for each of them
+    #[arg(long, requires = "export", conflicts_with = "part")]
+    each_part: bool,
     /// Draws the views close around this part, in place on the model
     #[arg(long, value_name = "NAME")]
     focus: Option<String>,
@@ -782,6 +791,16 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
         );
         return false;
     };
+    let options = ExportOptions {
+        format,
+        height_mm,
+        resolution: run.resolution.clamp(16, 1024),
+        cell_mm: run.cell,
+        max_triangles: (run.triangles > 0).then_some(run.triangles),
+    };
+    if run.each_part || run.in_place {
+        return write_parts(revision, run, path, options);
+    }
     let program = match revision.program_of(run.part.as_deref()) {
         Ok(program) => program,
         Err(diagnostic) => {
@@ -789,38 +808,117 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
             return false;
         }
     };
-    let options = ExportOptions {
-        format,
-        height_mm,
-        resolution: run.resolution.clamp(16, 1024),
-        max_triangles: (run.triangles > 0).then_some(run.triangles),
-    };
     let started = Instant::now();
     match export(&program, path, options) {
         Ok(report) => {
             println!(
-                "mesh in {}: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {} ({:.0} ms)",
+                "mesh in {}: {}, {} mm per unit ({:.0} ms)",
                 path.display(),
-                report.size_mm[0],
-                report.size_mm[1],
-                report.size_mm[2],
-                report.triangles,
-                report
-                    .thinned_from
-                    .map(|from| format!(" (thinned from {from})"))
-                    .unwrap_or_default(),
-                if report.watertight {
-                    "watertight".to_string()
-                } else if report.open_edges > 0 {
-                    format!("NOT watertight ({} open edges)", report.open_edges)
-                } else {
-                    format!(
-                        "closed, {} edges where the surface touches itself",
-                        report.pinched_edges
-                    )
-                },
+                mesh_line(&report),
+                scale_text(report.mm_per_unit),
                 started.elapsed().as_secs_f64() * 1000.0
             );
+            true
+        }
+        Err(e) => {
+            eprintln!("error: could not write {}: {e}", path.display());
+            false
+        }
+    }
+}
+
+/// The scale with six digits, as `--inspect` gives it.
+fn scale_text(mm_per_unit: f32) -> String {
+    let decimals = (5 - mm_per_unit.abs().log10().floor() as i32).clamp(0, 9) as usize;
+    format!("{mm_per_unit:.decimals$}")
+}
+
+/// The size of a mesh that was written, its triangles and whether it is closed.
+fn mesh_line(report: &Report) -> String {
+    format!(
+        "{:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {}{}",
+        report.size_mm[0],
+        report.size_mm[1],
+        report.size_mm[2],
+        report.triangles,
+        report
+            .thinned_from
+            .map(|from| format!(" (thinned from {from})"))
+            .unwrap_or_default(),
+        if report.watertight {
+            "watertight".to_string()
+        } else if report.open_edges > 0 {
+            format!("NOT watertight ({} open edges)", report.open_edges)
+        } else {
+            format!(
+                "closed, {} edges where the surface touches itself",
+                report.pinched_edges
+            )
+        },
+        report
+            .loose()
+            .map(|loose| format!(", {loose}"))
+            .unwrap_or_default()
+    )
+}
+
+/// Writes one part, or each shape of the scene, where it is in the model.
+fn write_parts(revision: &Revision, run: &Run, path: &Path, options: ExportOptions) -> bool {
+    let complain = |diagnostic: &barro_lang::Diagnostic| {
+        eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
+        false
+    };
+    let whole = match revision.program_of(None) {
+        Ok(program) => program,
+        Err(diagnostic) => return complain(&diagnostic),
+    };
+    let names: Vec<&str> = match &run.part {
+        Some(part) => vec![part.as_str()],
+        None => revision.roots.iter().map(String::as_str).collect(),
+    };
+    let mut programs = Vec::with_capacity(names.len());
+    for name in &names {
+        match revision.program_of(Some(name)) {
+            Ok(program) => programs.push(program),
+            Err(diagnostic) => return complain(&diagnostic),
+        }
+    }
+    let pieces: Vec<Piece> = names
+        .iter()
+        .zip(&programs)
+        .map(|(name, program)| Piece { name, program })
+        .collect();
+    let started = Instant::now();
+    match export_in_place(&pieces, &whole, path, options) {
+        Ok(done) => {
+            for (name, report) in &done.parts {
+                println!("part `{name}`: {}", mesh_line(report));
+            }
+            let parts = match done.parts.len() {
+                1 => "1 part".to_string(),
+                n => format!("{n} parts"),
+            };
+            let place = match done.files.as_slice() {
+                [one] => one.display().to_string(),
+                [first, .., last] => format!(
+                    "{} files, {} to {}",
+                    done.files.len(),
+                    first.display(),
+                    file_name(last)
+                ),
+                [] => path.display().to_string(),
+            };
+            println!(
+                "{parts} in {place}: in place, {} mm per unit ({:.0} ms)",
+                scale_text(done.mm_per_unit),
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            if run.each_part && done.parts.len() == 1 {
+                eprintln!(
+                    "note: the scene is one shape, `{}`: --each-part writes the shapes that are not joined to another",
+                    names[0]
+                );
+            }
             true
         }
         Err(e) => {

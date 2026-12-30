@@ -84,14 +84,12 @@ const HISTORY: usize = 300;
 /// Revisions a page can go back to.
 const REVISIONS: usize = 60;
 
-/// What the page shows of one revision.
+/// The mesh the page shows of one revision.
 #[derive(Clone)]
 struct Built {
     frame: Bytes,
     /// The `mesh` message, without its stamp.
     mesh: Value,
-    /// The `inspect` message, without its stamp.
-    inspect: Value,
 }
 
 struct Shared {
@@ -106,6 +104,9 @@ struct Shared {
     resolution: u32,
     revisions: Mutex<VecDeque<Arc<Revision>>>,
     built: Mutex<HashMap<u32, Built>>,
+    /// The `inspect` message of each revision measured or being measured,
+    /// without its stamp. `None` inside when the measuring broke.
+    inspected: Mutex<HashMap<u32, Measured>>,
     grading: grading::Grading,
 }
 
@@ -150,6 +151,7 @@ pub async fn start(
         resolution: options.resolution,
         revisions: Mutex::new(VecDeque::new()),
         built: Mutex::new(HashMap::new()),
+        inspected: Mutex::new(HashMap::new()),
         grading: grading::Grading::new(),
     });
 
@@ -206,6 +208,7 @@ async fn pump(
                     if revisions.len() == REVISIONS {
                         if let Some(old) = revisions.pop_front() {
                             shared.built.lock().unwrap().remove(&old.id);
+                            shared.inspected.lock().unwrap().remove(&old.id);
                         }
                     }
                     revisions.push_back(revision.clone());
@@ -239,7 +242,7 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mes
     (mesh, frame)
 }
 
-/// Meshes and measures one revision. Heavy: call it off the async threads.
+/// Meshes one revision. Heavy: call it off the async threads.
 fn build(revision: &Revision, resolution: u32) -> Built {
     let started = Instant::now();
     let (mesh, frame) = mesh_frame(revision, revision.id, resolution);
@@ -263,6 +266,16 @@ fn build(revision: &Revision, resolution: u32) -> Built {
         "mesh_ms": started.elapsed().as_secs_f64() * 1000.0,
     });
 
+    Built {
+        frame: Bytes::from(frame),
+        mesh: message,
+    }
+}
+
+/// Measures one revision: its `inspect` message, without its stamp. Heavy,
+/// and far heavier than its mesh when the model is in loose pieces: call it
+/// off the async threads.
+fn measure(revision: &Revision) -> Value {
     // The same checks the agent gets from `inspect`, in model units: the
     // viewer does not know the height the piece will be printed at.
     let started = Instant::now();
@@ -286,59 +299,108 @@ fn build(revision: &Revision, resolution: u32) -> Built {
         .program
         .as_ref()
         .and_then(|program| barro_inspect::inspect(program, &revision.parts, &boxes, options));
-    let inspect = json!({
+    json!({
         "type": "inspect",
         "rev": revision.id,
         "report": report,
         "inspect_ms": started.elapsed().as_secs_f64() * 1000.0,
-    });
-    Built {
-        frame: Bytes::from(frame),
-        mesh: message,
-        inspect,
-    }
+    })
 }
 
-/// Builds the preview mesh of the newest revision, off the async threads.
+/// Builds the preview mesh of the newest revision, off the async threads,
+/// and then measures it. The mesh goes out as soon as it is there: the
+/// measures can take many times longer, and a revision that arrives while
+/// they are taken does not wait for them.
 async fn mesher(mut latest: watch::Receiver<Option<Arc<Revision>>>, shared: Arc<Shared>) {
     while latest.changed().await.is_ok() {
-        // Whatever arrived while the previous mesh was being built is skipped.
-        let Some(revision) = latest.borrow_and_update().clone() else {
-            continue;
-        };
-        let resolution = shared.resolution;
-        let id = revision.id;
-        let built = tokio::task::spawn_blocking(move || build(&revision, resolution)).await;
-        if let Ok(built) = built {
-            shared.publish(built.mesh.clone());
-            shared.publish(built.inspect.clone());
-            // `send` would drop the frame while no page is connected.
-            shared.mesh.send_replace(Some(built.frame.clone()));
-            shared.built.lock().unwrap().insert(id, built);
+        loop {
+            // Whatever arrived while the previous mesh was being built is
+            // skipped.
+            let Some(revision) = latest.borrow_and_update().clone() else {
+                break;
+            };
+            let resolution = shared.resolution;
+            let id = revision.id;
+            let meshed = revision.clone();
+            let built = tokio::task::spawn_blocking(move || build(&meshed, resolution)).await;
+            if let Ok(built) = built {
+                shared.publish(built.mesh.clone());
+                // `send` would drop the frame while no page is connected.
+                shared.mesh.send_replace(Some(built.frame.clone()));
+                shared.built.lock().unwrap().insert(id, built);
+            }
+            let measuring = measured(&shared, revision);
+            tokio::select! {
+                report = measuring => {
+                    if let Some(report) = report {
+                        shared.publish(report);
+                    }
+                    break;
+                }
+                // A newer revision: its mesh first. The measures of this one
+                // end on their own and are kept for a page that goes back
+                // to it.
+                changed = latest.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+            }
         }
     }
 }
 
-/// What the page shows of a revision it asks for, built now if it was skipped
-/// when it arrived. `None` when the revision is gone or never existed.
+/// The revision `id`, when the viewer still keeps it.
+fn kept(shared: &Shared, id: u32) -> Option<Arc<Revision>> {
+    let revisions = shared.revisions.lock().unwrap();
+    revisions.iter().find(|r| r.id == id).cloned()
+}
+
+/// The mesh the page shows of a revision it asks for, built now if it was
+/// skipped when it arrived. `None` when the revision is gone or never
+/// existed.
 async fn built(shared: &Arc<Shared>, id: u32) -> Option<Built> {
     if let Some(built) = shared.built.lock().unwrap().get(&id) {
         return Some(built.clone());
     }
-    let revision = {
-        let revisions = shared.revisions.lock().unwrap();
-        revisions.iter().find(|r| r.id == id)?.clone()
-    };
+    let revision = kept(shared, id)?;
     let resolution = shared.resolution;
     let built = tokio::task::spawn_blocking(move || build(&revision, resolution))
         .await
         .ok()?;
-    let kept = shared.revisions.lock().unwrap().iter().any(|r| r.id == id);
-    if kept {
+    if kept(shared, id).is_some() {
         shared.built.lock().unwrap().insert(id, built.clone());
     }
     Some(built)
 }
+
+/// The same for the measures of a revision.
+async fn inspected(shared: &Arc<Shared>, id: u32) -> Option<Value> {
+    let revision = kept(shared, id)?;
+    measured(shared, revision).await
+}
+
+/// The measures of a revision, taken once however many ask: the mesher and
+/// a page that got the mesh first wait for the same run. It goes on when
+/// whoever asked stops waiting.
+async fn measured(shared: &Arc<Shared>, revision: Arc<Revision>) -> Option<Value> {
+    let cell = {
+        let mut inspected = shared.inspected.lock().unwrap();
+        inspected.entry(revision.id).or_default().clone()
+    };
+    let run = tokio::spawn(async move {
+        let measuring = || async {
+            tokio::task::spawn_blocking(move || measure(&revision))
+                .await
+                .ok()
+        };
+        cell.get_or_init(measuring).await.clone()
+    });
+    run.await.ok().flatten()
+}
+
+/// The measures of one revision, shared by all who wait for them.
+type Measured = Arc<tokio::sync::OnceCell<Option<Value>>>;
 
 const GONE: &str = "this revision is no longer kept by the viewer";
 
@@ -375,13 +437,13 @@ async fn old_sdf(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Resp
 }
 
 async fn old_inspect(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Response {
-    match built(&shared, id).await {
-        Some(built) => (
+    match inspected(&shared, id).await {
+        Some(report) => (
             [
                 (header::CONTENT_TYPE, "application/json"),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
-            built.inspect.to_string(),
+            report.to_string(),
         )
             .into_response(),
         None => (StatusCode::NOT_FOUND, GONE).into_response(),

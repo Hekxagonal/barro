@@ -300,6 +300,711 @@ fn sweep_follows_its_spline_and_profile() {
 }
 
 #[test]
+fn a_sweep_winds_around_its_line() {
+    // A spring around the Y axis: one turn for each 0.25 of height, starting
+    // above the line, which for an upright line is in front of it.
+    let spring =
+        "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.04, turns: 4, amplitude: 0.2)";
+    let p = program(spring);
+    assert!(!inside(&p, 0.0, 0.5, 0.0), "the line itself is empty");
+    for turn in 0..=4 {
+        let y = 0.25 * turn as f32;
+        assert!(inside(&p, 0.0, y, 0.2), "turn {turn} passes in front");
+        if turn < 4 {
+            assert!(
+                inside(&p, 0.0, y + 0.125, -0.2),
+                "and half a turn on, behind"
+            );
+            assert!(
+                !inside(&p, 0.0, y + 0.125, 0.2),
+                "with nothing between two turns"
+            );
+        }
+    }
+    // Right-handed about the way it goes; a negative number is the other hand.
+    assert!(inside(&p, 0.2, 0.0625, 0.0) && !inside(&p, -0.2, 0.0625, 0.0));
+    let other = program(&spring.replace("turns: 4", "turns: -4"));
+    assert!(inside(&other, -0.2, 0.0625, 0.0) && !inside(&other, 0.2, 0.0625, 0.0));
+    // The tube is as thick as asked all the way: the coil is not flattened.
+    for i in 0..=64 {
+        let angle = std::f32::consts::TAU * 4.0 * i as f32 / 64.0;
+        let at = Vec3A::new(0.2 * angle.sin(), i as f32 / 64.0, 0.2 * angle.cos());
+        assert!((p.eval(at) + 0.04).abs() < 2e-3, "{i}: {}", p.eval(at));
+    }
+
+    // A profile that starts at zero begins on the line, and the anchors are on
+    // the tube, not on the line.
+    let at = |anchor: &str| {
+        let source = format!(
+            "tail = sweep(from: (0, 0, 0), dir: back, len: 1, radius: 0.03, turns: 1.5, amplitude[0, 0.1])\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(tail, probe, k: 0)"
+        );
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center
+    };
+    assert!(at("tail.start").length() < 1e-5);
+    // One turn and a half from above is below, at the full amplitude.
+    let end = at("tail.end");
+    assert!(
+        (end - barro_sdf::Vec3::new(0.0, -0.1, -1.0)).length() < 1e-3,
+        "{end}"
+    );
+    let third = at("tail.axis(0.5)");
+    assert!(
+        third.z < -0.2 && third.z > -0.8 && third.truncate().length() > 0.02,
+        "{third}"
+    );
+
+    // It also goes around a curve, at the same distance from it.
+    let curved = program("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.03, turns: 6, amplitude: 0.15)");
+    let line =
+        program("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.01)");
+    let m = model("c = sweep(spline[(0, 0, 0), (1, 0, 0), (2, 1, 0), (3, 1, 0)], radius: 0.03, turns: 6, amplitude: 0.15)");
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert!(
+        points.len() > 129,
+        "a coil takes more cones: {}",
+        points.len()
+    );
+    for (point, radius) in points {
+        let away = line.eval(Vec3A::from(*point)) + 0.01;
+        assert!((away - 0.15).abs() < 4e-3, "{away}");
+        assert_eq!(*radius, 0.03);
+    }
+    assert!(!inside(&curved, 1.5, 0.45, 0.0));
+
+    // The examples of the guide build, and say nothing.
+    let guide = barro_lang::SPEC.split("## Coils").nth(1).unwrap();
+    let mut script = String::from("body = sphere(r: 0.5)\n");
+    let lines: Vec<&str> = guide.split("```").nth(1).unwrap().lines().collect();
+    for (i, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    let m = model(&format!("{script}all = blend(body, s0, s1, s2, k: 0)"));
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+}
+
+#[test]
+fn a_coil_takes_a_side_a_phase_and_a_flat_wave() {
+    let tube = "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.03, turns: 2, amplitude: 0.2";
+    // Without a side an upright coil starts in front; `towards` picks another.
+    let front = program(&format!("{tube})"));
+    assert!(inside(&front, 0.0, 0.0, 0.2) && !inside(&front, 0.2, 0.0, 0.0));
+    let right = program(&format!("{tube}, towards: right)"));
+    assert!(inside(&right, 0.2, 0.0, 0.0) && !inside(&right, 0.0, 0.0, 0.2));
+    // A side that leans along the line is taken across it.
+    let leaning = program(&format!("{tube}, towards: (1, 1, 0))"));
+    assert!(inside(&leaning, 0.2, 0.0, 0.0));
+    // A phase of a quarter turn starts where the plain coil is a quarter on.
+    let turned = program(&format!("{tube}, phase: 90)"));
+    assert!(inside(&turned, 0.2, 0.0, 0.0) && inside(&front, 0.2, 0.125, 0.0));
+    // Three phases on one line are three strands that never meet.
+    for (phase, x, z) in [
+        (0.0f32, 0.0, 0.2),
+        (120.0, 0.1732, -0.1),
+        (240.0, -0.1732, -0.1),
+    ] {
+        let strand = program(&format!("{tube}, phase: {phase})"));
+        assert!(inside(&strand, x, 0.0, z), "{phase}");
+        assert_eq!(inside(&front, x, 0.0, z), phase == 0.0, "{phase}");
+    }
+
+    // A flat wave stays in the plane of its side and the line: two whole
+    // waves, from the line to the right first, and nothing in front or behind.
+    let wave = program(&format!("{tube}, flat, towards: right)"));
+    assert!(
+        inside(&wave, 0.0, 0.0, 0.0)
+            && inside(&wave, 0.0, 0.5, 0.0)
+            && inside(&wave, 0.0, 1.0, 0.0)
+    );
+    assert!(inside(&wave, 0.2, 0.125, 0.0) && inside(&wave, -0.2, 0.375, 0.0));
+    assert!(inside(&wave, 0.2, 0.625, 0.0) && inside(&wave, -0.2, 0.875, 0.0));
+    let m = model(&format!("{tube}, flat, towards: right)"));
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert!(points
+        .iter()
+        .all(|(p, _)| p.z.abs() < 1e-5 && p.x.abs() < 0.2001));
+    // With a phase of 90 it begins at a crest.
+    let crest = program(&format!("{tube}, flat, towards: right, phase: 90)"));
+    assert!(inside(&crest, 0.2, 0.0, 0.0) && !inside(&crest, 0.0, 0.0, 0.0));
+    // Waves do not touch each other however many there are: no warning.
+    let many = model("s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.08, turns: 10, amplitude: 0.2, flat)");
+    assert!(many.warnings.is_empty(), "{:#?}", many.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message(&format!("{tube}, towards: up)")).contains("points along the line"));
+    assert!(message(&format!("{tube}, towards: (0, 0, 0))")).contains("`towards` cannot be zero"));
+    assert!(message(&format!("{tube}, phase: right)")).contains("expected a number"));
+    let plain = "s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.03";
+    for word in ["flat", "towards: right", "phase: 90"] {
+        let said = message(&format!("{plain}, {word})"));
+        assert!(
+            said.contains("shapes a coiled `sweep`") && said.contains("turns: 2.5"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_lock_is_strands_side_by_side_on_one_line() {
+    // Three strands on an upright line, towards the right: at -0.1, 0 and 0.1.
+    let upright = "l = lock(from: (0, 0, 0), dir: up, len: 1, strands: 3, width: 0.2, radius: 0.02, towards: right";
+    let p = program(&format!("{upright})"));
+    for x in [-0.1, 0.0, 0.1] {
+        assert!(inside(&p, x, 0.5, 0.0), "a strand at {x}");
+    }
+    assert!(!inside(&p, 0.05, 0.5, 0.0), "nothing between two strands");
+    assert!(!inside(&p, 0.0, 0.5, 0.1), "and nothing in front");
+    // It is one shape, with no tube from the end of a strand to the next.
+    let m = model(&format!("{upright})"));
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a lock is one sweep of several strands");
+    };
+    assert_eq!((points.len(), strands.as_slice()), (6, &[2, 4][..]));
+    assert!(!inside(&p, -0.05, 0.75, 0.0) && !inside(&p, 0.05, 0.25, 0.0));
+    // Without a side the strands of an upright lock lie to the front.
+    let front = program(&format!("{})", upright.replace(", towards: right", "")));
+    assert!(inside(&front, 0.0, 0.5, 0.1) && !inside(&front, 0.1, 0.5, 0.0));
+
+    // A width that ends at nothing gathers the strands into a tip.
+    let tip = program(&format!(
+        "{})",
+        upright.replace("width: 0.2", "width[0.2, 0]")
+    ));
+    assert!(inside(&tip, 0.1, 0.0, 0.0) && inside(&tip, 0.05, 0.5, 0.0));
+    assert!(inside(&tip, 0.0, 1.0, 0.0) && !inside(&tip, 0.05, 1.0, 0.0));
+    // A twist of a quarter turn leaves the last strands front and back.
+    let turned = program(&format!("{upright}, twist: 90)"));
+    assert!(inside(&turned, 0.1, 0.0, 0.0) && !inside(&turned, 0.1, 1.0, 0.0));
+    assert!(inside(&turned, 0.0, 1.0, 0.1) && inside(&turned, 0.0, 1.0, -0.1));
+    // Left out, the radius is what makes neighbours touch: 0.6 of their
+    // distance.
+    let m = model("l = lock(from: (0, 0, 0), dir: up, len: 1, strands: 5, width: 0.2)");
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    assert_eq!(strands.len(), 4);
+    assert!(points.iter().all(|(_, r)| (*r - 0.03).abs() < 1e-6));
+
+    // A flat wave is a ribbon in the plane of the wave that keeps its width:
+    // every point of a strand is as far from the middle as it was asked.
+    let wave = "l = lock(from: (0, 0, 0), dir: up, len: 2, strands: 3, width: 0.1, radius: 0.01, turns: 2, amplitude: 0.2, flat, towards: right)";
+    let m = model(wave);
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &m.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    assert!(points.iter().all(|(p, _)| p.z.abs() < 1e-5));
+    let middle = program(
+        &wave
+            .replace("lock(", "sweep(")
+            .replace("strands: 3, width: 0.1, radius: 0.01", "radius: 0.001"),
+    );
+    let (first, last) = (
+        &points[..strands[0] as usize],
+        &points[strands[1] as usize..],
+    );
+    for (point, _) in first.iter().chain(last) {
+        let away = middle.eval(Vec3A::from(*point)) + 0.001;
+        assert!((away - 0.05).abs() < 3e-3, "{away}");
+    }
+    // A coil is a ringlet: its strands lie along the line it goes around,
+    // leaning as much as the coil climbs, so that the ribbon keeps its width.
+    let ringlet = model("l = lock(from: (0, 0, 0), dir: up, len: 2, strands: 3, width: 0.1, radius: 0.01, turns: 2, amplitude: 0.3)");
+    let Some(barro_sdf::Node::Sweep {
+        points, strands, ..
+    }) = &ringlet.nodes[0]
+    else {
+        panic!("a sweep");
+    };
+    let (first, last) = (points[0].0, points[strands[1] as usize].0);
+    assert!((last - first).y.abs() > 0.08, "{first} {last}");
+    for (point, _) in points {
+        assert!(
+            (point.truncate().with_y(point.z).length() - 0.3).abs() < 0.01,
+            "{point}"
+        );
+    }
+
+    // It is anchored along its middle, and what is deformed follows.
+    let at = |anchor: &str| {
+        let source =
+            format!("{upright})\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(l, probe, k: 0)");
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center.to_array()
+    };
+    assert_eq!(at("l.start"), [0.0, 0.0, 0.0]);
+    assert_eq!(at("l.end"), [0.0, 1.0, 0.0]);
+    let right = at("l.right");
+    assert!((right[0] - 0.12).abs() < 1e-6 && right[1] == 0.0 && right[2] == 0.0);
+
+    // The examples of the guide build, and say nothing.
+    let guide = barro_lang::SPEC.split("## Locks").nth(1).unwrap();
+    let mut script = String::new();
+    let lines: Vec<&str> = guide.split("```").nth(1).unwrap().lines().collect();
+    for (i, line) in lines.iter().filter(|l| !l.trim().is_empty()).enumerate() {
+        script += &format!("s{i} = {line}\n");
+    }
+    let m = model(&format!("{script}all = blend(s0, s1, s2, k: 0)"));
+    assert!(m.warnings.is_empty(), "{:#?}", m.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    let lock = |rest: &str| format!("l = lock(from: (0, 0, 0), dir: up, len: 1, {rest})");
+    assert!(message(&lock("strands: 3")).contains("`lock` needs `width`"));
+    assert!(message(&lock("width: 0.2, strands: 1")).contains("one strand is a `sweep`"));
+    assert!(message(&lock("width: 0.2, strands: 30")).contains("from 2 to 24, got 30"));
+    assert!(message(&lock("width: 0.2, strands: 2.5")).contains("whole number"));
+    assert!(message(&lock("width[0.2, -0.1]")).contains("width[0.12, 0.03]"));
+    assert!(message(&lock("width: 0.2, towards: up")).contains("along the line the lock starts on"));
+    assert!(message(&lock("width: 0.2, phase: 90")).contains("no `turns` and `amplitude`"));
+    assert!(message("l = lock(width: 0.2)").contains("`lock` needs either `spline[...]`"));
+    // And a sweep has no strands.
+    assert!(
+        message("s = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.1, strands: 3)")
+            .contains("strands")
+    );
+}
+
+#[test]
+fn a_line_lies_on_a_shape_it_is_told_to() {
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let chain = |source: &str| {
+        let m = model(source);
+        let node = m.nodes.iter().flatten().find_map(|node| match node {
+            barro_sdf::Node::Sweep { points, .. } => Some(points.clone()),
+            barro_sdf::Node::Capsule { a, b, ra, rb, .. } => Some(vec![(*a, *ra), (*b, *rb)]),
+            _ => None,
+        });
+        node.expect("a sweep")
+    };
+    // A line straight through the ball goes over it instead: no point of it
+    // is nearer the middle than the ball and half the tube, and it bulges
+    // one way only, without a kink.
+    let through = "s = sweep(spline[(-2, 0.1, 0), (2, 0.1, 0)], radius: 0.1";
+    assert_eq!(chain(&format!("{ball}{through})")).len(), 2);
+    let over = chain(&format!("{ball}{through}, on: ball)"));
+    assert!(
+        over.len() > 12,
+        "it takes cones to go round: {}",
+        over.len()
+    );
+    let nearest = over
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    // The corner where it meets the ball is cut by a cone, a hair inside.
+    assert!(nearest > 1.05 - 5e-3, "{nearest}");
+    assert!(over.iter().any(|(p, _)| p.length() < 1.05 + 2e-3));
+    assert!(over
+        .iter()
+        .all(|(p, _)| p.y >= 0.1 - 1e-4 && p.z.abs() < 1e-3));
+    assert_eq!((over[0].0.x, over[over.len() - 1].0.x), (-2.0, 2.0));
+    // `lift` is how far the centre stays out.
+    let lifted = chain(&format!("{ball}{through}, on: ball, lift: 0.3)"));
+    let nearest = lifted
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 1.3).abs() < 5e-3, "{nearest}");
+    let sunk = chain(&format!("{ball}{through}, on: ball, lift: 0)"));
+    let nearest = sunk
+        .iter()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 1.0).abs() < 5e-3, "{nearest}");
+    // A line that is already out is left as it was.
+    let out = "s = sweep(spline[(-2, 1.5, 0), (0, 1.6, 0), (2, 1.5, 0)], radius: 0.1";
+    assert_eq!(
+        chain(&format!("{ball}{out})")),
+        chain(&format!("{ball}{out}, on: ball)"))
+    );
+
+    // Every strand of a lock is kept out, so the lock wraps the shape, and
+    // a coil that would go into it is pressed against it.
+    for rest in [
+        "strands: 6, width: 0.6, radius: 0.03, towards: front",
+        "strands: 3, width: 0.2, radius: 0.03, turns: 3, amplitude: 0.3",
+    ] {
+        let lock =
+            format!("{ball}l = lock(spline[(-1.5, 0.2, 0), (0, 0.9, 0), (1.5, 0.2, 0)], {rest}");
+        let free = chain(&format!("{lock})"));
+        assert!(
+            free.iter().any(|(p, _)| p.length() < 0.95),
+            "{rest} goes in"
+        );
+        let held = chain(&format!("{lock}, on: ball)"));
+        assert!(
+            held.iter().all(|(p, _)| p.length() > 1.015 - 5e-3),
+            "{rest}"
+        );
+    }
+    // It lies on what the shape is by then, a joined and sculpted one too.
+    let joined = "a = sphere(at: (0, 0, 0), r: 1)\nb = sphere(at: (1.2, 0, 0), r: 0.8)\nbody = blend(a, b, k: 0.3)\n";
+    let on = program(&format!(
+        "{joined}s = sweep(spline[(-2, 0.3, 0), (3, 0.3, 0)], radius: 0.05, on: body)"
+    ));
+    let body = program(joined);
+    let m = model(&format!(
+        "{joined}s = sweep(spline[(-2, 0.3, 0), (3, 0.3, 0)], radius: 0.05, on: body)"
+    ));
+    let points = m.nodes.iter().flatten().find_map(|node| match node {
+        barro_sdf::Node::Sweep { points, .. } => Some(points.clone()),
+        _ => None,
+    });
+    for (p, _) in points.expect("a sweep") {
+        assert!(body.eval(Vec3A::from(p)) > 0.025 - 6e-3, "{p}");
+    }
+    assert!(inside(&on, 0.0, 1.03, 0.0));
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message(&format!("{through}, lift: 0.1)")).contains("this one has no `on`"));
+    assert!(
+        message(&format!("{ball}{through}, on: ball, lift: -0.1)")).contains("out of the shape")
+    );
+    assert!(message(&format!("{ball}{through}, on: 3)")).contains("expected a shape"));
+    assert!(message(&format!("{through}, on: nothing)")).contains("nothing"));
+}
+
+#[test]
+fn copies_turn_about_an_axis_and_vary_with_a_seed() {
+    type Chain = Vec<(barro_sdf::Vec3, f32)>;
+    let chains = |source: &str| -> Vec<Chain> {
+        let m = model(source);
+        let (points, strands) = m
+            .nodes
+            .iter()
+            .flatten()
+            .find_map(|node| match node {
+                barro_sdf::Node::Sweep {
+                    points, strands, ..
+                } => Some((points.clone(), strands.clone())),
+                _ => None,
+            })
+            .expect("a sweep");
+        let mut cuts: Vec<usize> = strands.iter().map(|at| *at as usize).collect();
+        cuts.insert(0, 0);
+        cuts.push(points.len());
+        cuts.windows(2)
+            .map(|w| points[w[0]..w[1]].to_vec())
+            .collect()
+    };
+    // The same tube: the same ends, and every point of one on the line of
+    // the other with its radius there. A turned copy may take a cone more.
+    let near = |a: &Chain, b: &Chain| {
+        let on = |p: &(barro_sdf::Vec3, f32), chain: &Chain| {
+            chain.windows(2).any(|w| {
+                let along = w[1].0 - w[0].0;
+                let t = ((p.0 - w[0].0).dot(along) / along.length_squared()).clamp(0.0, 1.0);
+                (w[0].0 + along * t - p.0).length() < 2e-3
+                    && (w[0].1 + (w[1].1 - w[0].1) * t - p.1).abs() < 2e-3
+            })
+        };
+        let ends = |a: &(barro_sdf::Vec3, f32), b: &(barro_sdf::Vec3, f32)| {
+            (a.0 - b.0).length() < 1e-4 && (a.1 - b.1).abs() < 1e-6
+        };
+        a.len().abs_diff(b.len()) <= 2
+            && ends(&a[0], &b[0])
+            && ends(&a[a.len() - 1], &b[b.len() - 1])
+            && a.iter().all(|p| on(p, b))
+            && b.iter().all(|p| on(p, a))
+    };
+    let about_y = |chain: &Chain, degrees: f32| -> Chain {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        chain
+            .iter()
+            .map(|(p, r)| {
+                let turned =
+                    barro_sdf::Vec3::new(p.x * cos + p.z * sin, p.y, p.z * cos - p.x * sin);
+                (turned, *r)
+            })
+            .collect()
+    };
+    let arm = "s = sweep(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], radius[0.2, 0.05]";
+    let plain = chains(&format!("{arm})")).remove(0);
+
+    // All the way round: the first is the line as written and each of the
+    // others is the one before, turned by a fourth of a turn.
+    let ring = chains(&format!("{arm}, copies: 4, around: (0, 0, 0))"));
+    assert_eq!(ring.len(), 4);
+    for (i, chain) in ring.iter().enumerate() {
+        assert!(near(chain, &about_y(&plain, 90.0 * i as f32)), "copy {i}");
+    }
+    // The axis goes through the point given.
+    let moved = chains(&format!("{arm}, copies: 2, around: (1, 5, 0))"));
+    let end = moved[1][moved[1].len() - 1].0;
+    assert!(
+        (end - barro_sdf::Vec3::new(0.0, 0.0, -0.3)).length() < 1e-4,
+        "{end}"
+    );
+    // A fan has the line as written in its middle.
+    let fan = chains(&format!("{arm}, copies: 3, around: (0, 0, 0), spread: 90)"));
+    assert!(near(&fan[1], &plain));
+    assert!(near(&fan[0], &about_y(&plain, -45.0)));
+    assert!(near(&fan[2], &about_y(&plain, 45.0)));
+    // Another axis: about front, a point on the right goes up.
+    let wheel = chains(&format!(
+        "{arm}, copies: 4, around: (0, 0, 0), axis: front)"
+    ));
+    let tip = wheel[1][wheel[1].len() - 1].0;
+    assert!(
+        (tip - barro_sdf::Vec3::new(0.0, 2.0, 0.3)).length() < 1e-4,
+        "{tip}"
+    );
+
+    // A coil turns with its copy: the side it starts on is carried round.
+    let curl = "s = sweep(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], radius: 0.05, turns: 2, amplitude: 0.1";
+    let one = chains(&format!("{curl})")).remove(0);
+    for towards in ["", ", towards: front"] {
+        let one = if towards.is_empty() {
+            one.clone()
+        } else {
+            chains(&format!("{curl}{towards})")).remove(0)
+        };
+        let two = chains(&format!("{curl}{towards}, copies: 2, around: (0, 0, 0))"));
+        assert!(near(&two[0], &one), "{towards}");
+        assert!(near(&two[1], &about_y(&one, 180.0)), "{towards}");
+    }
+
+    // The copies of a lock are all its strands, in one part, and it is
+    // anchored on the line as written.
+    let lock =
+        "l = lock(spline[(0.2, 0, 0), (1, 0.4, 0), (2, 0, 0.3)], strands: 4, width[0.2, 0.05]";
+    let single = chains(&format!("{lock})"));
+    let three = chains(&format!("{lock}, copies: 3, around: (0, 0, 0))"));
+    assert_eq!(three.len(), 12);
+    for (i, strand) in single.iter().enumerate() {
+        assert!(near(&three[i], strand));
+        assert!(near(&three[4 + i], &about_y(strand, 120.0)));
+    }
+    let probe = |rest: &str| {
+        let source =
+            format!("{lock}{rest})\nprobe = sphere(at: l.end, r: 0.01)\nm = blend(l, probe, k: 0)");
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("probe is a sphere");
+        };
+        center
+    };
+    assert!(
+        (probe("") - probe(", copies: 5, around: (0, 0, 0), spread: 80, vary: 1")).length() < 1e-5
+    );
+
+    // `vary` makes each copy its own: where it is in the fan, how long and
+    // how thick it is. The same seed draws the same copies, another seed
+    // others, and none strays far.
+    let varied = |seed: u32| {
+        chains(&format!(
+            "{arm}, copies: 12, around: (0, 0, 0), vary: 0.6, seed: {seed})"
+        ))
+    };
+    let (a, again, other) = (varied(1), varied(1), varied(2));
+    assert_eq!(a, again);
+    assert_ne!(a, other);
+    let reach = |chain: &Chain| chain[chain.len() - 1].0.length();
+    let (mut shortest, mut longest) = (f32::MAX, 0.0f32);
+    for (i, chain) in a.iter().enumerate() {
+        assert!(!near(chain, &about_y(&plain, 30.0 * i as f32)), "copy {i}");
+        shortest = shortest.min(reach(chain));
+        longest = longest.max(reach(chain));
+        assert!((0.15..=0.25).contains(&chain[0].1), "{}", chain[0].1);
+        // The start does not move from its place on the ring by much.
+        assert!((chain[0].0.length() - 0.2).abs() < 1e-4);
+    }
+    assert!(longest < 2.4 && shortest > 1.2, "{shortest} {longest}");
+    assert!(longest - shortest > 0.15, "{shortest} {longest}");
+
+    // Varied copies still lie on the shape they are told to.
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let hair = chains(&format!(
+        "{ball}l = lock(spline[(0, 1.02, 0), (0.6, 0.7, 0), (1.05, -0.2, 0)], strands: 3, width[0.2, 0.05], radius: 0.03, turns: 2, amplitude: 0.1, flat, towards: front, on: ball, copies: 8, around: (0, 0, 0), vary: 1, seed: 7)"
+    ));
+    assert_eq!(hair.len(), 24);
+    let nearest = hair
+        .iter()
+        .flatten()
+        .map(|(p, _)| p.length())
+        .fold(f32::MAX, f32::min);
+    assert!(nearest > 1.0 + 0.5 * 0.03 * 0.75 - 6e-3, "{nearest}");
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    assert!(message(&format!("{arm}, copies: 4)")).contains("needs `around`"));
+    assert!(message(&format!("{arm}, spread: 90)")).contains("has no `copies`"));
+    assert!(message(&format!("{arm}, seed: 2)")).contains("`seed` places the copies"));
+    for count in ["1", "2.5", "65"] {
+        assert!(
+            message(&format!("{arm}, copies: {count}, around: (0, 0, 0))"))
+                .contains("from 2 to 64")
+        );
+    }
+    let fanned = format!("{arm}, copies: 4, around: (0, 0, 0)");
+    assert!(message(&format!("{fanned}, spread: 0)")).contains("not zero"));
+    assert!(message(&format!("{fanned}, spread: 400)")).contains("up to 360"));
+    assert!(message(&format!("{fanned}, vary: 1.5)")).contains("from 0 to 1"));
+    assert!(message(&format!("{fanned}, seed: -1)")).contains("whole number"));
+    assert!(message(&format!("{fanned}, axis: (0, 0, 0))")).contains("cannot be zero"));
+    let thick = "l = lock(from: (0.2, 0, 0), dir: right, len: 1, width: 0.5, strands: 24";
+    assert!(
+        message(&format!("{thick}, copies: 20, around: (0, 0, 0))")).contains("at most 16 copies")
+    );
+}
+
+#[test]
+fn a_sweep_with_a_width_is_a_flat_band() {
+    let field = |source: &str| program(source);
+    // Straight down, 0.4 wide towards the right and 0.1 thick: in it across
+    // its width, out of it beyond its thickness, and round at its edges.
+    let band = field(
+        "b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width: 0.4, towards: right)",
+    );
+    assert!(inside(&band, 0.19, 0.0, 0.0) && inside(&band, -0.19, 0.0, 0.0));
+    for x in [-0.15, -0.1, -0.03, 0.0, 0.07, 0.15] {
+        assert!(inside(&band, x, 0.0, 0.0), "{x}");
+        assert!(inside(&band, x, 0.0, 0.04), "{x}");
+        assert!(!inside(&band, x, 0.0, 0.06), "{x}");
+        // The face is smooth: no groove deeper than a hair between tubes.
+        let face = band.eval(Vec3A::new(x, 0.0, 0.05));
+        assert!(face.abs() < 0.0015, "{x}: {face}");
+    }
+    assert!(!inside(&band, 0.21, 0.0, 0.0) && !inside(&band, -0.21, 0.0, 0.0));
+    assert!(band.eval(Vec3A::new(0.2, 0.0, 0.0)).abs() < 1e-4);
+    // A tube of the same radius is a fourth as wide.
+    let tube = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05)");
+    assert!(!inside(&tube, 0.1, 0.0, 0.0));
+
+    // `twist` turns it over: half way down a quarter turn, its width to the
+    // front.
+    let turned = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width: 0.4, towards: right, twist: 180)");
+    assert!(inside(&turned, 0.0, 0.0, 0.15) && !inside(&turned, 0.15, 0.0, 0.0));
+    assert!(inside(&turned, 0.15, 0.95, 0.0));
+
+    // The width is a profile, and a band no wider than thick is the tube.
+    let tip = field("b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.05, width[0.4, 0.1], towards: right)");
+    assert!(inside(&tip, 0.15, 0.9, 0.0) && !inside(&tip, 0.1, -0.9, 0.0));
+    assert!(inside(&tip, 0.03, -0.9, 0.0));
+
+    // It waves, lies on a shape and is copied as any sweep.
+    let m = model("ball = sphere(at: (0, 0, 0), r: 1)\nb = sweep(spline[(0, 1.02, 0), (0.6, 0.7, 0), (1.05, -0.2, 0)], radius: 0.03, width[0.2, 0.08], turns: 2, amplitude: 0.1, flat, towards: front, on: ball, copies: 6, around: (0, 0, 0), vary: 0.5)\nm = blend(ball, b, k: 0)");
+    assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    let down = "b = sweep(from: (0, 1, 0), dir: down, len: 2, radius: 0.01";
+    // However wide for its thickness, it is one shell of triangles: two
+    // for a straight band, more where it turns.
+    let wide = model(&format!("{down}, width: 3, towards: right)"));
+    let Some(barro_sdf::Node::Shell { triangles, .. }) = &wide.nodes[0] else {
+        panic!("a band is a shell");
+    };
+    assert!(triangles.len() <= 24, "{}", triangles.len());
+    let Some(barro_sdf::Node::Shell { triangles, .. }) =
+        &model(&format!("{down}, width: 0.2, towards: right, twist: 360)")).nodes[0]
+    else {
+        panic!("a band is a shell");
+    };
+    assert!(triangles.len() > 60, "{}", triangles.len());
+    assert!(message(&format!("{down}, twist: 90)")).contains("has no `width`"));
+    assert!(message(&format!("{down}, width: 0.1, strands: 3)")).contains("strands"));
+    assert!(message(&format!("{down}, width: -1)")).contains("`width`"));
+    assert!(message(&format!(
+        "ball = sphere(at: (0, 0, 0), r: 0.5)\n{down}, width: 0.2, turns: 9, amplitude: 0.3, on: ball, copies: 64, around: (1, 0, 0))"
+    ))
+    .contains("copies of this band"));
+}
+
+#[test]
+fn a_coil_says_how_to_fix() {
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    let coil =
+        |rest: &str| format!("a = sweep(from: (0, 0, 0), dir: up, len: 1, radius: 0.04, {rest})");
+    assert!(message(&coil("turns: 3")).contains("needs both `turns` and `amplitude`"));
+    assert!(message(&coil("amplitude: 0.1")).contains("amplitude: 0.1)"));
+    assert!(
+        message(&coil("turns: 0, amplitude: 0.1")).contains("from -10 to 10 and not zero, got 0")
+    );
+    let many = message(&coil("turns: 14, amplitude: 0.1"));
+    assert!(many.contains("got 14") && many.contains("do not fit in one sweep"));
+    // It does not send anyone to chain two coils: the second would start
+    // beside the end of the first, with its turn begun again.
+    assert!(!many.contains(".end"), "{many}");
+    assert!(message(&coil("turns: 2, amplitude: 0")).contains("at least one above"));
+    assert!(message(&coil("turns: 2, amplitude[0.1, -0.1]")).contains("amplitude[0, 0.1, 0.04]"));
+    assert!(message(&coil("turns: 2, amplitude: up")).contains("expected a number"));
+    // Turns closer than the tube is thick: it builds, and says what it made.
+    let m = model(&coil("turns: 10, amplitude: 0.2").replace("0.04", "0.08"));
+    assert_eq!(m.warnings.len(), 1);
+    let warning = format!(
+        "{} | {}",
+        m.warnings[0].message,
+        m.warnings[0].help.clone().unwrap()
+    );
+    assert!(
+        warning.contains("the turns are 0.100 apart and the tube is 0.160 thick")
+            && warning.contains("fewer than 6.2 turns or a radius under 0.050"),
+        "{warning}"
+    );
+    assert!(model(&coil("turns: 5, amplitude: 0.2")).warnings.is_empty());
+    // A sweep without them is what it was: one capsule for a straight one.
+    let m = model("a = sweep(from: (0, 0, 0), dir: up, len: 1, radius[0.2, 0.1])");
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[0] else {
+        panic!("a sweep");
+    };
+    assert_eq!(points.len(), 2);
+}
+
+#[test]
 fn definitions_can_hold_numbers_and_points() {
     let m = model("h = 1.5\ntip = (0, h, 0) + up * 0.5\nball = sphere(at: tip, r: h / 3)");
     assert_eq!(
@@ -453,7 +1158,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
         .step_by(2)
         .filter(|block| !block.starts_with("text"))
         .collect();
-    assert_eq!(scripts.len(), 10);
+    assert_eq!(scripts.len(), 11);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");
@@ -909,7 +1614,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 7);
+    assert_eq!(scenes.len(), 11);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");

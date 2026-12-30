@@ -89,7 +89,7 @@ layer(shell, at: shell.top, r: 0.3, by: 0.03)  # flat-topped band: plate, belt (
 flatten(foot, at: foot.bottom, r: 0.3, by: 0.05)  # press a flat spot
 ```
 
-A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points). A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. `crease` sinks and `pinch` raises on their own: their `by` is positive.
+A brush is a dab (`at:`), a straight stroke (`from:`, `to:`) or a curved one (`spline[p1, p2, p3]`, 2 to 12 points); `flatten` is a dab only. A stroke is laid on the surface, so a point of the part's box (`local`) is close enough, and it fades out at its two ends. `r` is how far the brush reaches and `by` how far the surface moves there: a quarter of `r` when left out, and at most 0.4 of `r`, 0.2 for `layer` (a deeper one widens the brush and says so); a line of a face wants a third. `crease` sinks and `pinch` raises on their own: their `by` is positive.
 
 A brush works on one side: add `both_sides` to repeat it on the other. On a joined model a stroke runs over every part it meets: `within: body` keeps it inside that part, so a gill stops where the fin begins.
 
@@ -125,6 +125,74 @@ noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
 ```
 
 `scale` is the size of the bumps and `amp` their height, at most half of `scale`. It comes last, small, and only where the subject calls for it. `within: body` keeps the relief off the other parts of a joined model: it is gone one `scale` outside that part.
+
+## Coils
+
+`turns`, `amplitude`: wind a `sweep` around its own line, for a curly tail, a spring, a spiral horn, a tendril; with `flat`, a wave in one plane, for a wavy lock or a ribbon.
+
+```
+sweep(from: body.back, dir: back, len: 0.35, radius[0.045, 0.02], turns: 2.5, amplitude[0, 0.09, 0.06])  # a curly tail
+sweep(spline[(1, 0, 0), (1, 0.5, 0.1), (1, 1, 0)], radius: 0.04, turns: 5, amplitude: 0.2)  # a spring
+sweep(from: (2, 1, 0), dir: down, len: 1, radius[0.03, 0.01], turns: 3, amplitude: 0.08, flat, towards: right)  # a wavy lock
+```
+
+The points, or `from`, `dir` and `len`, give the line the tube goes around. `turns` is how many times it goes around from start to end, 10 at most and it need not be whole; a negative number winds the other way. `amplitude` is how far from the line it goes: one value all along, or a profile like `radius[...]`. A profile that starts at 0 begins on the line, for a coil that grows out of a body; one that ends small tightens towards the tip.
+
+The coil starts above the line, or in front of a line that starts upright; `towards: right` starts it on that side instead, any direction that is not along the line. `phase: 120` starts it that many degrees further around: three coils on one line with `phase` 0, 120 and 240 are a rope.
+
+`flat` makes it a wave in one plane: the tube swings to the side of `towards` and to the other, `turns` whole waves from start to end, and begins on the line (`phase: 90` begins at a crest). Strands of a lock are the same wave from starts a little apart, joined by a `blend` with a small `k`.
+
+Turns stay apart while the length of the line divided by `turns` is more than twice the radius; closer ones join into one ribbed body, and a warning says so.
+
+`.start`, `.end` and `.axis(t)` are on the tube itself, not on the line it goes around. A thin coil in the air prints badly: keep the tube thick and close to the body, or let it rest on the bed.
+
+## Locks
+
+`lock`: strands side by side on one line, as one part, for a lock of hair, a tassel, a braid; it waves or coils like a `sweep`. A `sweep` with `width` is a band: one flat body, for a ribbon, a strap, a leaf, a fin, a lock of cartoon hair.
+
+```
+lock(spline[(0.3, 1, 0.4), (0.45, 0.6, 0.45), (0.4, 0.1, 0.4)], strands: 6, width[0.11, 0.02], turns: 3, amplitude: 0.06, flat, towards: right)  # a wavy lock
+lock(from: (1, 1, 0), dir: down, len: 1.2, strands: 5, width[0.1, 0.03], turns: 5, amplitude[0.03, 0.09, 0.06])  # a ringlet
+lock(from: (2, 1, 0), dir: down, len: 1, strands: 3, width: 0.12, radius[0.04, 0.02], towards: right, twist: 180)  # a thick ribbon that turns over
+```
+
+The line is given as for a `sweep`: `spline[...]`, or `from`, `dir` and `len`. `strands` is how many, 2 to 24, 5 when left out. `width` is from the first strand to the last: one value, or a profile like `radius[...]`, where a small last one gathers the strands into a tip. `radius` is of each strand; left out, strands are as thick as it takes to touch their neighbours, with a groove between them.
+
+`turns`, `amplitude`, `flat`, `towards` and `phase` are those of a coiled `sweep` (the guide of "coils"), for the whole lock: with `flat` it waves as a ribbon in the plane of the wave and keeps its width round every bend; without, it winds as a ringlet, its strands along the line it goes around. With no `turns` the strands lie towards `towards`, or up, or front for a line that starts upright. `twist: 180` turns the ribbon over about its line from start to end.
+
+`on: head` lays it on a shape: wherever a strand would be in `head`, it goes out to its surface, so a few points near the head are enough and the lock wraps it; where the line is clear of the head it hangs as given. `lift` is how far the centre of a strand stays out, half its radius when left out (half sunk, so it joins the head); `lift: 0.03` clears it. A `sweep` takes `on` and `lift` too: a strap, a vein, a seam. The shape is as it is on that line of the script, joined and sculpted or not; give points near its surface, not deep in it, where the way out is not clear.
+
+```
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+lock(spline[head.top, (0.7, 0.3, 0.6), (0.75, -0.9, 0.5)], strands: 6, width[0.1, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: front, on: head)
+```
+
+A band is a `sweep` that is given a `width`, from edge to edge, one value or a profile; `radius` is then half its thickness, and its edges are round. It takes `towards`, `twist`, the coil, `on` and `copies` as a lock does, and has no grooves:
+
+```
+sweep(spline[(0, 1, 0), (0.3, 0.5, 0.1), (0.2, 0, 0)], radius: 0.02, width[0.2, 0.22, 0.03], turns: 2, amplitude: 0.05, flat, towards: right)  # a wavy band that ends in a tip
+sweep(from: (1, 1, 0), dir: down, len: 1, radius: 0.02, width: 0.2, towards: right, twist: 180)  # a ribbon that turns over
+```
+
+A band lies with its width towards `towards`; one that waves `flat` waves in the plane of its width, so for a band flat on a head give `towards` along the surface.
+
+A lock is one part: its strands are joined hard, and it is cheap to have many. `.start`, `.end` and `.axis(t)` are on its middle. For a print, few thick strands (`strands: 3`, a radius of a tail) that lie on the body; fine strands are for `target display`.
+
+## Copies
+
+`copies`: a `sweep` or a `lock` repeated about an axis, each copy a little different, as one part: a head of hair, a mane, tentacles, petals, the legs of a spider.
+
+```
+head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], width[0.14, 0.16, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: right, on: head, copies: 18, around: head.center, spread: 250, vary: 0.5)  # hair down the back and the sides
+sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies: 8, around: (0, 0, 0))  # eight arms all the way round
+```
+
+`copies` is how many, 2 to 64, the line as written included. They turn about the axis through the point `around`; `axis` is its direction, `up` when left out (`axis: front` for a mane around a face). With no `spread` they go all the way round, the first on the line as written; `spread: 250` is a fan of that many degrees with the line as written in its middle.
+
+`vary`, 0 to 1, makes each copy its own: where it is in the fan, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
+
+`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line from the same crown, with a few copies in the gap the fan of the back leaves over the face. Hair that all leaves the crown needs no seam; a lock drawn down one side and mirrored meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
 
 ## Anchors
 

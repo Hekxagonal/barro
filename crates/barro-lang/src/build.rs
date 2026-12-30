@@ -30,7 +30,7 @@ pub struct Model {
     pub warnings: Vec<Diagnostic>,
 }
 
-const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep"];
+const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock"];
 /// The name of every operation of the language.
 pub const OPERATIONS: &[&str] = &[
     "blend",
@@ -69,6 +69,18 @@ const DIRECTIONS: [(&str, Vec3); 6] = [
 const INWARD: &str = "inward";
 /// Applies a brush on the two sides of the model.
 const BOTH: &str = "both_sides";
+/// The word that makes a coiled `sweep` a wave in one plane.
+const FLAT: &str = "flat";
+/// What a `lock` takes and a `sweep` does not.
+const LOCK: &[&str] = &["strands", "width", "twist"];
+/// What places the copies of a `sweep` or a `lock`, `copies` first.
+const FAN: [&str; 6] = ["copies", "around", "axis", "spread", "vary", "seed"];
+/// Most copies of one line.
+const MOST_COPIES: usize = 64;
+/// Most triangles of one part: the faces of every copy of a band.
+const MOST_TRIANGLES: usize = 24_000;
+/// Most tubes of one part: the strands of every copy of a lock.
+const MOST_CHAINS: usize = 384;
 /// Anchor of the extreme point along each of [`DIRECTIONS`].
 const EXTREMES: [&str; 6] = ["left", "right", "bottom", "top", "back", "front"];
 
@@ -785,7 +797,7 @@ impl<'a> Builder<'a> {
                 let frame = Frame::of_chain(&node, vec![(from, ra), (to, rb)]);
                 Some(Shape { node, frame })
             }
-            "sweep" => self.sweep(&mut args, part, def),
+            "sweep" | "lock" => self.sweep(&mut args, part, def),
             "blend" => {
                 let inward = args.take_inward();
                 if let Some(points) = args.take_list("k") {
@@ -1040,15 +1052,79 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// `sweep`, a tube on a curve, and `lock`, strands side by side on one.
     fn sweep(&mut self, args: &mut Args<'a>, part: PartId, def: usize) -> Option<Shape> {
-        const EXAMPLE: &str =
-            "sweep(spline[(0, 0, 0), (0, 1, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45]) or sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])";
         let function = args.function;
+        let lock = function.node == "lock";
+        let example = if lock {
+            "lock(spline[(0.3, 1, 0.4), (0.45, 0.6, 0.45), (0.4, 0.1, 0.4)], strands: 5, width[0.12, 0.03], turns: 2.5, amplitude: 0.06, flat, towards: right)"
+        } else {
+            "sweep(spline[(0, 0, 0), (0, 1, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45]) or sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])"
+        };
+        // Only a lock has these: on a sweep they are names it does not know.
+        let mut own = |name: &str| if lock { args.take(name) } else { None };
+        let strands = own("strands");
+        // A sweep with a width is a band: a flat body, not a round tube.
+        let (width, twist) = (args.take("width"), args.take("twist"));
+        let band = !lock && width.is_some();
         let spline = args.take("spline");
         let (from, dir, len) = (args.take("from"), args.take("dir"), args.take("len"));
-        let radii = self.radii(args, EXAMPLE, def);
-        self.no_positional(args, EXAMPLE, def);
-        self.finish(args, &["spline", "from", "dir", "len", "radius", "r"], def);
+        let (turns, amplitude) = (args.take("turns"), args.take("amplitude"));
+        let (towards, phase) = (args.take("towards"), args.take("phase"));
+        let (on, lift) = (args.take("on"), args.take("lift"));
+        let fan = FAN.map(|name| args.take(name));
+        let flat = args.take_word(FLAT).then_some(&function.span);
+        // The strands of a lock are as thick as their spacing when no radius
+        // is given.
+        let given = args
+            .named
+            .iter()
+            .any(|(name, _, _)| name.node == "radius" || name.node == "r");
+        let radii = if lock && !given {
+            Some(Vec::new())
+        } else {
+            self.radii(args, example, def)
+        };
+        self.no_positional(args, example, def);
+        self.finish(
+            args,
+            &[
+                "spline",
+                "from",
+                "dir",
+                "len",
+                "radius",
+                "r",
+                "turns",
+                "amplitude",
+                "towards",
+                "phase",
+                "on",
+                "lift",
+                "width",
+                "twist",
+            ]
+            .iter()
+            .chain(if lock { LOCK } else { &[] })
+            .chain(FAN.iter())
+            .copied()
+            .collect::<Vec<_>>(),
+            def,
+        );
+        let coil = self.coil((turns, amplitude), flat, towards, phase, lock || band, def);
+        let ribbon = if lock || band {
+            self.ribbon(strands, width, twist, function, example, def)
+        } else {
+            if let Some(twist) = twist {
+                self.error(
+                    def,
+                    &twist.span,
+                    Diagnostic::error("`twist` turns a band over, and this `sweep` is a round tube: it has no `width`")
+                        .help("example: sweep(from: (0, 1, 0), dir: down, len: 1, radius: 0.02, width[0.2, 0.05], twist: 180); to turn a whole shape, twist(part, angle: 30)"),
+                );
+            }
+            None
+        };
 
         let points = match (spline, from, dir, len) {
             (Some(spline), None, None, None) => {
@@ -1057,7 +1133,7 @@ impl<'a> Builder<'a> {
                         def,
                         &spline.span,
                         Diagnostic::error("`spline` is a list of points")
-                            .help(format!("example: {EXAMPLE}")),
+                            .help(format!("example: {example}")),
                     );
                     return None;
                 };
@@ -1113,18 +1189,579 @@ impl<'a> Builder<'a> {
                 self.error(
                     def,
                     &function.span,
+                    Diagnostic::error(format!(
+                        "`{}` needs either `spline[...]` or `from`, `dir` and `len`",
+                        function.node
+                    ))
+                    .help(format!("example: {example}")),
+                );
+                return None;
+            }
+        };
+        let lying = self.lying(on, lift, def);
+        let fan = self.fan(fan, function, def);
+        let (radii, coil, lying, fan) = (radii?, coil?, lying?, fan?);
+        // The line is kept out of the shape it lies on: a point that is in
+        // it, or nearer than asked, goes out along the way the field grows.
+        let keep = lying.as_ref().map(|(field, lift, fine)| {
+            move |at: Vec3, radius: f32| -> Vec3 {
+                let want = lift.unwrap_or(0.5 * radius);
+                let mut p = Vec3A::from(at);
+                for _ in 0..16 {
+                    let away = field.eval(p);
+                    if away >= want - 0.02 * fine {
+                        break;
+                    }
+                    p += field.normal(p, *fine) * (want - away);
+                }
+                p.into()
+            }
+        });
+        let keep: Option<spline::Keep> = keep.as_ref().map(|keep| keep as spline::Keep);
+        if let (Some(side), Some(towards)) = (coil.as_ref().and_then(|c| c.towards), towards) {
+            if !spline::crosses(&points, side) {
+                self.error(
+                    def,
+                    &towards.span,
+                    Diagnostic::error(format!("`towards` points along the line the {} starts on", function.node))
+                        .help("give a side across the line: for a line that goes down, `towards: right` or `towards: front`"),
+                );
+                return None;
+            }
+        }
+        let mut ribbon = if lock || band { Some(ribbon?) } else { None };
+        if let (Some(ribbon), true) = (&mut ribbon, band) {
+            ribbon.band = true;
+            ribbon.strands = 1;
+        }
+        // A band that lies on a shape bends across to follow it.
+        let lanes = if lying.is_some() { 3 } else { 1 };
+        let radii = match &ribbon {
+            Some(ribbon) if radii.is_empty() => {
+                // A little more than half the way to the next strand, so that
+                // neighbours touch and leave a groove between them.
+                let widest = ribbon.width.iter().copied().fold(0.0, f32::max);
+                vec![0.6 * widest / (ribbon.strands - 1) as f32]
+            }
+            _ => radii,
+        };
+        if let Some((fan, copies)) = &fan {
+            let each = ribbon.as_ref().map_or(1, |ribbon| ribbon.strands);
+            if fan.count * each > MOST_CHAINS {
+                self.error(
+                    def,
+                    &copies.span,
+                    Diagnostic::error(format!(
+                        "{} copies of {each} strands are {} strands, and one part takes {MOST_CHAINS}",
+                        fan.count,
+                        fan.count * each
+                    ))
+                    .help(format!(
+                        "at most {} copies of this lock, or fewer and thicker strands in each",
+                        MOST_CHAINS / each
+                    )),
+                );
+                return None;
+            }
+            let make = |points: &[Vec3],
+                        radii: &[f32],
+                        coil: Option<&spline::Coil>,
+                        ribbon: Option<&spline::Ribbon>| match ribbon {
+                Some(ribbon) if ribbon.band => {
+                    let (middle, face) = spline::band(points, radii, coil, ribbon, keep, lanes);
+                    (middle, Vec::new(), face)
+                }
+                Some(ribbon) => {
+                    let (middle, strands) = spline::ribbon(points, radii, coil, ribbon, keep);
+                    (middle, strands, Vec::new())
+                }
+                None => {
+                    let chain = spline::wound(points, radii, coil, keep);
+                    (chain.clone(), vec![chain], Vec::new())
+                }
+            };
+            // The side a coil starts on, or the strands lie towards, turns
+            // with each copy, so it is settled here and not on each line.
+            let start = (points[1] - points[0]).normalize_or_zero();
+            let upright = if start.y.abs() > 0.9 {
+                Vec3::Z
+            } else {
+                Vec3::Y
+            };
+            let side = coil.as_ref().and_then(|c| c.towards).unwrap_or(upright);
+            let carrier = coil.as_ref().map_or(
+                spline::Coil {
+                    turns: 0.0,
+                    amplitude: vec![0.0],
+                    flat: true,
+                    towards: None,
+                    phase: 0.0,
+                },
+                |c| spline::Coil {
+                    turns: c.turns,
+                    amplitude: c.amplitude.clone(),
+                    flat: c.flat,
+                    towards: None,
+                    phase: c.phase,
+                },
+            );
+            let wound = coil.is_some() || ribbon.is_some();
+            // It is anchored along the line as it is written.
+            let (middle, _, _) = make(&points, &radii, coil.as_ref(), ribbon.as_ref());
+            let whole = fan.spread.abs() >= std::f32::consts::TAU - 1e-4;
+            let step = if whole {
+                fan.spread / fan.count as f32
+            } else {
+                fan.spread / (fan.count - 1) as f32
+            };
+            let mut chains = Vec::with_capacity(fan.count * each);
+            let mut face = Vec::new();
+            for i in 0..fan.count {
+                let roll = |channel: u32| fan.vary * chance(fan.seed, i as u32, channel);
+                // A whole turn starts on the line; a fan has it in its middle.
+                let place = if whole {
+                    i as f32
+                } else {
+                    i as f32 - 0.5 * (fan.count - 1) as f32
+                };
+                let angle = step * (place + 0.4 * roll(0));
+                let turn = |v: Vec3| turned(v, fan.axis, angle);
+                let mut line: Vec<Vec3> = points
+                    .iter()
+                    .map(|p| fan.around + turn(*p - fan.around))
+                    .collect();
+                // Each leans its own way, more the farther from its start.
+                let lean = Vec3::new(roll(1), roll(2), roll(3)) * 0.12;
+                let mut walked = 0.0;
+                for k in 1..line.len() {
+                    walked += (points[k] - points[k - 1]).length();
+                    line[k] += lean * walked;
+                }
+                let share = 1.0 - 0.35 * fan.vary * (0.5 + 0.5 * chance(fan.seed, i as u32, 4));
+                if share < 0.999 {
+                    line = spline::shortened(&line, share);
+                }
+                let size = 1.0 + 0.25 * roll(5);
+                let radii: Vec<f32> = radii.iter().map(|r| r * size).collect();
+                let ribbon = ribbon.as_ref().map(|ribbon| spline::Ribbon {
+                    strands: ribbon.strands,
+                    width: ribbon.width.iter().map(|w| w * size).collect(),
+                    twist: ribbon.twist,
+                    band: ribbon.band,
+                });
+                let swing = 1.0 + 0.4 * roll(7);
+                let coil = wound.then(|| spline::Coil {
+                    turns: (carrier.turns * share * (1.0 + 0.3 * roll(6)))
+                        .clamp(-spline::MOST_TURNS, spline::MOST_TURNS),
+                    amplitude: carrier.amplitude.iter().map(|a| a * swing).collect(),
+                    flat: carrier.flat,
+                    towards: Some(turn(side)),
+                    phase: carrier.phase + std::f32::consts::PI * roll(8),
+                });
+                let (_, strands, triangles) = make(&line, &radii, coil.as_ref(), ribbon.as_ref());
+                chains.extend(strands);
+                face.extend(triangles);
+            }
+            if face.len() > MOST_TRIANGLES {
+                self.error(
+                    def,
+                    &copies.span,
+                    Diagnostic::error(format!(
+                        "{} copies of this band are {} triangles, and one part takes {MOST_TRIANGLES}",
+                        fan.count,
+                        face.len()
+                    ))
+                    .help(format!(
+                        "about {} copies of it fit; a band that waves or turns less, or does not lie on a shape, takes fewer triangles",
+                        fan.count * MOST_TRIANGLES / face.len()
+                    )),
+                );
+                return None;
+            }
+            if band {
+                let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
+                let node = Node::shell(face, part);
+                let mut frame = Frame::of_chain(&node, all);
+                frame.axis = Some(Arc::new(middle));
+                return Some(Shape { node, frame });
+            }
+            let all: Vec<(Vec3, f32)> = chains.iter().flatten().copied().collect();
+            let node = Node::strands(chains, part);
+            let mut frame = Frame::of_chain(&node, all);
+            frame.axis = Some(Arc::new(middle));
+            return Some(Shape { node, frame });
+        }
+        if let Some(ribbon) = ribbon.as_ref().filter(|ribbon| ribbon.band) {
+            let (middle, face) = spline::band(&points, &radii, coil.as_ref(), ribbon, keep, lanes);
+            let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
+            let node = Node::shell(face, part);
+            let mut frame = Frame::of_chain(&node, all);
+            frame.axis = Some(Arc::new(middle));
+            return Some(Shape { node, frame });
+        }
+        if let Some(ribbon) = &ribbon {
+            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), ribbon, keep);
+            let all: Vec<(Vec3, f32)> = strands.iter().flatten().copied().collect();
+            let node = Node::strands(strands, part);
+            let mut frame = Frame::of_chain(&node, all);
+            // It is anchored along its middle, not along one of its strands.
+            frame.axis = Some(Arc::new(middle));
+            return Some(Shape { node, frame });
+        }
+        if let (Some(coil), Some(turns)) = (coil.as_ref().filter(|c| !c.flat), turns) {
+            // Turns closer than the tube is thick are one ribbed body.
+            let thick = 2.0 * radii.iter().copied().fold(0.0, f32::max);
+            let length = spline::length(&points);
+            if length / coil.turns.abs() < thick {
+                self.warn(
+                    def,
+                    &turns.span,
+                    Diagnostic::warning(format!(
+                        "the turns are {:.3} apart and the tube is {:.3} thick, so they join into one ribbed body",
+                        length / coil.turns.abs(),
+                        thick
+                    ))
+                    .help(format!(
+                        "for turns that stay apart, use fewer than {:.1} turns or a radius under {:.3}",
+                        length / thick,
+                        0.5 * length / coil.turns.abs()
+                    )),
+                );
+            }
+        }
+        let chain = spline::wound(&points, &radii, coil.as_ref(), keep);
+        let node = Node::sweep(chain.clone(), part);
+        let frame = Frame::of_chain(&node, chain);
+        Some(Shape { node, frame })
+    }
+
+    /// `turns` and `amplitude` of a `sweep`: the tube wound around its curve.
+    /// The outer `None` is an error; the inner one is a plain sweep.
+    fn coil(
+        &mut self,
+        (turns, amplitude): (Option<&'a Spanned<Expr>>, Option<&'a Spanned<Expr>>),
+        flat: Option<&Span>,
+        towards: Option<&'a Spanned<Expr>>,
+        phase: Option<&'a Spanned<Expr>>,
+        lock: bool,
+        def: usize,
+    ) -> Option<Option<spline::Coil>> {
+        const EXAMPLE: &str =
+            "sweep(from: (0, 0, 0), dir: back, len: 0.6, radius[0.05, 0.02], turns: 2.5, amplitude: 0.1)";
+        let (turns, amplitude) = match (turns, amplitude) {
+            (None, None) => {
+                // What shapes a coil means nothing without one, but for the
+                // side the strands of a lock lie towards.
+                let stray = [
+                    flat.map(|span| ("flat", span)),
+                    towards
+                        .filter(|_| !lock)
+                        .map(|value| ("towards", &value.span)),
+                    phase.map(|value| ("phase", &value.span)),
+                ];
+                let Some((name, span)) = stray.into_iter().flatten().next() else {
+                    let Some(towards) = towards else {
+                        return Some(None);
+                    };
+                    return self.direction(towards, "towards", def).map(|side| {
+                        Some(spline::Coil {
+                            turns: 0.0,
+                            amplitude: vec![0.0],
+                            flat: true,
+                            towards: Some(side),
+                            phase: 0.0,
+                        })
+                    });
+                };
+                self.error(
+                    def,
+                    span,
+                    Diagnostic::error(format!(
+                        "`{name}` shapes a coiled `sweep`, and this one has no `turns` and `amplitude`"
+                    ))
+                    .help(format!("example: {EXAMPLE}")),
+                );
+                return None;
+            }
+            (Some(turns), Some(amplitude)) => (turns, amplitude),
+            (Some(alone), None) | (None, Some(alone)) => {
+                self.error(
+                    def,
+                    &alone.span,
                     Diagnostic::error(
-                        "`sweep` needs either `spline[...]` or `from`, `dir` and `len`",
+                        "a coiled `sweep` needs both `turns` and `amplitude`: how many times it goes around its curve and how far from it",
                     )
                     .help(format!("example: {EXAMPLE}")),
                 );
                 return None;
             }
         };
-        let chain = spline::sample(&points, &radii?);
-        let node = Node::sweep(chain.clone(), part);
-        let frame = Frame::of_chain(&node, chain);
-        Some(Shape { node, frame })
+        let count = self.number(turns, def);
+        let items: Vec<&'a Spanned<Expr>> = match &amplitude.node {
+            Expr::List(items) => items.iter().collect(),
+            _ => vec![amplitude],
+        };
+        let far: Vec<Option<f32>> = items.iter().map(|item| self.number(item, def)).collect();
+        let far = far.into_iter().collect::<Option<Vec<f32>>>();
+        let towards = match towards {
+            Some(value) => self.direction(value, "towards", def).map(Some),
+            None => Some(None),
+        };
+        let phase = match phase {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let (count, far, towards, phase) = (count?, far?, towards?, phase?);
+        if count == 0.0 || count.abs() > spline::MOST_TURNS {
+            self.error(
+                def,
+                &turns.span,
+                Diagnostic::error(format!(
+                    "`turns` is from {} to {} and not zero, got {}",
+                    -spline::MOST_TURNS,
+                    spline::MOST_TURNS,
+                    count
+                ))
+                .help("a negative number winds the other way; more turns than that do not fit in one sweep, and a second sweep does not carry the coil on, so make the tube thicker or the line shorter instead"),
+            );
+            return None;
+        }
+        if far.iter().any(|a| *a < 0.0) || !far.iter().any(|a| *a > 0.0) {
+            self.error(
+                def,
+                &amplitude.span,
+                Diagnostic::error(
+                    "`amplitude` is how far the tube goes from its curve: no value below zero and at least one above",
+                )
+                .help("one value all along, `amplitude: 0.1`, or a profile like the radius, `amplitude[0, 0.1, 0.04]`"),
+            );
+            return None;
+        }
+        Some(Some(spline::Coil {
+            turns: count,
+            amplitude: far,
+            flat: flat.is_some(),
+            towards,
+            phase: phase.to_radians(),
+        }))
+    }
+
+    /// `copies` of a `sweep` or a `lock` and what places them, in the order of
+    /// [`FAN`]. The outer `None` is an error; the inner one is a single line.
+    fn fan(
+        &mut self,
+        [copies, around, axis, spread, vary, seed]: [Option<&'a Spanned<Expr>>; 6],
+        function: &'a Spanned<String>,
+        def: usize,
+    ) -> Option<Option<(Fan, &'a Spanned<Expr>)>> {
+        const EXAMPLE: &str =
+            "lock(spline[head.front, (0, 0.2, 0.9), (0, -0.6, 0.8)], width[0.2, 0.04], on: head, copies: 9, around: head.center, spread: 240, vary: 0.5)";
+        let Some(copies) = copies else {
+            let stray = [around, axis, spread, vary, seed];
+            let Some((name, value)) = FAN[1..].iter().zip(stray).find_map(|(n, v)| Some((n, v?)))
+            else {
+                return Some(None);
+            };
+            self.error(
+                def,
+                &value.span,
+                Diagnostic::error(format!(
+                    "`{name}` places the copies of a `{}`, and this one has no `copies`",
+                    function.node
+                ))
+                .help(format!("example: {EXAMPLE}")),
+            );
+            return None;
+        };
+        let count = self.number(copies, def);
+        let centre = match around {
+            Some(value) => self.point(value, def),
+            None => {
+                self.error(
+                    def,
+                    &copies.span,
+                    Diagnostic::error("`copies` needs `around`: the point the copies turn about")
+                        .help(format!("example: {EXAMPLE}")),
+                );
+                None
+            }
+        };
+        let axis = match axis {
+            Some(value) => self.direction(value, "axis", def),
+            None => Some(Vec3::Y),
+        };
+        let mut number = |value: Option<&'a Spanned<Expr>>, or: f32| match value {
+            Some(value) => self.number(value, def),
+            None => Some(or),
+        };
+        let (angle, varied, seeded) = (number(spread, 360.0), number(vary, 0.0), number(seed, 0.0));
+        let (count, centre, axis) = (count?, centre?, axis?);
+        let (angle, varied, seeded) = (angle?, varied?, seeded?);
+        if count.fract() != 0.0 || count < 2.0 || count > MOST_COPIES as f32 {
+            self.error(
+                def,
+                &copies.span,
+                Diagnostic::error(format!(
+                    "`copies` is a whole number from 2 to {MOST_COPIES}, got {count}"
+                ))
+                .help("it counts the line as written too: `copies: 2` is that one and one more"),
+            );
+            return None;
+        }
+        if let Some(value) = spread.filter(|_| angle == 0.0 || angle.abs() > 360.0) {
+            self.error(
+                def,
+                &value.span,
+                Diagnostic::error(format!(
+                    "`spread` is the angle from the first copy to the last, up to 360 degrees and not zero, got {angle}"
+                ))
+                .help("`spread: 360`, or none, is all the way round; `spread: 120` is a fan with the line as written in its middle"),
+            );
+            return None;
+        }
+        if let Some(value) = vary.filter(|_| !(0.0..=1.0).contains(&varied)) {
+            self.error(
+                def,
+                &value.span,
+                Diagnostic::error(format!("`vary` is from 0 to 1, got {varied}"))
+                    .help("0, or none, makes the copies the same; 0.3 is a tidy head of hair and 1 a wild one"),
+            );
+            return None;
+        }
+        if let Some(value) =
+            seed.filter(|_| seeded.fract() != 0.0 || !(0.0..=65535.0).contains(&seeded))
+        {
+            self.error(
+                def,
+                &value.span,
+                Diagnostic::error(format!(
+                    "`seed` is a whole number from 0 to 65535, got {seeded}"
+                ))
+                .help("another seed is another draw of the same variation: `seed: 2`"),
+            );
+            return None;
+        }
+        Some(Some((
+            Fan {
+                count: count as usize,
+                around: centre,
+                axis,
+                spread: angle.to_radians(),
+                vary: varied,
+                seed: seeded as u32,
+            },
+            copies,
+        )))
+    }
+
+    /// `on` and `lift` of a `sweep` or a `lock`: the shape it lies on, as its
+    /// field, how far from it the centre of the tube stays (half the radius
+    /// when `None`) and a length that is small beside the shape. The outer
+    /// `None` is an error; the inner one is a line that lies on nothing.
+    #[allow(clippy::type_complexity)]
+    fn lying(
+        &mut self,
+        on: Option<&'a Spanned<Expr>>,
+        lift: Option<&'a Spanned<Expr>>,
+        def: usize,
+    ) -> Option<Option<(Program, Option<f32>, f32)>> {
+        let Some(on) = on else {
+            if let Some(lift) = lift {
+                self.error(
+                    def,
+                    &lift.span,
+                    Diagnostic::error("`lift` is how far the line stays from the shape it lies on, and this one has no `on`")
+                        .help("name the shape, as in `on: head, lift: 0.02`, or leave `lift` out"),
+                );
+                return None;
+            }
+            return Some(None);
+        };
+        let shape = self.shape(on, def);
+        let lift = match lift {
+            Some(value) => match self.number(value, def) {
+                Some(lift) if lift < 0.0 => {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!("`lift` is a distance out of the shape, got {lift}"))
+                            .help("`lift: 0` keeps the centre of the tube on the surface, so half of it is sunk; left out, it is half the radius"),
+                    );
+                    None
+                }
+                other => other.map(Some),
+            },
+            None => Some(None),
+        };
+        let (shape, lift) = (shape?, lift?);
+        let bounds = shape.node.bounds();
+        let fine = 1e-3 * (bounds.max - bounds.min).length().max(1e-3);
+        Some(Some((Program::compile(&shape.node), lift, fine)))
+    }
+
+    /// `strands`, `width` and `twist` of a `lock`: its strands side by side.
+    fn ribbon(
+        &mut self,
+        strands: Option<&'a Spanned<Expr>>,
+        width: Option<&'a Spanned<Expr>>,
+        twist: Option<&'a Spanned<Expr>>,
+        function: &'a Spanned<String>,
+        example: &str,
+        def: usize,
+    ) -> Option<spline::Ribbon> {
+        let count = match strands {
+            Some(value) => self.number(value, def),
+            None => Some(5.0),
+        };
+        let twist = match twist {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let Some(width) = width else {
+            self.error(
+                def,
+                &function.span,
+                Diagnostic::error("`lock` needs `width`: from its first strand to its last")
+                    .help(format!("example: {example}")),
+            );
+            return None;
+        };
+        let items: Vec<&'a Spanned<Expr>> = match &width.node {
+            Expr::List(items) => items.iter().collect(),
+            _ => vec![width],
+        };
+        let wide: Vec<Option<f32>> = items.iter().map(|item| self.number(item, def)).collect();
+        let wide = wide.into_iter().collect::<Option<Vec<f32>>>();
+        let (count, twist, wide) = (count?, twist?, wide?);
+        if count.fract() != 0.0 || count < 2.0 || count > spline::MOST_STRANDS as f32 {
+            self.error(
+                def,
+                strands.map_or(&function.span, |value| &value.span),
+                Diagnostic::error(format!(
+                    "`strands` is a whole number from 2 to {}, got {count}",
+                    spline::MOST_STRANDS
+                ))
+                .help("one strand is a `sweep`; for more, lay two locks side by side"),
+            );
+            return None;
+        }
+        if wide.iter().any(|w| *w < 0.0) || !wide.iter().any(|w| *w > 0.0) {
+            self.error(
+                def,
+                &width.span,
+                Diagnostic::error(
+                    "`width` is from the first strand to the last: no value below zero and at least one above",
+                )
+                .help("one value all along, `width: 0.12`, or a profile like the radius, `width[0.12, 0.03]`, where a small last one gathers the strands into a tip"),
+            );
+            return None;
+        }
+        Some(spline::Ribbon {
+            strands: count as usize,
+            width: wide,
+            twist: twist.to_radians(),
+            band: false,
+        })
     }
 
     /// `twist`, `bend` and `taper`: the shape deformed along an axis.
@@ -1485,7 +2122,7 @@ impl<'a> Builder<'a> {
             }
             _ => {
                 let message = if brush == Brush::Flatten {
-                    "`flatten` needs `at` (the middle of the flat area)".to_string()
+                    "`flatten` needs `at` (the middle of the flat area): it is a dab only, with no stroke".to_string()
                 } else {
                     format!("`{kind}` needs one of: `at` (a dab), `from` and `to` (a straight stroke), `spline[...]` (a curved one)")
                 };
@@ -2432,6 +3069,37 @@ fn on_surface(node: &Node, from: Vec3, out: f32) -> Option<Vec3> {
     }
     // A brush or a relief can leave the walk a little off: that much is fine.
     (d.abs() < eps * 2.0 + program.moved()).then(|| Vec3::from(q + program.normal(q, eps) * out))
+}
+
+/// The copies of a line turned about an axis, each a little different.
+struct Fan {
+    count: usize,
+    /// A point of the axis.
+    around: Vec3,
+    /// Its direction, of length one.
+    axis: Vec3,
+    /// From the first copy to the last, in radians; a whole turn is a ring.
+    spread: f32,
+    /// How much the copies differ, 0 to 1.
+    vary: f32,
+    seed: u32,
+}
+
+/// `v` turned by `angle` radians about `axis`, of length one.
+fn turned(v: Vec3, axis: Vec3, angle: f32) -> Vec3 {
+    let (sin, cos) = angle.sin_cos();
+    v * cos + axis.cross(v) * sin + axis * (axis.dot(v) * (1.0 - cos))
+}
+
+/// A number from -1 to 1 that is always the same for the same seed, copy
+/// and thing it varies.
+fn chance(seed: u32, copy: u32, channel: u32) -> f32 {
+    let mut x = ((seed as u64) << 40 | (copy as u64) << 8 | channel as u64)
+        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^= x >> 31;
+    (x >> 40) as f32 / (1u64 << 23) as f32 - 1.0
 }
 
 fn is_inward(value: &Spanned<Expr>) -> bool {

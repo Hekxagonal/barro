@@ -504,6 +504,7 @@ fn export_thins_a_mesh_over_the_budget() {
         format: Format::Stl,
         height_mm: 40.0,
         resolution: 120,
+        cell_mm: None,
         max_triangles,
     };
     let full = export(&program, &folder.join("full.stl"), options(None)).unwrap();
@@ -512,7 +513,11 @@ fn export_thins_a_mesh_over_the_budget() {
     assert_eq!(full.thinned_from, None);
     assert_eq!(thin.thinned_from, Some(full.triangles));
     assert!(thin.triangles <= 8002 && thin.bytes < full.bytes / 3);
-    assert_eq!(thin.size_mm[2], 40.0);
+    // The scale is the one of the surface: a thinned mesh may have lost a
+    // hair of its height, and is not stretched to make up for it.
+    assert!((full.size_mm[2] - 40.0).abs() < 0.01, "{:?}", full.size_mm);
+    assert!((thin.size_mm[2] - 40.0).abs() < 0.05, "{:?}", thin.size_mm);
+    assert_eq!(full.mm_per_unit, thin.mm_per_unit);
     let roomy = export(
         &program,
         &folder.join("roomy.stl"),
@@ -521,4 +526,400 @@ fn export_thins_a_mesh_over_the_budget() {
     .unwrap();
     assert_eq!(roomy.thinned_from, None);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Shape of each triangle, from 1 for an equilateral one down to 0 for a
+/// needle: 4 * sqrt(3) * area over the sum of the squared edges.
+fn qualities(mesh: &Mesh) -> Vec<f32> {
+    mesh.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| {
+            let [a, b, c] = t.map(|i| Vec3::from(mesh.positions[i as usize]));
+            let edges =
+                (b - a).length_squared() + (c - b).length_squared() + (a - c).length_squared();
+            4.0 * 3f32.sqrt() * 0.5 * (b - a).cross(c - a).length() / edges.max(f32::MIN_POSITIVE)
+        })
+        .collect()
+}
+
+/// Four straight fingers on a palm: thin tubes, nearly flat along their length.
+fn fingers() -> Program {
+    let mut hand = Node::ellipsoid(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.45, 0.4, 0.12), 0);
+    for (i, x) in [-0.33f32, -0.11, 0.11, 0.33].into_iter().enumerate() {
+        let finger = Node::capsule(
+            Vec3::new(x, 0.3, 0.0),
+            Vec3::new(x * 1.2, 1.2 - x.abs() * 0.4, 0.02),
+            0.095,
+            0.075,
+            i as u16 + 1,
+        );
+        hand = Node::blend(hand, finger, 0.06);
+    }
+    Program::compile(&hand)
+}
+
+#[test]
+fn decimation_leaves_no_slivers_along_a_tube() {
+    let program = fingers();
+    let full = extract(
+        &program,
+        MeshOptions {
+            resolution: 200,
+            sharp: true,
+        },
+    );
+    let cell = program.bounds().size().max_element() / 200.0;
+    let mut thin = decimate(&full, full.triangle_count() / 15);
+    thin.refit(&program, cell);
+    assert_eq!(thin.edge_defects(), (0, 0));
+    let quality = qualities(&thin);
+    let slivers = quality.iter().filter(|q| **q < 0.3).count() as f32 / quality.len() as f32;
+    let worst = quality.iter().copied().fold(f32::MAX, f32::min);
+    assert!(worst > 0.02, "a triangle has a shape of {worst}");
+    assert!(
+        slivers < 0.01,
+        "{:.1}% of the triangles are slivers",
+        slivers * 100.0
+    );
+}
+
+#[test]
+fn the_scale_of_an_export_does_not_change_with_the_grid() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    // A strand that tapers to a tip thinner than a cell: from the round end
+    // at 1.603 to the tip at 1.3996, around the line x = 0.1.
+    let program = Program::compile(&Node::sweep(
+        vec![
+            (Vec3::new(0.1, 1.6, 0.0), 0.003),
+            (Vec3::new(0.1, 1.4, 0.0), 0.0004),
+        ],
+        0,
+    ));
+    let scale = 200.0 / 0.2034;
+    let folder = std::env::temp_dir().join(format!("barro-scale-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for resolution in [120, 200, 600] {
+        let path = folder.join(format!("strand-{resolution}.obj"));
+        let options = ExportOptions {
+            format: Format::Obj,
+            height_mm: 200.0,
+            resolution,
+            cell_mm: None,
+            max_triangles: None,
+        };
+        let report = export(&program, &path, options).unwrap();
+        assert!(
+            (report.mm_per_unit - scale).abs() < 0.05,
+            "at {resolution}: {} mm per unit, not {scale}",
+            report.mm_per_unit
+        );
+        // The mesh is where the model is: around x = 0.1, times the scale.
+        let text = std::fs::read_to_string(&path).unwrap();
+        let xs: Vec<f32> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("v "))
+            .map(|line| line.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        let (low, high) = xs
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(*x), hi.max(*x)));
+        let middle = (low + high) / 2.0;
+        assert!(
+            (middle - 0.1 * scale).abs() < 0.1,
+            "at {resolution}: the strand is around x = {middle} mm, not {}",
+            0.1 * scale
+        );
+        // What the grid lost of the tip is missing from the mesh, not added
+        // to the scale.
+        assert!(report.size_mm[2] <= 200.01, "{:?}", report.size_mm);
+    }
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+mod in_place {
+    use barro_mesh::export::{export, export_in_place, ExportOptions, Format, Piece};
+    use barro_sdf::{Node, Program, Vec3};
+
+    /// A ball on the bed and a smaller one above it, not touching: the whole
+    /// is 3 tall, from -1 to 2.
+    fn two_balls() -> (Program, Program, Program) {
+        let low = Node::sphere(Vec3::new(0.0, 0.0, 0.0), 1.0, 0);
+        let high = Node::sphere(Vec3::new(0.5, 1.6, 0.2), 0.4, 1);
+        (
+            Program::compile(&low),
+            Program::compile(&high),
+            Program::compile(&Node::blend(low, high, 0.0)),
+        )
+    }
+
+    fn options(format: Format) -> ExportOptions {
+        ExportOptions {
+            format,
+            height_mm: 60.0,
+            resolution: 48,
+            cell_mm: None,
+            max_triangles: None,
+        }
+    }
+
+    fn folder(name: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("barro-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn glb_json(bytes: &[u8]) -> serde_json::Value {
+        let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        serde_json::from_slice(&bytes[20..20 + length]).unwrap()
+    }
+
+    #[test]
+    fn parts_keep_their_place_and_the_scale_of_the_whole_model() {
+        let (low, high, whole) = two_balls();
+        let pieces = [
+            Piece {
+                name: "low",
+                program: &low,
+            },
+            Piece {
+                name: "high",
+                program: &high,
+            },
+        ];
+        let folder = folder("in-place");
+        let path = folder.join("balls.glb");
+        let done = export_in_place(&pieces, &whole, &path, options(Format::Glb)).unwrap();
+        // 60 mm for the 3 units of the whole model, not for each part.
+        assert!(
+            (done.mm_per_unit - 20.0).abs() < 1e-3,
+            "{}",
+            done.mm_per_unit
+        );
+        assert_eq!(done.files, vec![path.clone()]);
+        assert_eq!(done.parts.len(), 2);
+        assert!(done.parts.iter().all(|(_, report)| report.watertight));
+        let (name, report) = &done.parts[1];
+        assert_eq!(name, "high");
+        assert!(
+            (report.size_mm[2] - 16.0).abs() < 0.05,
+            "{:?}",
+            report.size_mm
+        );
+
+        let json = glb_json(&std::fs::read(&path).unwrap());
+        assert_eq!(json["scenes"][0]["nodes"], serde_json::json!([0, 1]));
+        assert_eq!(json["nodes"][0]["name"], "low");
+        assert_eq!(json["nodes"][1]["name"], "high");
+        assert_eq!(
+            json["meshes"][1]["primitives"][0]["attributes"]["POSITION"],
+            3
+        );
+        // The small ball is where it is in the model: around (0.5, 1.6, 0.2),
+        // 0.4 of radius, at 20 mm a unit, in metres.
+        let bound = |which: &str, axis: usize| json["accessors"][3][which][axis].as_f64().unwrap();
+        for (axis, centre) in [0.5, 1.6, 0.2].into_iter().enumerate() {
+            let (low, high) = (bound("min", axis), bound("max", axis));
+            assert!(
+                (low - (centre - 0.4) * 0.02).abs() < 2e-5
+                    && (high - (centre + 0.4) * 0.02).abs() < 2e-5,
+                "axis {axis}: {low} to {high}"
+            );
+        }
+        // Every view lies inside the buffer and they do not overlap.
+        let mut end = 0;
+        for view in json["bufferViews"].as_array().unwrap() {
+            assert_eq!(view["byteOffset"].as_u64().unwrap(), end);
+            end += view["byteLength"].as_u64().unwrap();
+        }
+        assert_eq!(json["buffers"][0]["byteLength"].as_u64().unwrap(), end);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn every_format_holds_each_part_under_its_name() {
+        let (low, high, whole) = two_balls();
+        let pieces = [
+            Piece {
+                name: "low",
+                program: &low,
+            },
+            Piece {
+                name: "high",
+                program: &high,
+            },
+        ];
+        let folder = folder("each-format");
+
+        let path = folder.join("balls.obj");
+        let done = export_in_place(&pieces, &whole, &path, options(Format::Obj)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let objects: Vec<&str> = text.lines().filter(|l| l.starts_with("o ")).collect();
+        assert_eq!(objects, ["o low", "o high"]);
+        let vertices = text.lines().filter(|l| l.starts_with("v ")).count();
+        assert_eq!(
+            vertices,
+            done.parts[0].1.vertices + done.parts[1].1.vertices
+        );
+        // The faces of the second object count on from the first.
+        let last = text.lines().rfind(|l| l.starts_with("f ")).unwrap();
+        let corner: usize = last.split(['/', ' ']).nth(1).unwrap().parse().unwrap();
+        assert!(
+            corner > done.parts[0].1.vertices && corner <= vertices,
+            "{last}"
+        );
+
+        let path = folder.join("balls.3mf");
+        export_in_place(&pieces, &whole, &path, options(Format::ThreeMf)).unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let mut model = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("3D/3dmodel.model").unwrap(),
+            &mut model,
+        )
+        .unwrap();
+        assert!(
+            model.contains("<object id=\"1\" name=\"low\"")
+                && model.contains("<object id=\"2\" name=\"high\"")
+        );
+        assert_eq!(model.matches("<item ").count(), 2);
+
+        // An STL holds one mesh: a file for each part, the high one above
+        // the bed by as much as it is above the bottom of the model.
+        let path = folder.join("balls.stl");
+        let done = export_in_place(&pieces, &whole, &path, options(Format::Stl)).unwrap();
+        assert_eq!(
+            done.files,
+            vec![folder.join("balls-low.stl"), folder.join("balls-high.stl")]
+        );
+        let lowest = |file: &std::path::Path| {
+            let bytes = std::fs::read(file).unwrap();
+            let triangles = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+            (0..triangles * 3)
+                .map(|corner| {
+                    let at = 84 + corner / 3 * 50 + 12 + corner % 3 * 12 + 8;
+                    f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+                })
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(
+            lowest(&done.files[0]).abs() < 0.02,
+            "{}",
+            lowest(&done.files[0])
+        );
+        // From -1 up to 1.6 - 0.4, at 20 mm a unit.
+        assert!(
+            (lowest(&done.files[1]) - 44.0).abs() < 0.05,
+            "{}",
+            lowest(&done.files[1])
+        );
+
+        // One part alone goes to the file that was named.
+        let path = folder.join("high.stl");
+        let done = export_in_place(&pieces[1..], &whole, &path, options(Format::Stl)).unwrap();
+        assert_eq!(done.files, vec![path.clone()]);
+        assert!((lowest(&path) - 44.0).abs() < 0.05);
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn a_cell_in_millimetres_gives_every_part_the_same_detail() {
+        let (low, high, whole) = two_balls();
+        let pieces = [
+            Piece {
+                name: "low",
+                program: &low,
+            },
+            Piece {
+                name: "high",
+                program: &high,
+            },
+        ];
+        let folder = folder("cell");
+        let path = folder.join("balls.glb");
+        let by_cell = ExportOptions {
+            cell_mm: Some(0.5),
+            ..options(Format::Glb)
+        };
+        let done = export_in_place(&pieces, &whole, &path, by_cell).unwrap();
+        // Triangles for each square millimetre: 2 r = 40 mm and 16 mm.
+        let density = |index: usize, radius_mm: f32| {
+            done.parts[index].1.triangles as f32
+                / (4.0 * std::f32::consts::PI * radius_mm * radius_mm)
+        };
+        let (large, small) = (density(0, 20.0), density(1, 8.0));
+        assert!(
+            (large / small - 1.0).abs() < 0.1,
+            "{large} and {small} triangles for each square millimetre"
+        );
+        // About three triangles for each square of 0.5 mm.
+        assert!((10.0..14.0).contains(&large), "{large}");
+
+        // By count, each part has the same number of cells whatever its size.
+        let by_count = export_in_place(&pieces, &whole, &path, options(Format::Glb)).unwrap();
+        let ratio = by_count.parts[0].1.triangles as f32 / by_count.parts[1].1.triangles as f32;
+        assert!((0.8..1.25).contains(&ratio), "{ratio}");
+
+        // The whole model takes a cell too.
+        let whole_by_cell = export(&whole, &path, by_cell).unwrap();
+        assert!(whole_by_cell.watertight);
+        assert!(whole_by_cell.triangles > done.parts[0].1.triangles);
+
+        // A cell too small for the piece is refused, with the smallest that fits.
+        let too_small = ExportOptions {
+            cell_mm: Some(0.01),
+            ..options(Format::Glb)
+        };
+        let error = export_in_place(&pieces, &whole, &path, too_small).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("`low`") && message.contains("use a cell of at least"),
+            "{message}"
+        );
+        assert!(export(&whole, &path, too_small).is_err());
+        std::fs::remove_dir_all(&folder).ok();
+    }
+}
+
+#[test]
+fn an_export_says_when_the_grid_broke_the_model_into_pieces() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    // A ball with a hair that ends thinner than a coarse cell.
+    let hair = Node::sweep(
+        vec![
+            (Vec3::new(0.0, 0.9, 0.0), 0.05),
+            (Vec3::new(0.3, 1.9, 0.0), 0.012),
+            (Vec3::new(0.35, 2.1, 0.0), 0.02),
+            (Vec3::new(0.4, 2.3, 0.0), 0.004),
+        ],
+        1,
+    );
+    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
+    let program = Program::compile(&Node::blend(ball.clone(), hair, 0.0));
+    let folder = std::env::temp_dir().join(format!("barro-loose-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let options = |resolution| ExportOptions {
+        format: Format::Stl,
+        height_mm: 100.0,
+        resolution,
+        cell_mm: None,
+        max_triangles: None,
+    };
+    let coarse = export(&program, &folder.join("coarse.stl"), options(120)).unwrap();
+    // Every piece is closed, which is all that `watertight` says.
+    assert!(coarse.watertight && coarse.pieces > 1, "{}", coarse.pieces);
+    let said = coarse.loose().expect("loose pieces are told");
+    assert!(
+        said.contains(&format!("in {} separate pieces", coarse.pieces))
+            && said.contains("a smaller cell keeps whole"),
+        "{said}"
+    );
+    let fine = export(&program, &folder.join("fine.stl"), options(900)).unwrap();
+    assert_eq!((fine.pieces, fine.loose()), (1, None));
+    // A cavity is not a piece: a hollow ball is one solid.
+    let shell = Program::compile(&Node::hollow(ball, 0.2));
+    let hollow = export(&shell, &folder.join("hollow.stl"), options(80)).unwrap();
+    assert_eq!(hollow.pieces, 1);
+    std::fs::remove_dir_all(&folder).ok();
 }
