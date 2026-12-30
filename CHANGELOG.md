@@ -2,6 +2,21 @@
 
 What changed for someone who uses Barro, newest first. The engine is below 1.0: the language and the tools may still change between versions.
 
+## 0.3.0
+
+- **Coils and waves.** A `sweep` winds around its own line with `turns` and `amplitude`: a curly tail, a spring, a spiral horn. With `flat` it is a wave in one plane; `towards` and `phase` say on which side and where it starts.
+- **Locks.** `lock` is strands side by side on one line, as one part, that waves, coils as a ringlet, narrows to a tip and turns over with `twist`: a lock of hair, a tassel, a braid.
+- **Bands.** A `sweep` with `width` is one flat body with round edges: a ribbon, a strap, a leaf, a fin.
+- **A line laid on a shape.** `on: head` moves a `sweep` or a `lock` out to the surface of a shape wherever it would be inside it, and `lift` says how far out it stays: hair on a head, a strap, a seam.
+- **Copies.** `copies` repeats a `sweep` or a `lock` about an axis (`around`, `axis`, `spread`), and `vary` with `seed` makes each copy its own: a head of hair, a mane, petals, the legs of a spider.
+- **`guide`** has three new groups for these: `coils`, `locks` and `copies`. The skill has a recipe for hair with a fringe.
+- **Command line.** `--each-part` exports every part of a scene in one run, `--part NAME --in-place` keeps a part where it is and at the scale of the whole model, and `--cell MM` gives the resolution as a cell size in millimetres.
+- **Changed: the scale of an export.** The scale of a piece now comes from the true size of the surface, so `inspect` and the export agree on `mm_per_unit` at any resolution. The mesh is no longer stretched to the height asked for: one that lost a thin tip to the grid is that much shorter.
+- **Fixed.** Thinning a mesh with `--triangles` no longer leaves needles along a tube or triangles without area. An export says when its mesh is in loose pieces, and `inspect` gives the true distance of a loose piece, no longer takes a fragment of its own mesh for a part that is apart, and is several times faster on models in loose pieces.
+- **Viewer.** The mesh of a revision shows as soon as it is built, before its measures. The exact view skips what is too far from a ray, as the engine does, so a head of hair no longer hangs the GPU.
+
+Known limits of the new shapes: copies turn about one axis only; with an even number of copies in a fan none is on the line as written; the exact view shows the flat triangles of a band that turns over sharply.
+
 ## 0.2.0
 
 - **Modelling from a picture.** `reference` takes a sheet with views of the subject (front, side, back) and cuts out its figures; `view` with `mode: "match"` lays the outline of the model over them and shows where it is off. `barro reference` and `barro run --reference` do the same on the command line, and `--turnaround` draws such a sheet of a model.

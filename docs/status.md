@@ -61,6 +61,7 @@ Publication was put off on 2026-12-22, the owner waiting for npm to fix its logi
 
 Version 0.1.0 went out on 2026-12-22: the tag `v0.1.0`, the GitHub release with the eight binaries, and `barro-mcp@0.1.0` on npm. Checked from an empty folder with `npx`: the command line exported the turtle watertight and the server answered `initialize`. Two things to know for the next one: the macOS runners were short that day and their jobs were cancelled before starting, twice, so the cancelled jobs were run again (`gh run rerun <id> --failed`); and npm refuses a token that does not have "bypass 2FA", after which only the `npm` job is run again. npm keeps a placeholder version `0.0.0-stage` beside 0.1.0; `latest` is 0.1.0.
 - Version 0.2.0 followed on 2026-12-29, from the branch `sculpting-tools`: modelling from a picture, `layer`, `grab`, `within`, `guide`, the newer print checks and the faster viewer (see `CHANGELOG.md`).
+- Version 0.3.0 followed on 2026-12-30, from `main` after #15 and #16: coils, `lock`, `on:`, `copies`, the band, the fixes for the issues 9, 10 and 12, the faster `inspect` of loose pieces and the exact view with boxes (see `CHANGELOG.md`).
 - Modelling from a picture was built on the branch `dev` (see "Modelling from a picture" below), for after this release.
 
 ### The grading page
