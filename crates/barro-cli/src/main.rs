@@ -572,7 +572,15 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
         print: revision.target == barro_core::Target::Print,
         ..barro_inspect::Options::default()
     };
-    let Some(report) = barro_inspect::inspect(&program, &revision.parts, &parts, options) else {
+    let against = revision
+        .against(run.part.as_deref())
+        .map(|program| barro_inspect::Against {
+            program,
+            names: &revision.references,
+        });
+    let Some(report) =
+        barro_inspect::inspect_against(&program, &revision.parts, &parts, options, against)
+    else {
         eprintln!("error: the model has no surface to measure");
         return false;
     };

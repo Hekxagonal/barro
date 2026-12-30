@@ -721,6 +721,16 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
     assert!(!error, "{text}");
     let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
     assert_eq!(report["size_mm"][1], 40.0, "{text}");
+    // And against the mesh: the hat is stuck into the head.
+    assert_eq!(report["fit"]["against"], json!(["body"]));
+    assert!(
+        report["fit"]["intrusion"].as_f64().unwrap() > 0.15,
+        "{text}"
+    );
+    assert!(
+        text.contains("into `body`") && text.contains("in `hat`"),
+        "{text}"
+    );
     let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 40}));
     assert!(!error && dir.join("look.stl").is_file(), "{text}");
 

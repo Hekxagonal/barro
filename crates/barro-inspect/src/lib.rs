@@ -107,6 +107,9 @@ pub struct Report {
     pub base: Base,
     pub symmetry: Symmetry,
     pub parts: Vec<PartSize>,
+    /// How the model sits on the meshes it was built on, when there are any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
     /// False when the model is not made to be printed: `issues` and `notes`
     /// then say nothing about printing.
     pub print_checks: bool,
@@ -116,6 +119,39 @@ pub struct Report {
     /// What the person who prints should know and that is not a defect of the
     /// model, such as the parts that need supports.
     pub notes: Vec<String>,
+}
+
+/// The model against the meshes that were read: whether it goes into them
+/// and how near it comes.
+#[derive(Clone, Debug, Serialize)]
+pub struct Fit {
+    /// The parts it was measured against.
+    pub against: Vec<String>,
+    /// How deep the model goes into them at most. Zero when it does not.
+    pub intrusion: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intrusion_mm: Option<f32>,
+    /// The smallest gap between the model and them. Zero when it goes in.
+    pub clearance: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clearance_mm: Option<f32>,
+    /// Where the model is deepest in them, or nearest to them.
+    pub at: [f32; 3],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// Both numbers are no finer than this: what a mesh loses on its grid.
+    pub precision: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub precision_mm: Option<f32>,
+}
+
+/// A mesh the model was built on, to measure the model against.
+#[derive(Clone, Copy)]
+pub struct Against<'a> {
+    /// The meshes, as one field.
+    pub program: &'a Program,
+    /// The names of the parts that read them.
+    pub names: &'a [String],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -267,6 +303,67 @@ pub fn inspect(
     names: &[String],
     parts: &[PartBox],
     options: Options,
+) -> Option<Report> {
+    inspect_against(program, names, parts, options, None)
+}
+
+/// How the surface of the model sits on `against`: the point of it that is
+/// deepest in, or nearest. The mesh of the check only says where to look;
+/// the best places are then put on the surface itself.
+fn fit(
+    program: &Program,
+    positions: &[Vec3A],
+    cell: f32,
+    against: Against,
+    mm_per_unit: Option<f32>,
+    name_of: impl Fn(u16) -> Option<String>,
+) -> Fit {
+    let reference = against.program;
+    let mut nearest: Vec<(f32, usize)> = positions
+        .par_iter()
+        .enumerate()
+        .map(|(i, p)| (reference.eval(*p), i))
+        .collect();
+    let most = nearest.len().min(96);
+    nearest.select_nth_unstable_by(most - 1, |a, b| a.0.total_cmp(&b.0));
+    let (value, at) = nearest[..most]
+        .iter()
+        .map(|&(_, i)| {
+            let mut p = positions[i];
+            for _ in 0..3 {
+                p -= program.normal(p, 0.25 * cell) * program.eval(p);
+            }
+            (reference.eval(p), p)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap_or((f32::INFINITY, Vec3A::ZERO));
+    let precision = reference
+        .fields()
+        .iter()
+        .map(|field| field.slack())
+        .fold(0.0, f32::max);
+    let (intrusion, clearance) = ((-value).max(0.0), value.max(0.0));
+    Fit {
+        against: against.names.to_vec(),
+        intrusion: round(intrusion),
+        intrusion_mm: mm_per_unit.map(|s| round(intrusion * s)),
+        clearance: round(clearance),
+        clearance_mm: mm_per_unit.map(|s| round(clearance * s)),
+        at: round3(at),
+        part: name_of(program.sample(at).part),
+        precision: round(precision),
+        precision_mm: mm_per_unit.map(|s| round(precision * s)),
+    }
+}
+
+/// As [`inspect`], and with `against`, also how the model sits on the meshes
+/// it was built on.
+pub fn inspect_against(
+    program: &Program,
+    names: &[String],
+    parts: &[PartBox],
+    options: Options,
+    against: Option<Against>,
 ) -> Option<Report> {
     let resolution = options.resolution.clamp(24, 256);
     let mesh = extract(program, MeshOptions::new(resolution));
@@ -531,8 +628,59 @@ pub fn inspect(
         ));
     }
 
+    let fit = against.map(|against| fit(program, &positions, cell, against, mm_per_unit, name_of));
+    if let Some(fit) = &fit {
+        let named = fit
+            .against
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let length = |units: f32, mm: Option<f32>| match mm {
+            Some(mm) => format!("{mm} mm"),
+            None => format!("{units}"),
+        };
+        if fit.intrusion > fit.precision {
+            let first = fit.against.first().map_or("body", String::as_str);
+            issues.insert(
+                0,
+                format!(
+                    "the model goes {} into {named} at ({}, {}, {}){}: cut the mesh out of it, as in `carve(piece, offset({first}, by: 0.01), k: 0)` where 0.01 is the gap to leave, or move it out. It only does not matter for a piece that is exported together with the mesh",
+                    length(fit.intrusion, fit.intrusion_mm),
+                    fit.at[0],
+                    fit.at[1],
+                    fit.at[2],
+                    fit.part
+                        .as_ref()
+                        .map_or(String::new(), |part| format!(", in `{part}`")),
+                ),
+            );
+        }
+    }
+
     let mut notes = Vec::new();
     notes.extend(broken);
+    if let Some(fit) = &fit {
+        let length = |units: f32, mm: Option<f32>| match mm {
+            Some(mm) => format!("{mm} mm"),
+            None => format!("{units}"),
+        };
+        if fit.intrusion <= fit.precision {
+            notes.push(format!(
+                "the model does not go into {}: the smallest gap is {} at ({}, {}, {}), give or take {}, which is what the mesh loses on its grid (`detail`)",
+                fit.against
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                length(fit.clearance, fit.clearance_mm),
+                fit.at[0],
+                fit.at[1],
+                fit.at[2],
+                length(fit.precision, fit.precision_mm),
+            ));
+        }
+    }
     let named: Vec<String> = supports
         .iter()
         .filter_map(|s| name_of(s.0))
@@ -630,6 +778,7 @@ pub fn inspect(
                 height_share: round(part.bounds.size().y / model_height),
             })
             .collect(),
+        fit,
         print_checks: options.print,
         issues,
         notes,

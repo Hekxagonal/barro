@@ -79,6 +79,13 @@ impl Revision {
         }
     }
 
+    /// The meshes to measure `part`, or the whole model, against: none when
+    /// the scene read none, or when the part is one of them.
+    pub fn against(&self, part: Option<&str>) -> Option<&Program> {
+        let itself = part.is_some_and(|part| self.references.iter().any(|name| name == part));
+        self.reference.as_deref().filter(|_| !itself)
+    }
+
     /// Where a named part is, to look at it closely: see [`Node::region`].
     pub fn region_of(&self, name: &str) -> Result<Aabb, Box<Diagnostic>> {
         Ok(self.node_of(name)?.region())

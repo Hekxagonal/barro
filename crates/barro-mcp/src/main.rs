@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use barro_core::{Changes, Engine, LoadedMesh, Meshes, Placing, Revision};
-use barro_inspect::{inspect, PartBox, Report};
+use barro_inspect::{inspect_against, Against, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
 use barro_mesh::import::{usual_up, Placement};
@@ -607,7 +607,11 @@ fn measure(
         })
         .filter(|listed| part.is_none_or(|only| only == listed.name))
         .collect();
-    inspect(&program, &revision.parts, &parts, options)
+    let against = revision.against(part).map(|program| Against {
+        program,
+        names: &revision.references,
+    });
+    inspect_against(&program, &revision.parts, &parts, options, against)
         .ok_or_else(|| "error: the model has no surface to measure".to_string())
 }
 
