@@ -173,6 +173,19 @@ line   = crease(pad, spline[palm.surface(-0.7, 0.3, 1), palm.surface(-0.1, 0.12,
 hand   = flat_base(line, y: 0)
 ```
 
+Hair with a fringe. A cap of hair, a little larger than the head and cut away over the face, is the body of the hair, so no scalp shows between the locks. Every lock starts at the crown and lies on the cap: the back and the sides are one line with its `copies`, with the gap of the fan over the face, and the fringe is a second, shorter line with its own copies in that gap. Hair that all leaves one point needs no seam. Do not draw a lock down one side and mirror it: each lock then meets its mirror head-on at the middle of the head, and a row of them is a stack of arches over the forehead. For a parting, one wide lock a side is enough, swept from the parting down past the temple
+
+```
+head   = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
+scalp  = ellipsoid(at: (0, 0.12, -0.08), size[0.74, 0.86, 0.82])
+window = ellipsoid(at: (0, -0.25, 0.55), size[0.62, 0.8, 0.6])
+cap    = carve(scalp, window, k: 0.05)
+mane   = lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], strands: 3, width[0.2, 0.24, 0.05], turns: 2.5, amplitude[0, 0.05], flat, towards: right, on: cap, copies: 11, around: head.center, spread: 250, vary: 0.3)
+fringe = lock(spline[head.top, (0, 0.75, 0.6), (0, 0.4, 0.84)], strands: 3, width[0.16, 0.26, 0.08], towards: right, on: cap, copies: 5, around: head.center, spread: 100, vary: 0.3)
+eye    = sphere(at: head.local(0.35, 0, 0.95), r: 0.07)
+girl   = blend(head, cap, k: 0.03) |> blend(mane, fringe, k: 0.02) |> blend(mirror_x(eye), k: 0.01)
+```
+
 ## Fixing what `inspect` lists
 
 | It says | Do |

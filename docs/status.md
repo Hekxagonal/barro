@@ -666,6 +666,26 @@ All four exported, made one set and named the views as listed; 22 of 25 scripts 
 - **The other three did the work with shapes:** the giraffe drew the long neck as a `sweep` of the right length at once, so there was nothing to stretch; the bulldog built jowls, muzzle and belly as parts of their own; the sheep covered the body with balls instead of a relief kept `within` it.
 - A picture gives the proportions before the first script, so `stretch` and `grab`, which fix a proportion found wrong, have nothing to fix. They would show in a correction asked for after a model exists, not in a first build.
 
+### The shapes after 0.2.0, asked for by five requests
+
+On 2026-12-29, a list of its own, `eval/requests-shapes.txt`: a girl with long wavy hair, a pig with a curly tail, a lion with a mane, an octopus, a gift box with a ribbon and a bow. Each has something one of the new shapes is for and none names an operation. Round `shapes-opus56`: `--skill`, `--model claude-opus-5-6`, the engine of `dev` at `739bb86`, the five sessions at the same time, so the minutes are high. Do not compare it with the cartoon rounds.
+
+| Session | Evals | Without error | Guides read | New shapes in the last scene | Minutes | USD |
+| --- | --- | --- | --- | --- | --- | --- |
+| girl with long wavy hair | 6 | 6 | `brushes`, `coils`, `locks`, `copies` | a `lock` with `turns`, `amplitude`, `flat` and `copies` with `vary` down the back; four waving `sweep` on each side laid `on:` the cap of hair; a band as the mass behind | 17.0 | 0.77 |
+| pig with a curly tail | 3 | 3 | `brushes`, `coils`, `locks`, `deformations` | the tail is a coil (`turns: 1.5`, `amplitude[0, 0.105, 0.085]`); the ears are bands | 10.6 | 0.29 |
+| lion with a mane | 3 | 3 | `brushes`, `locks`, `copies` | three rings of `sweep` with `copies` about `axis: front` and `vary` | 13.6 | 0.35 |
+| octopus | 3 | 3 | `brushes`, `copies` | none: four arms written out and mirrored | 7.6 | 0.34 |
+| gift box with a ribbon and a bow | 3 | 3 | `brushes`, `locks` | 23 bands: the ribbon and the loops of the bow, and the box itself, built of flat bands since the language has no box | 16.1 | 0.40 |
+
+All five exported; 18 of 18 scripts without error; 3.6 evals a session; 2.15 USD in all; no line with `truncated`. Graded by the owner on the grading page the same day, the round alone (`eval/grade.py page` now takes one round too): shape 4.80, finish 5.00. The girl with long wavy hair has shape 4 and the other four 5; every finish is 5. No notes were written.
+
+- **Four of five used the new shapes, with no error and without being told to:** the coil, the band, `lock`, `on:` and `copies` with `vary` all appear in a final scene. That is the opposite of the round of `layer`, `grab` and `within`, where the operations were read and left: these are shapes, which a first build calls for, not corrections.
+- **The octopus read the guide of `copies` and wrote its arms by hand:** eight arms that each curl their own way are not copies about an axis with chance variation. Not a defect of the guide.
+- **The gift box shows a gap that is not about hair:** there is no box, and the agent made one out of five bands and three more to fill it.
+- **The hair over the forehead of the girl was the weak point, by the owner's eye** ("the join of the hair is not good, very artificial"): four thick tubes a side, each from the middle of the head and each mirrored, so each met its mirror head-on and they stood as a stack of arches. The engine did what the script said. The skill now has a recipe, hair with a fringe: a cap of hair under the locks, every lock from the crown, the back and the sides one line with its copies and the fringe a second, shorter line with its own copies in the gap over the face; the guide of "copies" says the same in a sentence. The girl alone was run again with it (`shapes-opus56-fringe`, 5 evals, all without error, 4 guides, 0.58 USD): the session wrote the back and the fringe as the recipe has them, both from the top of the scalp and laid on the cap, and one `lock` mirrored down each side of the face; no arches. Not graded yet.
+- A first try of the round started nothing: the login of the command line had run out, and every session ended with `unrecognized_model` before it reached the model. Nothing was spent.
+
 ## Checks at the last update
 
 `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared. The row of the checks that names the parts needing supports was seen in a browser on 2026-12-23. The check of slender parts on the bed needs a height and does not show in the viewer. The checks of a scene for printing were seen in a browser on 2026-12-24 after the target line went in; a scene with `target display` was not opened in the viewer.

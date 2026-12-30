@@ -192,7 +192,7 @@ sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies
 
 `vary`, 0 to 1, makes each copy its own: where it is in the fan, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
 
-`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance, as a fringe or a parting, is another line with its own copies.
+`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line from the same crown, with a few copies in the gap the fan of the back leaves over the face. Hair that all leaves the crown needs no seam; a lock drawn down one side and mirrored meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
 
 ## Anchors
 

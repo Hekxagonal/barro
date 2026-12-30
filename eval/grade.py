@@ -105,8 +105,9 @@ class Server:
 
 def page(args) -> None:
     rounds = [r.resolve() for r in args.rounds]
-    if len(set(rounds)) < 2:
-        sys.exit("error: give two or more different rounds to compare")
+    # One round alone is graded too: a row then has one model.
+    if len(set(rounds)) < len(rounds):
+        sys.exit("error: the same round is given twice")
     binary = next((p for p in (args.bin / "barro-mcp.exe", args.bin / "barro-mcp") if p.exists()), None)
     if not binary:
         sys.exit(f"error: no barro-mcp in {args.bin}; build it with cargo build --release, or give --bin")
@@ -277,7 +278,7 @@ def main() -> None:
     make.add_argument("--out", required=True, type=pathlib.Path, help="new folder for the sheets, under eval-runs/")
     make.set_defaults(run=sheet)
     live = commands.add_parser("page", help="ask for the grades on the grading page of the viewer, in 3D")
-    live.add_argument("rounds", nargs="+", type=pathlib.Path, help="folders of the rounds to compare")
+    live.add_argument("rounds", nargs="+", type=pathlib.Path, help="folders of the rounds to grade, one or more")
     live.add_argument("--out", required=True, type=pathlib.Path, help="folder for the grades, under eval-runs/")
     live.add_argument("--bin", type=pathlib.Path, default=ROOT / "target" / "release", help="folder with barro-mcp")
     live.add_argument("--requests", type=pathlib.Path,

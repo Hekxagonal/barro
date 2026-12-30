@@ -1158,7 +1158,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
         .step_by(2)
         .filter(|block| !block.starts_with("text"))
         .collect();
-    assert_eq!(scripts.len(), 10);
+    assert_eq!(scripts.len(), 11);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");
