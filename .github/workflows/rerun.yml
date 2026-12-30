@@ -1,0 +1,38 @@
+name: Run again
+
+# Started by `release.yml` when a build did not end well. A run cannot start
+# its own jobs again while it is still going, so this waits for it to end and
+# does it from outside. Only jobs that GitHub cancelled for want of a machine
+# are worth another try: if any job failed, the run is left as it is.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The id of the run whose cancelled jobs are started again
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Wait for the run to end
+        run: gh run watch "$RUN" --repo "$GITHUB_REPOSITORY" --interval 30 > /dev/null || true
+      - name: Start its cancelled jobs again, unless a job failed
+        run: |
+          jobs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" --paginate --jq '.jobs[] | "\(.conclusion) \(.name)"')"
+          echo "$jobs"
+          if echo "$jobs" | grep -q '^failure '; then
+            echo "a job failed: that is for a person to look at"
+            exit 0
+          fi
+          if ! echo "$jobs" | grep -q '^cancelled '; then
+            echo "no job was cancelled: nothing to run again"
+            exit 0
+          fi
+          gh run rerun "$RUN" --repo "$GITHUB_REPOSITORY" --failed
