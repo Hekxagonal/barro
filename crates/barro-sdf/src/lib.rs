@@ -9,12 +9,14 @@
 
 mod aabb;
 mod extent;
+mod field;
 mod fillet;
 mod grid;
 mod ops;
 mod program;
 
 pub use aabb::Aabb;
+pub use field::Field;
 pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
