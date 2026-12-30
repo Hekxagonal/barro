@@ -158,6 +158,15 @@ pub enum Node {
     FlatBase { a: Box<Node>, y: f32 },
     /// A shell of `a`: what is deeper than `wall` under the surface is removed.
     Hollow { a: Box<Node>, wall: f32 },
+    /// `a` with its surface `by` further out, or further in when negative.
+    /// With `paint`, all of it becomes that part.
+    Offset {
+        a: Box<Node>,
+        by: f32,
+        paint: Option<PartId>,
+    },
+    /// What of `a` is inside `b`.
+    Keep { a: Box<Node>, b: Box<Node> },
     /// `a` deformed along an axis. `axis` and `side` are unit vectors at a
     /// right angle; `origin` is the base of the axis.
     Warp {
@@ -498,6 +507,21 @@ impl Node {
         }
     }
 
+    pub fn offset(a: Node, by: f32, paint: Option<PartId>) -> Self {
+        Node::Offset {
+            a: Box::new(a),
+            by,
+            paint,
+        }
+    }
+
+    pub fn keep(a: Node, b: Node) -> Self {
+        Node::Keep {
+            a: Box::new(a),
+            b: Box::new(b),
+        }
+    }
+
     pub fn flat_base(a: Node, y: f32) -> Self {
         Node::FlatBase { a: Box::new(a), y }
     }
@@ -624,6 +648,13 @@ impl Node {
                 a.bounds().union(&b.bounds()).expanded(widest / 6.0)
             }
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
+            Node::Offset { a, by, .. } => a.bounds().expanded(by.max(0.0)),
+            Node::Keep { a, b } => {
+                let (a, b) = (a.bounds(), b.bounds());
+                let (min, max) = (a.min.max(b.min), a.max.min(b.max));
+                // Apart, nothing is left: a point of `a` stands for it.
+                Aabb::new(min.min(max), max)
+            }
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();
                 bounds.min.y = bounds.min.y.max(*y).min(bounds.max.y);
@@ -767,6 +798,8 @@ impl Node {
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
             Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),
+            Node::Offset { a, by, paint } => Node::offset(a.mirrored_x(), *by, *paint),
+            Node::Keep { a, b } => Node::keep(a.mirrored_x(), b.mirrored_x()),
             Node::MirrorX { a } => (**a).clone(),
             // A deformation is reflected as a whole, and so is a grid.
             Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } | Node::Grid { .. } => {
@@ -801,8 +834,10 @@ impl Node {
     /// Deformations nested inside each other. Must not exceed [`MAX_WARPS`].
     pub fn warps(&self) -> usize {
         match self {
-            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => a.warps().max(b.warps()),
-            Node::FlatBase { a, .. } | Node::Hollow { a, .. } => a.warps(),
+            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } | Node::Keep { a, b } => {
+                a.warps().max(b.warps())
+            }
+            Node::FlatBase { a, .. } | Node::Hollow { a, .. } | Node::Offset { a, .. } => a.warps(),
             Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
                 .warps()
                 .max(within.as_ref().map_or(0, |mask| mask.shape.warps())),
@@ -823,9 +858,10 @@ impl Node {
                     da.max(db)
                 }
             }
-            Node::Carve { a, b, .. } => a.depth().max(b.depth() + 1),
+            Node::Carve { a, b, .. } | Node::Keep { a, b } => a.depth().max(b.depth() + 1),
             Node::FlatBase { a, .. }
             | Node::Hollow { a, .. }
+            | Node::Offset { a, .. }
             | Node::Warp { a, .. }
             | Node::MirrorX { a } => a.depth(),
             // The mask is measured while the shape waits on the stack.

@@ -46,6 +46,8 @@ pub const OPERATIONS: &[&str] = &[
     "carve",
     "flat_base",
     "hollow",
+    "offset",
+    "keep",
     "mirror_x",
     "twist",
     "bend",
@@ -1024,6 +1026,116 @@ impl<'a> Builder<'a> {
                     node: Node::hollow(shape.node, wall),
                     frame: shape.frame,
                 })
+            }
+            "offset" => {
+                const EXAMPLE: &str = "offset(body, by: 0.03)";
+                let named = args.take("by");
+                self.finish(&args, &["by"], def);
+                if args.positional.is_empty() || args.positional.len() > 2 {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(
+                            "`offset` takes one shape and how far its surface moves out",
+                        )
+                        .help(format!("example: {EXAMPLE}; a negative number moves it in")),
+                    );
+                    return None;
+                }
+                let shape = self.shape(args.positional[0], def);
+                let Some(value) = named.or(args.positional.get(1).copied()) else {
+                    self.error(
+                        def,
+                        &name.span,
+                        Diagnostic::error("`offset` needs `by` (how far the surface moves out)")
+                            .help(format!("example: {EXAMPLE}")),
+                    );
+                    return None;
+                };
+                let by = self.number(value, def);
+                let (shape, by) = (shape?, by?);
+                let thinnest = (shape.frame.bounds.size() * 0.5).min_element();
+                if -by >= thinnest {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "moved in by {:.3}, nothing is left: the shape is only {:.3} thick",
+                            -by,
+                            thinnest * 2.0
+                        ))
+                        .help(format!(
+                            "use well under half of that, such as {:.3}",
+                            -thinnest * 0.25
+                        )),
+                    );
+                    return None;
+                }
+                // A mesh knows its distance only as far as its grid goes.
+                let fields = Program::compile(&shape.node);
+                let reach = fields
+                    .fields()
+                    .iter()
+                    .map(|field| 0.8 * field.margin())
+                    .fold(f32::INFINITY, f32::min);
+                if by.abs() > reach {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "a mesh that was read can be moved by {reach:.3} at most, got {by}"
+                        ))
+                        .help("its distance is only kept near its surface: for more, build a shape around it and `keep` what is wanted"),
+                    );
+                    return None;
+                }
+                // What comes from a mesh is no longer the mesh: it is this part.
+                let paint = fields.has_field().then_some(part);
+                let node = Node::offset(shape.node, by, paint);
+                let mut frame = shape.frame;
+                frame.bounds = node.bounds();
+                for (extreme, (_, d)) in frame.extremes.iter_mut().zip(DIRECTIONS) {
+                    *extreme += d * by;
+                }
+                Some(Shape { node, frame })
+            }
+            "keep" => {
+                const EXAMPLE: &str = "keep(shell, inside: chest)";
+                let inside = args.take("inside");
+                self.finish(&args, &["inside"], def);
+                let (Some(inside), [one]) = (inside, args.positional.as_slice()) else {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(
+                            "`keep` takes one shape and `inside`, the shape it is kept in",
+                        )
+                        .help(format!(
+                            "example: {EXAMPLE}; what is outside `inside` is cut away"
+                        )),
+                    );
+                    return None;
+                };
+                let (shape, zone) = (self.shape(one, def), self.shape(inside, def));
+                let (shape, zone) = (shape?, zone?);
+                let (a, b) = (shape.frame.bounds, zone.frame.bounds);
+                if a.min.cmpgt(b.max).any() || b.min.cmpgt(a.max).any() {
+                    self.error(
+                        def,
+                        &inside.span,
+                        Diagnostic::error("the two shapes are apart, so nothing would be kept")
+                            .help("put `inside` where the part to keep is"),
+                    );
+                    return None;
+                }
+                let node = Node::keep(shape.node, zone.node);
+                let bounds = node.bounds();
+                let mut frame = shape.frame;
+                frame.bounds = bounds;
+                for extreme in &mut frame.extremes {
+                    *extreme = extreme.clamp(bounds.min, bounds.max);
+                }
+                Some(Shape { node, frame })
             }
             "mirror_x" => {
                 let k = match args.take("k") {

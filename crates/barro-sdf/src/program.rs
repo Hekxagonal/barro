@@ -262,6 +262,14 @@ enum Op {
     Hollow {
         wall: f32,
     },
+    /// Moves the surface of the top of the stack `by` out, and makes it the
+    /// part `paint` when there is one.
+    Offset {
+        by: f32,
+        paint: Option<PartId>,
+    },
+    /// Pops `b` then `a`, pushes what of `a` is inside `b`.
+    Keep,
     /// What follows, up to the matching [`Op::Pop`], is evaluated at the
     /// point this warp sends the current point to.
     Push {
@@ -494,6 +502,10 @@ impl Program {
                 Op::Carve { k } => (r[0], r[2]) = (6.0, k),
                 Op::FlatBase { y } => (r[0], r[2]) = (7.0, y),
                 Op::Hollow { wall } => (r[0], r[2]) = (8.0, wall),
+                Op::Offset { by, paint } => {
+                    (r[0], r[1], r[2]) = (23.0, paint.map_or(-1.0, f32::from), by);
+                }
+                Op::Keep => r[0] = 24.0,
                 Op::Push { local, len, warp } => {
                     let (code, s1, w) = match warp {
                         Warp::Twist { angle } => (9.0, angle, 0.0),
@@ -640,6 +652,11 @@ impl Program {
     /// Whether some shape of the program is a field read from a grid.
     pub fn has_field(&self) -> bool {
         !self.fields.is_empty()
+    }
+
+    /// The fields read from a grid that the program has.
+    pub fn fields(&self) -> &[Arc<Field>] {
+        &self.fields
     }
 
     pub fn mix(&self, p: Vec3A, values: &[Vec3A]) -> Vec3A {
@@ -844,6 +861,16 @@ impl Program {
                 Op::Hollow { wall } => {
                     let d = stack[top - 1].0;
                     stack[top - 1].0 = d.max(-(d + wall));
+                }
+                Op::Offset { by, paint } => {
+                    stack[top - 1].0 -= by;
+                    if let Some(part) = paint {
+                        stack[top - 1].1 = leaf(part);
+                    }
+                }
+                Op::Keep => {
+                    top -= 1;
+                    stack[top - 1].0 = stack[top - 1].0.max(stack[top].0);
                 }
                 Op::Push { local, len, warp } => {
                     let at = local.to_local(p);
@@ -1126,6 +1153,18 @@ impl Program {
                 self.emit(a);
                 self.ops.push(Op::Hollow { wall: *wall });
             }
+            Node::Offset { a, by, paint } => {
+                self.emit(a);
+                self.ops.push(Op::Offset {
+                    by: *by,
+                    paint: *paint,
+                });
+            }
+            Node::Keep { a, b } => {
+                self.emit(a);
+                self.emit(b);
+                self.ops.push(Op::Keep);
+            }
             Node::Warp {
                 a,
                 warp,
@@ -1253,9 +1292,10 @@ fn stretch(node: &Node) -> f32 {
             };
             stretch(a).max(stretch(b)) + fade
         }
-        Node::Carve { a, b, .. } => stretch(a).max(stretch(b)),
+        Node::Carve { a, b, .. } | Node::Keep { a, b } => stretch(a).max(stretch(b)),
         Node::FlatBase { a, .. }
         | Node::Hollow { a, .. }
+        | Node::Offset { a, .. }
         | Node::MirrorX { a }
         | Node::Brush { a, .. }
         | Node::Noise { a, .. } => stretch(a),
@@ -1337,7 +1377,9 @@ fn moved(node: &Node) -> f32 {
             };
             moved(a).max(moved(b)) + groove / 6.0
         }
-        Node::Carve { a, b, .. } => moved(a).max(moved(b)),
+        Node::Carve { a, b, .. } | Node::Keep { a, b } => moved(a).max(moved(b)),
+        // A surface moved out is that much nearer than its primitives say.
+        Node::Offset { a, by, .. } => moved(a) + by.abs(),
         Node::FlatBase { a, .. }
         | Node::Hollow { a, .. }
         | Node::MirrorX { a }

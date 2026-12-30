@@ -2013,3 +2013,79 @@ fn a_mesh_says_what_is_wrong_with_it() {
         .errors
         .is_empty());
 }
+
+#[test]
+fn offset_and_keep_make_a_piece_that_fits_a_mesh() {
+    // A shirt: the body moved out, kept around the chest, with the body and
+    // a clearance cut out of it.
+    let model = with_meshes(
+        "body = mesh(\"body.stl\", height: 2)
+chest = ellipsoid(at: body.center, size[1.4, 0.4, 1.4])
+shirt = carve(keep(offset(body, by: 0.08), inside: chest), offset(body, 0.01), k: 0)",
+    )
+    .unwrap();
+    assert!(model.warnings.is_empty(), "{:#?}", model.warnings);
+    assert_eq!(model.roots, ["shirt"]);
+    assert_eq!(model.references, ["body"]);
+    let shirt = Program::compile(model.root.as_ref().unwrap());
+    let body = Program::compile(model.reference.as_ref().unwrap());
+    let shirt_id = model.parts.iter().position(|p| p == "shirt").unwrap() as u16;
+    let mut inside = 0;
+    for p in scattered(20000, 1.3) {
+        let (r, d) = (p.length(), shirt.eval(p));
+        if d < 0.0 {
+            inside += 1;
+            // Never in the body, nor nearer to it than the clearance.
+            assert!(body.eval(p) > 0.01 - 0.03, "{p}: {}", body.eval(p));
+            assert!(r > 1.0 && r < 1.09 && p.y.abs() < 0.41, "{p}");
+            assert_eq!(
+                shirt.leading_part(p),
+                Some(shirt_id),
+                "it is the shirt, not the mesh"
+            );
+        }
+    }
+    assert!(inside > 100, "{inside}");
+    // The piece is where it was kept, and its anchors follow.
+    let bounds = shirt.bounds();
+    assert!(bounds.max.y < 0.45 && bounds.min.y > -0.45, "{bounds:?}");
+
+    let failed = |source: &str| {
+        let errors = with_meshes(source).expect_err("an error");
+        errors
+            .iter()
+            .map(|e| format!("{} {}", e.message, e.help.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let body = "body = mesh(\"body.stl\", height: 2)\n";
+    let far = failed(&format!("{body}a = offset(body, 0.9)"));
+    assert!(
+        far.contains("can be moved by") && far.contains("at most"),
+        "{far}"
+    );
+    let gone = failed("b = sphere(r: 0.5)\na = offset(b, -0.6)");
+    assert!(gone.contains("nothing is left"), "{gone}");
+    let bare = failed("b = sphere(r: 0.5)\na = offset(b)");
+    assert!(bare.contains("`offset` needs `by`"), "{bare}");
+    let apart =
+        failed("b = sphere(r: 0.5)\nc = sphere(at: (3, 0, 0), r: 0.5)\na = keep(b, inside: c)");
+    assert!(apart.contains("nothing would be kept"), "{apart}");
+    let alone = failed("b = sphere(r: 0.5)\na = keep(b)");
+    assert!(
+        alone.contains("`keep` takes one shape and `inside`"),
+        "{alone}"
+    );
+}
+
+/// Points all through the cube from `-half` to `half`, always the same.
+fn scattered(count: usize, half: f32) -> impl Iterator<Item = Vec3A> {
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * half
+    };
+    (0..count).map(move |_| Vec3A::new(next(), next(), next()))
+}

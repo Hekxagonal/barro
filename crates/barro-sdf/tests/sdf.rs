@@ -677,7 +677,18 @@ fn a_safe_step_never_crosses_a_deformed_surface() {
         Vec3::Y,
     ));
     assert!(on_grid.moved() > 0.08 + 0.02 && on_grid.moved() < 0.2);
-    for program in [program, on_grid] {
+    // A surface moved out is nearer than its primitives say, by that much.
+    let grid = Node::grid(sampled(&lumpy(), 40.0), Vec3::ZERO, 0);
+    let moved_out = Program::compile(&Node::offset(
+        Node::keep(
+            Node::blend(grid, Node::sphere(Vec3::new(0.9, 0.3, 0.0), 0.4, 1), 0.2),
+            Node::ellipsoid(Vec3::new(0.3, 0.2, 0.0), Vec3::new(1.0, 0.7, 0.6), 2),
+        ),
+        0.07,
+        Some(5),
+    ));
+    assert!(moved_out.moved() > 0.07 + 0.02 && moved_out.moved() < 0.15);
+    for program in [program, on_grid, moved_out] {
         let (scale, moved) = (program.step_scale(), program.moved());
         let mut steps = 0;
         for p in scattered(6000, 2.0) {
@@ -825,6 +836,49 @@ fn a_grid_in_the_bytecode_says_where_its_samples_are() {
         assert_eq!(op[7], field.cell());
         assert_eq!(op[8..11], field.dims().map(|n| n as f32));
     }
+}
+
+#[test]
+fn offset_moves_a_surface_and_keep_cuts_by_another() {
+    let ball = Node::sphere(Vec3::ZERO, 0.5, 1);
+    let out = Program::compile(&Node::offset(ball.clone(), 0.1, None));
+    let inward = Program::compile(&Node::offset(ball.clone(), -0.2, Some(7)));
+    for p in scattered(500, 1.5) {
+        let exact = p.length() - 0.5;
+        assert!((out.eval(p) - (exact - 0.1)).abs() < 1e-6);
+        assert!((inward.eval(p) - (exact + 0.2)).abs() < 1e-6);
+    }
+    // Painted, it is the part it was told; else the one it was.
+    assert_eq!(out.leading_part(Vec3A::X), Some(1));
+    assert_eq!(inward.leading_part(Vec3A::X), Some(7));
+    assert_eq!(out.bounds().max, Vec3::splat(0.6));
+    assert_eq!(inward.bounds().max, Vec3::splat(0.5));
+
+    // A shell around the ball, kept where a box of sorts is: the inside of
+    // the shell is cut with `carve`, as any other shape.
+    let zone = Node::ellipsoid(Vec3::new(0.0, 0.3, 0.0), Vec3::new(0.9, 0.3, 0.9), 2);
+    let kept = Program::compile(&Node::keep(Node::offset(ball, 0.1, None), zone.clone()));
+    let zone = Program::compile(&zone);
+    for p in scattered(500, 1.5) {
+        let expected = (p.length() - 0.6).max(zone.eval(p));
+        assert!((kept.eval(p) - expected).abs() < 1e-6);
+        assert_eq!(
+            kept.leading_part(p),
+            Some(1),
+            "what is kept stays the part it was"
+        );
+    }
+    assert!(kept.bounds().max.y <= 0.6 && kept.bounds().min.y >= 0.0);
+
+    let code = kept.bytecode();
+    let ops: Vec<&[f32]> = code.ops.chunks(16).collect();
+    assert_eq!(
+        ops.iter().map(|op| op[0]).collect::<Vec<_>>(),
+        [1.0, 23.0, 2.0, 24.0]
+    );
+    assert_eq!((ops[1][1], ops[1][2]), (-1.0, 0.1));
+    let painted = inward.bytecode();
+    assert_eq!((painted.ops[16 + 1], painted.ops[16 + 2]), (7.0, -0.2));
 }
 
 #[test]

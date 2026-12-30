@@ -44,6 +44,10 @@ fn part_color(part: f32) -> vec3f {
     vec3f(0.851, 0.435, 0.490), vec3f(0.553, 0.561, 0.878), vec3f(0.722, 0.627, 0.478),
     vec3f(0.435, 0.769, 0.549), vec3f(0.890, 0.608, 0.659), vec3f(0.604, 0.702, 0.788),
   );
+  // A mesh that was read: `REFERENCE` in `barro_sdf`, in its grey.
+  if (part > 65534.5) {
+    return pow(vec3f(0.557, 0.580, 0.612), vec3f(2.2));
+  }
   return pow(palette[i32(part) % 12], vec3f(2.2));
 }
 
@@ -388,6 +392,16 @@ fn map(start: vec3f, band: f32) -> vec4f {
       case 8 {
         let d = stack[top - 1].w;
         stack[top - 1].w = max(d, -(d + h.z));
+      }
+      case 23 {
+        stack[top - 1].w -= h.z;
+        if (h.y >= 0.0) {
+          stack[top - 1] = vec4f(part_color(h.y), stack[top - 1].w);
+        }
+      }
+      case 24 {
+        top--;
+        stack[top - 1].w = max(stack[top - 1].w, stack[top].w);
       }
       case 9, 10, 11, 20 {
         let x = b.xyz;
