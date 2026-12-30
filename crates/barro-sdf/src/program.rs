@@ -1,9 +1,11 @@
 //! Stack bytecode: a [`Node`] tree flattened into a list of instructions.
 
+use std::sync::Arc;
+
 use glam::{Vec3, Vec3A};
 
 use crate::fillet::{Curve, Fillet, REACH};
-use crate::{ops, Aabb, Brush, Local, Mask, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
+use crate::{ops, Aabb, Brush, Field, Local, Mask, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -24,11 +26,19 @@ pub const MAX_WARPS: usize = 8;
 pub struct Bytecode {
     pub ops: Vec<f32>,
     pub cones: Vec<f32>,
+    /// The fields of the grids, in the order their instructions count on:
+    /// the samples of each, one field after the other, each starting at a
+    /// multiple of [`FIELD_BLOCK`].
+    pub fields: Vec<Arc<Field>>,
     /// A sweep whose box is farther than `band / min_scale + slack` cannot
     /// change a value below `band`: the distance to the box will do.
     pub slack: f32,
     pub min_scale: f32,
 }
+
+/// The samples of a field start at a multiple of this in the list of all the
+/// samples of a program, so that a number with 24 bits says where.
+pub const FIELD_BLOCK: usize = 1024;
 
 /// Cones of a sweep that share a box.
 const GROUP: usize = 8;
@@ -215,6 +225,12 @@ enum Op {
         boxes: u32,
         part: PartId,
     },
+    /// What the field `field` of the program reads at the point less `at`.
+    Grid {
+        field: u32,
+        at: Vec3A,
+        part: PartId,
+    },
     /// Pops two samples, pushes their smooth union.
     Blend {
         k: f32,
@@ -308,6 +324,8 @@ pub struct Program {
     segments: Vec<Segment>,
     /// Points of the fillets that change around a junction, and their weights.
     pins: Vec<(Vec3A, f32)>,
+    /// The fields of the grids.
+    fields: Vec<Arc<Field>>,
     bounds: Aabb,
     step_scale: f32,
     /// Widest blend of the program.
@@ -331,6 +349,7 @@ impl Program {
             boxes: Vec::new(),
             segments: Vec::new(),
             pins: Vec::new(),
+            fields: Vec::new(),
             bounds: root.bounds(),
             step_scale: 1.0,
             max_k: 0.0,
@@ -372,6 +391,7 @@ impl Program {
     /// | 19 | shell | first triangle, count | box min | box max | first box of its groups |
     /// | 20 | grab | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
+    /// | 22 | grid | first sample / [`FIELD_BLOCK`], margin | where the sample (0, 0, 0) is, cell | samples along x, y and z | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         // The boxes of the groups go last in the list, after the triangles.
@@ -433,6 +453,19 @@ impl Program {
                     v3(&mut r, 4, min);
                     v3(&mut r, 8, max);
                     r[12] = (first_box + boxes) as f32;
+                }
+                Op::Grid { field, at, part } => {
+                    let first: usize = self.fields[..field as usize]
+                        .iter()
+                        .map(|f| f.values().len().div_ceil(FIELD_BLOCK))
+                        .sum();
+                    let field = &self.fields[field as usize];
+                    (r[0], r[1]) = (22.0, part as f32);
+                    (r[2], r[3]) = (first as f32, field.margin());
+                    v3(&mut r, 4, Vec3A::from(field.origin()) + at);
+                    r[7] = field.cell();
+                    let [nx, ny, nz] = field.dims();
+                    (r[8], r[9], r[10]) = (nx as f32, ny as f32, nz as f32);
                 }
                 Op::Blend { k } => (r[0], r[2]) = (5.0, k),
                 Op::BlendAt {
@@ -538,6 +571,7 @@ impl Program {
             slack: (1.25 * self.max_k + self.moved + self.reach) / self.min_scale,
             min_scale: self.min_scale,
             ops,
+            fields: self.fields.clone(),
             cones: self
                 .cones
                 .iter()
@@ -755,6 +789,10 @@ impl Program {
                         nearest
                     };
                     stack[top] = (distance, leaf(part));
+                    top += 1;
+                }
+                Op::Grid { field, at, part } => {
+                    stack[top] = (self.fields[field as usize].eval(p - at), leaf(part));
                     top += 1;
                 }
                 Op::Blend { .. } | Op::BlendAt { .. } | Op::BlendPoints { .. } => {
@@ -1024,6 +1062,19 @@ impl Program {
                     part: *part,
                 });
             }
+            Node::Grid { field, at, part } => {
+                // The same field in two places of the tree is kept once.
+                let known = self.fields.iter().position(|f| Arc::ptr_eq(f, field));
+                let index = known.unwrap_or_else(|| {
+                    self.fields.push(field.clone());
+                    self.fields.len() - 1
+                });
+                self.ops.push(Op::Grid {
+                    field: index as u32,
+                    at: (*at).into(),
+                    part: *part,
+                });
+            }
             Node::Blend { a, b, k, soft } => {
                 // Emitting the deeper side first keeps the stack shallow (a
                 // chain of any length needs two slots).
@@ -1168,7 +1219,9 @@ impl Program {
 /// worst one counts.
 fn stretch(node: &Node) -> f32 {
     match node {
-        Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } => 1.0,
+        // What a grid reads between its samples is off by a length, which
+        // is counted with what the brushes move: see `moved`.
+        Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } | Node::Grid { .. } => 1.0,
         // The radius of a shell changes from corner to corner, and the field
         // with it: by as much as its steepest edge.
         Node::Shell { triangles, .. } => {
@@ -1292,6 +1345,7 @@ fn moved(node: &Node) -> f32 {
             ..
         } => moved(a) + push(*brush, *amount, *radius).abs(),
         Node::Noise { a, amp, .. } => moved(a) + amp.abs(),
+        Node::Grid { field, .. } => field.slack(),
         _ => 0.0,
     }
 }

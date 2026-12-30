@@ -15,13 +15,15 @@ mod grid;
 mod ops;
 mod program;
 
+use std::sync::Arc;
+
 pub use aabb::Aabb;
 pub use field::Field;
 pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
 pub use ops::{ellipsoid, join, noise, smax, smin, sphere};
-pub use program::{Bytecode, Program, Sample, MAX_DEPTH, MAX_WARPS};
+pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
 /// part that created it, so the surface can be coloured and inspected by part.
@@ -127,6 +129,13 @@ pub enum Node {
     /// them. A band is rows of them. At least one.
     Shell {
         triangles: Vec<[(Vec3, f32); 3]>,
+        part: PartId,
+    },
+    /// A surface kept as distances on a grid: a mesh made elsewhere. The
+    /// field is where it was sampled; `at` moves it from there.
+    Grid {
+        field: Arc<Field>,
+        at: Vec3,
         part: PartId,
     },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
@@ -437,6 +446,11 @@ impl Node {
         Node::Shell { triangles, part }
     }
 
+    /// The surface of `field`, moved by `at`.
+    pub fn grid(field: Arc<Field>, at: Vec3, part: PartId) -> Self {
+        Node::Grid { field, at, part }
+    }
+
     pub fn blend(a: Node, b: Node, k: f32) -> Self {
         Node::Blend {
             a: Box::new(a),
@@ -590,6 +604,10 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
+            Node::Grid { field, at, .. } => {
+                let solid = field.solid();
+                Aabb::new(solid.min + *at, solid.max + *at)
+            }
             // The fillet of a smooth union bulges at most k/6 beyond the hard
             // union; a groove only takes off.
             Node::Blend { a, b, k, soft } => {
@@ -746,10 +764,12 @@ impl Node {
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
             Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),
             Node::MirrorX { a } => (**a).clone(),
-            // A deformation is reflected as a whole.
-            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } => Node::MirrorX {
-                a: Box::new(self.clone()),
-            },
+            // A deformation is reflected as a whole, and so is a grid.
+            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } | Node::Grid { .. } => {
+                Node::MirrorX {
+                    a: Box::new(self.clone()),
+                }
+            }
         }
     }
 

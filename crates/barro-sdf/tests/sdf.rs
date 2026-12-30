@@ -1,4 +1,6 @@
-use barro_sdf::{ellipsoid, smax, smin, sphere, Node, Program, Vec3, Vec3A};
+use std::sync::Arc;
+
+use barro_sdf::{ellipsoid, smax, smin, sphere, Field, Node, Program, Vec3, Vec3A, FIELD_BLOCK};
 use proptest::prelude::*;
 
 fn v3() -> impl Strategy<Value = Vec3A> {
@@ -663,25 +665,166 @@ fn a_safe_step_never_crosses_a_deformed_surface() {
     let (scale, moved) = (program.step_scale(), program.moved());
     assert!(scale > 0.0 && scale < 1.0);
     assert!(moved > 0.15 && moved < 0.25, "{moved}");
-    let mut steps = 0;
-    for p in scattered(6000, 2.0) {
-        // What the brushes and the relief can hide is taken off first; the
-        // rest shrinks with the warps.
-        let safe = (program.eval(p) - 2.0 * moved) * scale;
-        if safe <= 0.0 {
-            continue;
+    // A grid is off by what it reads between its samples, and what is
+    // sculpted on it adds to that.
+    let grid = Node::grid(sampled(&lumpy(), 40.0), Vec3::new(0.1, 0.0, -0.2), 0);
+    let on_grid = Program::compile(&Node::brush(
+        Node::blend(grid, Node::sphere(Vec3::new(0.9, 0.3, 0.0), 0.4, 1), 0.2),
+        Brush::Inflate,
+        vec![Vec3::new(0.0, 0.8, 0.3)],
+        0.4,
+        0.08,
+        Vec3::Y,
+    ));
+    assert!(on_grid.moved() > 0.08 + 0.02 && on_grid.moved() < 0.2);
+    for program in [program, on_grid] {
+        let (scale, moved) = (program.step_scale(), program.moved());
+        let mut steps = 0;
+        for p in scattered(6000, 2.0) {
+            // What the brushes and the relief can hide is taken off first; the
+            // rest shrinks with the warps.
+            let safe = (program.eval(p) - 2.0 * moved) * scale;
+            if safe <= 0.0 {
+                continue;
+            }
+            // Anywhere within the step, the point is still outside.
+            for q in scattered(6, 1.0) {
+                let step = q.normalize_or_zero() * safe;
+                assert!(
+                    program.eval(p + step) > 0.0,
+                    "a step of {safe} from {p} went inside"
+                );
+                steps += 1;
+            }
         }
-        // Anywhere within the step, the point is still outside.
-        for q in scattered(6, 1.0) {
-            let step = q.normalize_or_zero() * safe;
+        assert!(steps > 5000);
+    }
+}
+
+/// A body and a limb: distances that are exact outside.
+fn lumpy() -> Node {
+    Node::blend(
+        Node::sphere(Vec3::new(0.0, 0.1, 0.0), 0.6, 3),
+        Node::capsule(
+            Vec3::new(0.2, 0.3, 0.1),
+            Vec3::new(0.7, 0.9, 0.2),
+            0.25,
+            0.12,
+            4,
+        ),
+        0.0,
+    )
+}
+
+/// `node` as a field: sampled with `cells` along its longest side, and an
+/// eighth of that side of room around it.
+fn sampled(node: &Node, cells: f32) -> Arc<Field> {
+    let program = Program::compile(node);
+    let bounds = program.bounds();
+    let cell = bounds.size().max_element() / cells;
+    let pad = (cells / 8.0).ceil();
+    let origin = Vec3A::from(bounds.min) - Vec3A::splat(pad * cell);
+    let dims = (Vec3A::from(bounds.size()) / cell).ceil() + Vec3A::splat(2.0 * pad + 1.0);
+    let dims = [dims.x as usize, dims.y as usize, dims.z as usize];
+    let values = sample_grid(&program, origin, cell, dims, f32::INFINITY);
+    Arc::new(Field::new(
+        origin.into(),
+        cell,
+        dims.map(|n| n as u32),
+        values,
+    ))
+}
+
+#[test]
+fn a_grid_reads_the_shape_it_was_sampled_from() {
+    let shape = lumpy();
+    let exact = Program::compile(&shape);
+    let field = sampled(&shape, 64.0);
+    let at = Vec3::new(0.4, -0.3, 0.2);
+    let node = Node::grid(field.clone(), at, 7);
+    let grid = Program::compile(&node);
+    let (cell, margin) = (field.cell(), field.margin());
+    assert!(margin > 6.0 * cell);
+    assert!((grid.moved() - field.slack()).abs() < 1e-6 && field.slack() < cell);
+    assert_eq!(grid.step_scale(), 1.0);
+
+    // The box and the farthest points of the solid, within a cell.
+    let (bounds, solid) = (exact.bounds(), node.bounds());
+    let (low, high) = (bounds.min + at - solid.min, solid.max - bounds.max - at);
+    assert!(low.abs().max_element() < 1.5 * cell && high.abs().max_element() < 1.5 * cell);
+    for extreme in field.extremes() {
+        assert!(exact.eval(extreme.into()).abs() < 1.5 * cell);
+    }
+
+    let moved = Vec3A::from(at);
+    let mut near = 0;
+    for p in scattered(20_000, 1.6) {
+        let (was, read) = (exact.eval(p), grid.eval(p + moved));
+        assert_eq!(grid.sample(p + moved).part, 7);
+        if was.abs() < margin && was > -0.2 {
+            // Inside, where the two parts meet, the union is no distance
+            // and bends more than a grid follows.
             assert!(
-                program.eval(p + step) > 0.0,
-                "a step of {safe} from {p} went inside"
+                (was - read).abs() < field.slack(),
+                "at {p}: {read} for {was}"
             );
-            steps += 1;
+            near += 1;
+        } else {
+            // Far from the surface, and outside the grid: the side, and
+            // never more than the distance.
+            assert!((was < 0.0) == (read < 0.0) && read.abs() <= was.abs() + cell);
         }
     }
-    assert!(steps > 5000);
+    assert!(near > 500, "{near}");
+
+    // Nothing jumps where the grid ends.
+    let step = Vec3A::new(0.31, 0.57, 0.76) * (0.02 * cell);
+    for p in scattered(4000, 1.3) {
+        let (a, b) = (grid.eval(p + moved), grid.eval(p + moved + step));
+        assert!((a - b).abs() <= 2.0 * step.length() + 1e-5, "at {p}");
+    }
+
+    // Mirrored, it is itself at the mirrored point.
+    let mirrored = Program::compile(&node.mirrored_x());
+    for p in scattered(300, 1.2) {
+        let other = Vec3A::new(-p.x, p.y, p.z);
+        assert_eq!(mirrored.eval(p), grid.eval(other));
+    }
+    let b = node.mirrored_x().bounds();
+    assert_eq!((b.min.x, b.max.x), (-solid.max.x, -solid.min.x));
+}
+
+#[test]
+fn a_grid_in_the_bytecode_says_where_its_samples_are() {
+    let (first, second) = (sampled(&lumpy(), 20.0), sampled(&sculpted(), 16.0));
+    let at = Vec3::new(0.5, 0.0, 0.0);
+    let program = Program::compile(&Node::blend(
+        Node::blend(
+            Node::grid(first.clone(), Vec3::ZERO, 0),
+            Node::grid(second.clone(), at, 1),
+            0.1,
+        ),
+        // The same field again is not kept twice.
+        Node::grid(first.clone(), at, 2),
+        0.0,
+    ));
+    let code = program.bytecode();
+    assert_eq!(code.fields.len(), 2);
+    assert!(Arc::ptr_eq(&code.fields[0], &first) && Arc::ptr_eq(&code.fields[1], &second));
+    let grids: Vec<&[f32]> = code.ops.chunks(16).filter(|op| op[0] == 22.0).collect();
+    assert_eq!(grids.len(), 3);
+    let blocks = first.values().len().div_ceil(FIELD_BLOCK) as f32;
+    assert_eq!([grids[0][2], grids[1][2], grids[2][2]], [0.0, blocks, 0.0]);
+    assert_eq!([grids[0][1], grids[1][1], grids[2][1]], [0.0, 1.0, 2.0]);
+    for (op, (field, at)) in grids
+        .iter()
+        .zip([(&first, Vec3::ZERO), (&second, at), (&first, at)])
+    {
+        assert_eq!(op[3], field.margin());
+        assert_eq!(Vec3::from_slice(&op[4..7]), field.origin() + at);
+        assert_eq!(op[7], field.cell());
+        assert_eq!(op[8..11], field.dims().map(|n| n as f32));
+    }
 }
 
 #[test]
