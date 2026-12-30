@@ -702,7 +702,7 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
     );
 
     // Parts go on it by its anchors and on its surface.
-    let hat = "hat = sphere(at: body.top, r: 0.2)\nbelt = sweep(spline[(-0.5, 0, 0), (0, 0, 0.5), (0.5, 0, 0)], radius: 0.03, width[0.1, 0.1], on: body)\nlook = blend(hat, belt, k: 0)";
+    let hat = "hat = sphere(at: body.top, r: 0.2)\nbelt = sweep(spline[(-0.5, 0.7, 0), (0, 0.7, 0.5), (0.5, 0.7, 0)], radius: 0.03, width[0.1, 0.1], on: body)\nlook = blend(hat, belt, k: 0)";
     let (error, text, _) = client.call("eval", json!({"script": hat}));
     assert!(!error && text.contains("model `look`"), "{text}");
     let (error, text, images) = client.call("view", json!({}));

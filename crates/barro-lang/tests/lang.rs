@@ -1954,15 +1954,20 @@ side = body.surface(1, 0, 0)
 
     // What is carved by it, or grown from it, is a piece of the model.
     let cut = model_of(
-        "body = mesh(\"ball.stl\", height: 1)\ncap = sphere(at: (0, 0.3, 0), r: 0.5)\nfitted = carve(cap, body, k: 0)",
+        "body = mesh(\"ball.stl\", height: 1)\ncap = sphere(at: (0, 0.8, 0), r: 0.5)\nfitted = carve(cap, body, k: 0)",
     );
     assert_eq!(
         (cut.roots, cut.references),
         (vec!["fitted".to_string()], vec!["body".to_string()])
     );
     let fitted = Program::compile(cut.root.as_ref().unwrap());
-    assert!(fitted.eval(Vec3A::new(0.0, 0.3, 0.0)) > 0.0);
-    assert!(fitted.eval(Vec3A::new(0.0, 0.65, 0.0)) < 0.0);
+    // Without `at` the mesh stands on the ground: its middle is half its
+    // height up.
+    assert!(fitted.eval(Vec3A::new(0.0, 0.8, 0.0)) > 0.0);
+    assert!(fitted.eval(Vec3A::new(0.0, 1.15, 0.0)) < 0.0);
+    let body = Program::compile(cut.reference.as_ref().unwrap());
+    assert!(body.eval(Vec3A::new(0.0, 0.5, 0.0)) < -0.45);
+    assert!(body.eval(Vec3A::new(0.0, -0.1, 0.0)) > 0.05);
 
     // Alone in the scene, there is a reference and no model.
     let alone = model_of("body = mesh(\"ball.stl\")");
@@ -2032,12 +2037,14 @@ shirt = carve(keep(offset(body, by: 0.08), inside: chest), offset(body, 0.01), k
     let shirt_id = model.parts.iter().position(|p| p == "shirt").unwrap() as u16;
     let mut inside = 0;
     for p in scattered(20000, 1.3) {
-        let (r, d) = (p.length(), shirt.eval(p));
+        // The body stands on the ground: its middle is at a height of 1.
+        let p = p + Vec3A::Y;
+        let (r, d) = ((p - Vec3A::Y).length(), shirt.eval(p));
         if d < 0.0 {
             inside += 1;
             // Never in the body, nor nearer to it than the clearance.
             assert!(body.eval(p) > 0.01 - 0.03, "{p}: {}", body.eval(p));
-            assert!(r > 1.0 && r < 1.09 && p.y.abs() < 0.41, "{p}");
+            assert!(r > 1.0 && r < 1.09 && (p.y - 1.0).abs() < 0.41, "{p}");
             assert_eq!(
                 shirt.leading_part(p),
                 Some(shirt_id),
@@ -2048,7 +2055,7 @@ shirt = carve(keep(offset(body, by: 0.08), inside: chest), offset(body, 0.01), k
     assert!(inside > 100, "{inside}");
     // The piece is where it was kept, and its anchors follow.
     let bounds = shirt.bounds();
-    assert!(bounds.max.y < 0.45 && bounds.min.y > -0.45, "{bounds:?}");
+    assert!(bounds.max.y < 1.45 && bounds.min.y > 0.55, "{bounds:?}");
 
     let failed = |source: &str| {
         let errors = with_meshes(source).expect_err("an error");

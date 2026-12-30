@@ -86,6 +86,7 @@ export async function createRenderer(canvas, shared) {
   });
   let bindGroup = null;
   let buffers = [];
+  let meshes = 0; // 1 when the program has a mesh that was read
 
   // A storage buffer cannot be empty: there is always room for one record.
   function storage(numbers) {
@@ -164,12 +165,15 @@ export async function createRenderer(canvas, shared) {
       const ops = view.getUint32(8, true);
       const records = view.getUint32(12, true);
       const header = new Float32Array(buffer, 16, 12);
+      // The samples of the meshes that were read, 512 words to a block.
+      const samples = new Uint32Array(buffer, 64 + ops * 64 + records * 48, header[10] * 512);
       current++; // a picture of the old program gives up
       busy = false;
       for (const old of buffers) old.destroy();
       buffers = [
         storage(new Float32Array(buffer, 64, ops * 16)),
         storage(new Float32Array(buffer, 64 + ops * 64, records * 12)),
+        storage(samples),
       ];
       bindGroup = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
@@ -177,6 +181,7 @@ export async function createRenderer(canvas, shared) {
           { binding: 0, resource: { buffer: uniformBuffer } },
           { binding: 1, resource: { buffer: buffers[0] } },
           { binding: 2, resource: { buffer: buffers[1] } },
+          { binding: 3, resource: { buffer: buffers[2] } },
         ],
       });
       // Brushes and relief can reach a little outside the box of the shapes.
@@ -186,6 +191,7 @@ export async function createRenderer(canvas, shared) {
       uniforms[23] = ops;
       uniforms[27] = header[6];
       uniforms[31] = header[7];
+      meshes = samples.length > 0 ? 1 : 0;
       return true;
     },
 
@@ -221,7 +227,7 @@ export async function createRenderer(canvas, shared) {
       uniforms.set([world[4], world[5], world[6]], 24);
       uniforms.set([-world[8], -world[9], -world[10]], 28);
       const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
-      uniforms.set([width, height, pixel, 0], 40);
+      uniforms.set([width, height, pixel, meshes], 40);
       busy = true;
       const values = uniforms.slice();
       // The canvases of a page share the device: one draws at a time.

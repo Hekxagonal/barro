@@ -25,6 +25,8 @@ pub struct Field {
     /// The point of the inside that is farthest to the left, to the right,
     /// down, up, back and front.
     extremes: [Vec3; 6],
+    /// The least and the greatest of the samples.
+    range: (f32, f32),
     /// Tells two fields apart without comparing their samples.
     id: u64,
 }
@@ -115,10 +117,14 @@ impl Field {
         feed(cell.to_bits());
         values.iter().for_each(|v| feed(v.to_bits()));
 
+        let range = values
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
         Field {
             dims,
             origin,
             cell,
+            range,
             // Between the samples of a face the surface can be nearer.
             margin: (border - 0.71 * cell).max(0.0),
             solid: Aabb::new(low, high),
@@ -157,6 +163,27 @@ impl Field {
     /// How far a value read between the samples can be from the distance.
     pub fn slack(&self) -> f32 {
         SLACK * self.cell
+    }
+
+    /// The samples in 16 bits each, two to a word, the first in the low
+    /// half: a sample `v` is kept as `(v - least) / step`, rounded, where
+    /// `(least, step)` is what [`Field::packing`] gives. Padded with zeros
+    /// to `block` samples.
+    pub fn packed(&self, block: usize) -> Vec<u32> {
+        let (least, step) = self.packing();
+        let pack = |v: f32| (((v - least) / step).round() as u32).min(0xffff);
+        let mut words = vec![0u32; self.values.len().div_ceil(block) * block / 2];
+        for (word, pair) in words.iter_mut().zip(self.values.chunks(2)) {
+            *word = pack(pair[0]) | pair.get(1).map_or(0, |v| pack(*v) << 16);
+        }
+        words
+    }
+
+    /// The least sample and the step between two values that 16 bits tell
+    /// apart: see [`Field::packed`].
+    pub fn packing(&self) -> (f32, f32) {
+        let (least, most) = self.range;
+        (least, ((most - least) / 65535.0).max(f32::MIN_POSITIVE))
     }
 
     /// The box of what is inside the surface.

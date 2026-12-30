@@ -28,7 +28,8 @@ pub struct Bytecode {
     pub cones: Vec<f32>,
     /// The fields of the grids, in the order their instructions count on:
     /// the samples of each, one field after the other, each starting at a
-    /// multiple of [`FIELD_BLOCK`].
+    /// multiple of [`FIELD_BLOCK`]. A block is an even number of samples,
+    /// as they travel two to a word.
     pub fields: Vec<Arc<Field>>,
     /// A sweep whose box is farther than `band / min_scale + slack` cannot
     /// change a value below `band`: the distance to the box will do.
@@ -399,7 +400,7 @@ impl Program {
     /// | 19 | shell | first triangle, count | box min | box max | first box of its groups |
     /// | 20 | grab | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
-    /// | 22 | grid | first sample / [`FIELD_BLOCK`], margin | where the sample (0, 0, 0) is, cell | samples along x, y and z | |
+    /// | 22 | grid | first sample / [`FIELD_BLOCK`], margin | where the sample (0, 0, 0) is, cell | samples along x, y and z, least sample | step of a packed sample: see `Field::packed` |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         // The boxes of the groups go last in the list, after the triangles.
@@ -474,6 +475,7 @@ impl Program {
                     r[7] = field.cell();
                     let [nx, ny, nz] = field.dims();
                     (r[8], r[9], r[10]) = (nx as f32, ny as f32, nz as f32);
+                    (r[11], r[12]) = field.packing();
                 }
                 Op::Blend { k } => (r[0], r[2]) = (5.0, k),
                 Op::BlendAt {

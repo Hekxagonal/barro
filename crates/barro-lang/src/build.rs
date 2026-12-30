@@ -1216,7 +1216,11 @@ impl<'a> Builder<'a> {
         const EXAMPLE: &str = "mesh(\"body.stl\", height: 1.7)";
         let (height, up, turn) = (args.take("height"), args.take("up"), args.take("turn"));
         let detail = args.take("detail");
-        let at = self.center(args, def);
+        // Without `at` it stands on the ground: see below.
+        let at = match args.take("at") {
+            Some(value) => self.point(value, def).map(Some),
+            None => Some(None),
+        };
         self.finish(args, &["height", "up", "turn", "at", "detail"], def);
         let file = match args.positional.as_slice() {
             [Spanned {
@@ -1314,6 +1318,9 @@ impl<'a> Builder<'a> {
             part: name,
             ..loaded.info
         });
+        // A figure made elsewhere stands on the ground, in the middle,
+        // like the ones made here; `at` puts its centre somewhere else.
+        let at = at.unwrap_or(Vec3::new(0.0, 0.5 * loaded.info.size[1], 0.0));
         let extremes = loaded.field.extremes().map(|p| p + at);
         let node = Node::grid(loaded.field, at, REFERENCE);
         Some(Shape {

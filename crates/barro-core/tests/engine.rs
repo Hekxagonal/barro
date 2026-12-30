@@ -346,7 +346,7 @@ fn a_mesh_is_shown_with_the_model_and_is_not_the_model() {
     assert_eq!(only.meshes[0].part, "body");
     // There is something to look at, and nothing to export.
     let shown = only.shown_of(None).unwrap();
-    assert!(shown.eval(Vec3A::ZERO) < -0.8);
+    assert!(shown.eval(Vec3A::Y) < -0.8, "it stands on the ground");
     let nothing = only.program_of(None).unwrap_err();
     assert!(
         nothing.message.contains("a reference and no model"),
@@ -360,7 +360,7 @@ fn a_mesh_is_shown_with_the_model_and_is_not_the_model() {
         (&["hat".to_string()][..], &["body".to_string()][..])
     );
     let (model, shown) = (hat.program.clone().unwrap(), hat.shown_of(None).unwrap());
-    let (inside_body, inside_hat) = (Vec3A::ZERO, Vec3A::new(0.0, 1.1, 0.0));
+    let (inside_body, inside_hat) = (Vec3A::Y, Vec3A::new(0.0, 2.1, 0.0));
     assert!(model.eval(inside_body) > 0.0 && model.eval(inside_hat) < 0.0);
     assert!(shown.eval(inside_body) < 0.0 && shown.eval(inside_hat) < 0.0);
     assert!(shown.has_field() && !model.has_field());

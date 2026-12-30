@@ -835,6 +835,16 @@ fn a_grid_in_the_bytecode_says_where_its_samples_are() {
         assert_eq!(Vec3::from_slice(&op[4..7]), field.origin() + at);
         assert_eq!(op[7], field.cell());
         assert_eq!(op[8..11], field.dims().map(|n| n as f32));
+        // The samples travel in 16 bits: the least of them and the step.
+        let (least, step) = field.packing();
+        assert_eq!((op[11], op[12]), (least, step));
+        let words = field.packed(FIELD_BLOCK);
+        assert_eq!(words.len() % (FIELD_BLOCK / 2), 0);
+        for (i, v) in field.values().iter().enumerate().step_by(97) {
+            let bits = (words[i / 2] >> (16 * (i % 2))) & 0xffff;
+            assert!((least + bits as f32 * step - v).abs() <= 0.5001 * step);
+        }
+        assert!(step < 1e-3 * field.cell(), "far finer than a cell");
     }
 }
 

@@ -199,7 +199,7 @@ async fn pump(
                     "changed": changed,
                     "roots": revision.roots,
                     "parts": revision.parts.len(),
-                    "empty": revision.program.is_none(),
+                    "empty": revision.shown.is_none(),
                     "warnings": revision.warnings,
                     "eval_ms": revision.eval_ms,
                 }));
@@ -213,7 +213,7 @@ async fn pump(
                     }
                     revisions.push_back(revision.clone());
                 }
-                let program = frame::encode_sdf(revision.id, revision.program.as_deref());
+                let program = frame::encode_sdf(revision.id, revision.shown.as_deref());
                 shared.sdf.send_replace(Some(Bytes::from(program)));
                 let _ = latest.send(Some(revision));
             }
@@ -229,16 +229,18 @@ async fn pump(
 
 /// The preview mesh of a revision and its frame, stamped with `id`. Heavy.
 fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mesh, Vec<u8>) {
-    let (mesh, colors, curvature) = match &revision.program {
+    // What is looked at: the model, with the meshes it is built on.
+    let (mesh, colors, curvature, clay) = match &revision.shown {
         Some(program) => {
             let mesh = barro_mesh::extract(program, MeshOptions::new(resolution));
             let colors = palette::vertex_colors(program, &mesh);
             let curvature = palette::curvature_colors(program, &mesh);
-            (mesh, colors, curvature)
+            let clay = palette::clay_colors(program, &mesh);
+            (mesh, colors, curvature, clay)
         }
         None => Default::default(),
     };
-    let frame = frame::encode(id, &mesh, &colors, &curvature);
+    let frame = frame::encode(id, &mesh, &colors, &curvature, &clay);
     (mesh, frame)
 }
 
@@ -429,7 +431,7 @@ async fn old_sdf(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Resp
                 (header::CONTENT_TYPE, "application/octet-stream"),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
-            frame::encode_sdf(id, revision.program.as_deref()),
+            frame::encode_sdf(id, revision.shown.as_deref()),
         )
             .into_response(),
         None => (StatusCode::NOT_FOUND, GONE).into_response(),
