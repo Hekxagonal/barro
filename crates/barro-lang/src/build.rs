@@ -281,14 +281,8 @@ pub fn build_with(
             continue;
         };
         nodes.push(Some(shape.node.clone()));
-        // A mesh is there to build on, used or not: it is never the model.
-        if let Node::Grid { .. } = shape.node {
-            references.push(definition.name.node.clone());
-            reference = Some(match reference {
-                Some(r) => Node::blend(r, shape.node.clone(), 0.0),
-                None => shape.node.clone(),
-            });
-        } else if !builder.used[i] {
+        // A mesh alone is never the model: see below.
+        if !matches!(shape.node, Node::Grid { .. }) && !builder.used[i] {
             roots.push(definition.name.node.clone());
             root = Some(match root {
                 Some(r) => Node::blend(r, shape.node.clone(), 0.0),
@@ -296,6 +290,25 @@ pub fn build_with(
             });
         }
     }
+    // A mesh the model is made of (sculpted, joined, cut) is clay like any
+    // part. One that is only built on, measured against or left alone is a
+    // reference: shown in grey beside the model and not a piece of it.
+    let clay = root.as_ref().map(Node::made_of).unwrap_or_default();
+    for (definition, node) in definitions.iter().zip(&nodes) {
+        let Some(Node::Grid { field, at, .. }) = node else {
+            continue;
+        };
+        if clay.iter().any(|(f, a)| Arc::ptr_eq(f, field) && a == at) {
+            continue;
+        }
+        let shown = Node::grid(field.clone(), *at, REFERENCE);
+        references.push(definition.name.node.clone());
+        reference = Some(match reference {
+            Some(r) => Node::blend(r, shown, 0.0),
+            None => shown,
+        });
+    }
+    drop(clay);
     let mut warnings = std::mem::take(&mut builder.warnings);
     if roots.len() > 1 {
         warnings.push(
@@ -1322,7 +1335,10 @@ impl<'a> Builder<'a> {
         // like the ones made here; `at` puts its centre somewhere else.
         let at = at.unwrap_or(Vec3::new(0.0, 0.5 * loaded.info.size[1], 0.0));
         let extremes = loaded.field.extremes().map(|p| p + at);
-        let node = Node::grid(loaded.field, at, REFERENCE);
+        // Its own part, as any shape: it is drawn as a reference while the
+        // model is not made of it.
+        let part = def.min(PartId::MAX as usize) as PartId;
+        let node = Node::grid(loaded.field, at, part);
         Some(Shape {
             frame: Frame {
                 bounds: node.bounds(),

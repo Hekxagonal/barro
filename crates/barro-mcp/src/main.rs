@@ -443,9 +443,17 @@ fn describe_revision(revision: &Revision) -> String {
     for mesh in &revision.meshes {
         let [w, h, d] = mesh.size;
         out += &format!(
-            "\nmesh `{}`: {} ({} triangles, {} bytes, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up (`up`); nothing thinner than {:.3} is kept (`detail`). It is a reference: build on it (`{}.top`, `on: {}`) and measure against it; it is never part of the model",
-            mesh.part, mesh.file, mesh.triangles, mesh.bytes, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell, mesh.part, mesh.part
+            "\nmesh `{}`: {} ({} triangles, {} bytes, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up (`up`); nothing thinner than {:.3} is kept (`detail`). ",
+            mesh.part, mesh.file, mesh.triangles, mesh.bytes, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell
         );
+        out += &if revision.references.contains(&mesh.part) {
+            format!(
+                "It is a reference, in grey: build on it (`{0}.top`, `on: {0}`) and measure against it; it is not part of the model. Work on the mesh itself (`inflate({0}, ...)`, `blend({0}, ...)`) and it becomes clay",
+                mesh.part
+            )
+        } else {
+            "The model is made of it: it is clay, a part like any other, and is exported as it is kept here, without the detail under a cell and without the triangles, UVs or rig of the file".to_string()
+        };
     }
     for warning in &revision.warnings {
         out += "\n";
@@ -936,7 +944,7 @@ impl Barro {
         let temporary = self.temporary;
         let unseen = params.part.is_none() && !self.was_seen(&revision);
         self.run("export", input, move || {
-            let together = params.with_mesh == Some(true) && !revision.meshes.is_empty();
+            let together = params.with_mesh == Some(true) && !revision.references.is_empty();
             let program = if together {
                 revision.shown_of(params.part.as_deref())
             } else {
@@ -968,13 +976,18 @@ impl Barro {
                         out += "\n  fix: slicers usually repair this; another `resolution` usually removes it";
                     }
                     if together && params.part.is_none() {
-                        let coarsest = revision.meshes.iter().map(|m| m.cell).fold(0.0, f32::max);
+                        let coarsest = revision
+                            .meshes
+                            .iter()
+                            .filter(|m| revision.references.contains(&m.part))
+                            .map(|m| m.cell)
+                            .fold(0.0, f32::max);
                         out += &format!(
                             "\nnote: the file also holds {}, as it is kept here: nothing of it thinner than {:.3} units is there. For its every detail, join this piece to the original file in the program that made it",
                             revision.references.join(", "),
                             coarsest
                         );
-                    } else if !revision.meshes.is_empty() && params.part.is_none() {
+                    } else if !revision.references.is_empty() && params.part.is_none() {
                         out += &format!(
                             "\nnote: {} is not in the file: it is what the model was built on. `with_mesh: true` writes both together",
                             revision.references.join(", ")

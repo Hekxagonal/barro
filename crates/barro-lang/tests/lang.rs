@@ -2115,3 +2115,66 @@ fn the_examples_of_the_meshes_group_build() {
         barro_lang::DETAIL.1
     )));
 }
+
+#[test]
+fn a_mesh_the_model_is_made_of_is_clay_like_any_part() {
+    // Each of these works on the mesh itself: it is then a part of the
+    // model, with its own name, and no longer a reference beside it.
+    for made in [
+        "inflate(body, at: body.local(0, 0.3, 1), r: 0.4, by: 0.1)",
+        "blend(body, sphere(at: body.top, r: 0.3), k: 0.1)",
+        "mirror_x(body)",
+        "bend(body, angle: 20)",
+        "flat_base(body, y: 0.2)",
+        "hollow(body, wall: 0.1)",
+        "carve(body, sphere(at: body.top, r: 0.3), k: 0.05)",
+        "keep(body, inside: sphere(at: body.top, r: 0.8))",
+        "noise(body, scale: 0.1, amp: 0.01)",
+    ] {
+        let model = with_meshes(&format!(
+            "body = mesh(\"body.stl\", height: 2, detail: 48)\nfigure = {made}"
+        ))
+        .unwrap_or_else(|errors| panic!("{made}: {errors:#?}"));
+        assert_eq!(model.roots, ["figure"], "{made}");
+        assert!(model.references.is_empty(), "{made}");
+        assert!(model.reference.is_none(), "{made}");
+        // The mesh is still told about: where it came from and what it lost.
+        assert_eq!(model.meshes.len(), 1, "{made}");
+        let figure = Program::compile(model.root.as_ref().unwrap());
+        assert_eq!(
+            figure.leading_part(Vec3A::new(0.0, 0.5, 0.0)),
+            Some(0),
+            "{made}"
+        );
+    }
+    // What is made around it, cut by it or laid on it leaves it a reference,
+    // in the part that is for references.
+    for around in [
+        "offset(body, by: 0.1)",
+        "carve(sphere(at: body.top, r: 0.5), body, k: 0)",
+        "keep(sphere(at: body.top, r: 0.5), inside: body)",
+        "sweep(spline[(-1.2, 1, 0), (1.2, 1, 0)], radius: 0.05, on: body)",
+    ] {
+        let model = with_meshes(&format!(
+            "body = mesh(\"body.stl\", height: 2, detail: 48)\npiece = {around}"
+        ))
+        .unwrap_or_else(|errors| panic!("{around}: {errors:#?}"));
+        assert_eq!(model.roots, ["piece"], "{around}");
+        assert_eq!(model.references, ["body"], "{around}");
+        let shown = Program::compile(model.reference.as_ref().unwrap());
+        assert_eq!(
+            shown.leading_part(Vec3A::new(0.0, 0.5, 0.0)),
+            Some(barro_sdf::REFERENCE),
+            "{around}"
+        );
+    }
+    // One mesh sculpted and another only built on.
+    let model = with_meshes(
+        "body = mesh(\"body.stl\", height: 2, detail: 48)
+stand = mesh(\"stand.stl\", height: 0.5, at: (0, -0.25, 0), detail: 48)
+figure = inflate(body, at: body.local(0, 0.3, 1), r: 0.4, by: 0.1)",
+    )
+    .unwrap();
+    assert_eq!(model.roots, ["figure"]);
+    assert_eq!(model.references, ["stand"]);
+}

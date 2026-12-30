@@ -270,7 +270,7 @@ all   = blend(torso, head, nose, knob, k: 0.05)
 
 ## A model made elsewhere
 
-`mesh` reads a model from a file (a body, a scan, a part something has to fit) as a reference: parts are laid on it, cut against it and measured against it. It is drawn in grey, it is never the model and it is not exported unless that is asked for. This scene is not built by the test, as it needs a file:
+`mesh` reads a model from a file (a body, a scan, a part something has to fit) to build on or to sculpt. Left as it is, it is a reference: parts are laid on it, cut against it and measured against it; it is drawn in grey, it is not the model and it is not exported unless that is asked for. Worked on (`figure = inflate(body, ...)`, a `blend` with it, `carve(body, ...)`, `keep(body, inside: ...)`, `mirror_x`, a deformation, a brush, `hollow`, `flat_base`), it is clay: a part of the model like any other, drawn once and exported. What `offset` makes around it, what is cut by it and what is laid on it leave it a reference. This scene is not built by the test, as it needs a file:
 
 ```
 body  = mesh("body.stl", height: 1.7)
@@ -289,7 +289,9 @@ shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.00
 | `by` | `offset` | How far the surface moves out; negative moves it in. It can also be the second value, without a name. What comes from a mesh can be moved by about a tenth of its longest side, and becomes a part of the model. |
 | `inside` | `keep` | The shape that what is kept has to be in: `keep(a, inside: b)` is what of `a` is inside `b`. |
 
-The mesh has the anchors of any part (`body.top`, `body.local(u, v, w)`, `body.surface(u, v, w)`) and can be the `on` of a `sweep` or a `lock`. The inside of a mesh with holes, or made of shells that overlap, is where most of the mesh is around a point: a warning says when it is not closed. The file is read again only when it changes, and a warning says when it did.
+The mesh has the anchors of any part (`body.top`, `body.local(u, v, w)`, `body.surface(u, v, w)`) and can be the `on` of a `sweep` or a `lock`. The inside of a mesh with holes, or made of shells that overlap, is where most of the mesh is around a point, whichever way its triangles face: each hole is closed with a smooth cap where the inside ends, distances near it are measured to that cap, and a warning says when a mesh is not closed. A shell that faces in inside one that faces out is a hollow in it.
+
+What is kept of the file is its surface on that grid, and nothing else: no detail under a cell, and none of its triangles, UVs, materials or rig. A mesh that was sculpted here and exported again is a new mesh of that surface. In a GLB, triangles, strips and fans are read, with the place each node gives them; points and lines are left out, and Draco, meshopt and sparse accessors are refused with a message that says so. The file is read again only when it changes, and a warning says when it did.
 
 `inspect` measures the model against the mesh: `fit` in its answer has how deep the model goes into it (`intrusion`), the smallest gap between them (`clearance`), where, and how fine both numbers are (`precision`, what the mesh loses on its grid). Going in by more than that precision is something to fix.
 

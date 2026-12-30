@@ -196,7 +196,7 @@ sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies
 
 ## Meshes
 
-`mesh`: a model made elsewhere (a body, a scan, a part to fit), read from a file as something to build on and to measure against; `offset` moves a surface out or in and `keep` cuts a shape by another, which together make a piece that fits it: a shirt, a helmet, a tooth.
+`mesh`: a model made elsewhere (a body, a scan, a part to fit), read from a file to build on, to measure against or to sculpt further; `offset` moves a surface out or in and `keep` cuts a shape by another, which together make a piece that fits it: a shirt, a helmet, a tooth.
 
 ```
 body = mesh("body.stl", height: 1.7)                 # STL, OBJ or GLB; stands on the ground, 1.7 tall
@@ -206,7 +206,11 @@ chest = ellipsoid(at: body.local(0, 0.3, 0), size[0.5, 0.25, 0.5])
 shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.005), k: 0)
 ```
 
-A mesh is a reference, not clay: it is drawn in grey, it is never the model and `export` leaves it out unless asked (`with_mesh: true`). It has no parts of its own: point at places of it with `body.local(u, v, w)`, `body.surface(u, v, w)` and `body.top`, and lay a `sweep` or a `lock` on it with `on: body`. `inspect` says how deep the model goes into it, or the smallest gap between them.
+Left as it is, a mesh is a reference: it is drawn in grey, it is not the model and `export` leaves it out unless asked (`with_mesh: true`). It has no parts of its own: point at places of it with `body.local(u, v, w)`, `body.surface(u, v, w)` and `body.top`, and lay a `sweep` or a `lock` on it with `on: body`. `inspect` says how deep the model goes into it, or the smallest gap between them.
+
+Worked on, a mesh is clay. An operation on the mesh itself (`figure = inflate(body, at: body.local(0, 0.3, 1), r: 0.15, by: 0.05)`, a `blend` with it, `carve(body, ...)`, `keep(body, inside: ...)`, `mirror_x`, a deformation, a brush, `hollow`, `flat_base`) makes it a part of the model like any other: drawn once, in clay, measured and exported without asking. That is how a model made elsewhere is loaded, sculpted and exported again. What `offset` makes around it, what is cut by it and what is laid on it leave it a reference. What is exported is the mesh as it is kept here: nothing of it thinner than a cell, and none of the triangles, UVs, materials or rig of the file. To dress a figure that was sculpted, build on the sculpted part and join the two at the end: `blend(figure, shirt, k: 0)`.
+
+A mesh with a hole (a scan without a base, a body cut at the neck) still has an inside: each hole is closed with a smooth cap, and the inside ends there. A warning says when a mesh is not closed: look at it there.
 
 The file is named between quotes, by its whole path; a short name is looked for in the folder of the scene, which for the server is its output folder. A scene reads 4 at most. `height` is how tall it is made (left out, its longest side is 2). `up` is the direction of the file that is up: Z for an STL and Y for the others when left out, so say `up: front` or `up: (0, 0, 1)` when it comes in lying down. `turn` turns it about the way up, in degrees: `turn: 180` when it shows its back. Without `at` it stands on the ground (y = 0) in the middle; `at` is where its centre goes. What `eval` answers says its size here, how many units of the file one unit is and which way was taken as up: check them with a `view` before building on it.
 

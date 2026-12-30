@@ -118,7 +118,7 @@ impl Library {
         }
         if imported.open_edges > 0 {
             notes.push(format!(
-                "`{file}` is not closed ({} open edges): its inside is where most of the mesh is around a point, so look at it near the holes",
+                "`{file}` is not closed ({} open edges): each hole is closed with a smooth cap, where the inside ends, so look at it there",
                 imported.open_edges
             ));
         }

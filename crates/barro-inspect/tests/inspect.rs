@@ -634,3 +634,67 @@ fn a_piece_is_measured_against_the_mesh_it_was_built_on() {
             .is_none()
     );
 }
+
+#[test]
+fn a_piece_at_the_hole_of_an_open_mesh_is_measured_to_where_the_mesh_ends() {
+    use barro_inspect::{inspect_against, Against};
+    use barro_mesh::import::{to_field, Placement, Soup};
+
+    // A box two units to a side without its bottom, open at y = -1: a body
+    // cut at the neck, a scan with no base.
+    let positions = (0..8)
+        .map(|i| [i & 1, i >> 1 & 1, i >> 2].map(|bit| bit as f32 - 0.5))
+        .collect();
+    let quads = [
+        [2, 6, 7, 3],
+        [1, 3, 7, 5],
+        [0, 4, 6, 2],
+        [4, 5, 7, 6],
+        [0, 2, 3, 1],
+    ];
+    let indices = quads
+        .iter()
+        .flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d])
+        .collect();
+    let placement = Placement {
+        detail: 64,
+        ..Placement::default()
+    };
+    let imported = to_field(&Soup { positions, indices }, placement).unwrap();
+    let cell = imported.field.cell();
+    let mesh = Node::grid(
+        std::sync::Arc::new(imported.field),
+        Vec3::ZERO,
+        barro_sdf::REFERENCE,
+    );
+    let reference = Program::compile(&mesh);
+    let against = ["body".to_string()];
+    let fit = |piece: Node| {
+        let options = Options {
+            print: false,
+            ..Options::default()
+        };
+        let against = Against {
+            program: &reference,
+            names: &against,
+        };
+        inspect_against(
+            &Program::compile(&piece),
+            &names(),
+            &[],
+            options,
+            Some(against),
+        )
+        .expect("the piece has a surface")
+        .fit
+        .expect("there is a mesh to measure against")
+    };
+    // A plug that goes 0.05 through the hole, far from every wall: that is
+    // how deep it is in, not the distance to the nearest triangle.
+    let plug = fit(ball(0.0, -1.25, 0.0, 0.3, 1));
+    assert!((plug.intrusion - 0.05).abs() < cell, "{plug:?}");
+    // And one that stops 0.1 short of it.
+    let short = fit(ball(0.0, -1.4, 0.0, 0.3, 1));
+    assert_eq!(short.intrusion, 0.0, "{short:?}");
+    assert!((short.clearance - 0.1).abs() < cell, "{short:?}");
+}

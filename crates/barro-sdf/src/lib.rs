@@ -615,6 +615,36 @@ impl Node {
         }
     }
 
+    /// The grids this shape is made of, each with where it is: the meshes
+    /// that are its material. A surface moved off a mesh by `Offset` is a
+    /// new shape around it, and what a shape is cut by or kept in only
+    /// bounds it, so neither counts.
+    pub fn made_of(&self) -> Vec<(&Arc<Field>, Vec3)> {
+        let mut grids = Vec::new();
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Grid { field, at, .. } => grids.push((field, *at)),
+                Node::Blend { a, b, .. } => pending.extend([&**a, &**b]),
+                Node::Carve { a, .. }
+                | Node::Keep { a, .. }
+                | Node::FlatBase { a, .. }
+                | Node::Hollow { a, .. }
+                | Node::Warp { a, .. }
+                | Node::MirrorX { a }
+                | Node::Brush { a, .. }
+                | Node::Noise { a, .. } => pending.push(a),
+                Node::Offset { .. }
+                | Node::Sphere { .. }
+                | Node::Ellipsoid { .. }
+                | Node::Capsule { .. }
+                | Node::Sweep { .. }
+                | Node::Shell { .. } => {}
+            }
+        }
+        grids
+    }
+
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
         match self {

@@ -492,8 +492,19 @@ fn summary(revision: &Revision) -> String {
     for mesh in &revision.meshes {
         let [w, h, d] = mesh.size;
         out += &format!(
-            "\nmesh `{}`: {} ({} triangles, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up; nothing thinner than {:.3} is kept",
-            mesh.part, mesh.file, mesh.triangles, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell
+            "\nmesh `{}`: {} ({} triangles, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up; nothing thinner than {:.3} is kept; {}",
+            mesh.part,
+            mesh.file,
+            mesh.triangles,
+            mesh.hash,
+            mesh.unit,
+            mesh.up_name(),
+            mesh.cell,
+            if revision.references.contains(&mesh.part) {
+                "a reference, not part of the model"
+            } else {
+                "the model is made of it"
+            }
         );
     }
     out

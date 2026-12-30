@@ -297,3 +297,218 @@ fn a_library_reads_a_file_once_and_says_when_it_changed() {
     assert!(unknown.contains("notes.txt"), "{unknown}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A binary glTF of this JSON and these bytes.
+fn glb_of(json: &str, bin: &[u8]) -> Vec<u8> {
+    let mut json = json.as_bytes().to_vec();
+    json.resize(json.len().div_ceil(4) * 4, b' ');
+    let mut bin = bin.to_vec();
+    bin.resize(bin.len().div_ceil(4) * 4, 0);
+    let mut bytes = b"glTF".to_vec();
+    let word = |n: usize| (n as u32).to_le_bytes();
+    bytes.extend(word(2));
+    bytes.extend(word(12 + 8 + json.len() + 8 + bin.len()));
+    bytes.extend(word(json.len()));
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.extend(word(bin.len()));
+    bytes.extend(b"BIN\0");
+    bytes.extend(bin);
+    bytes
+}
+
+/// A square of four corners, as a GLB whose one primitive and one accessor
+/// are written as asked.
+fn square(primitive: &str, accessor: &str, nodes: &str) -> Vec<u8> {
+    square_with(primitive, accessor, nodes, "")
+}
+
+fn square_with(primitive: &str, accessor: &str, nodes: &str, view: &str) -> Vec<u8> {
+    let corners: [[f32; 3]; 4] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ];
+    let bin: Vec<u8> = corners
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scenes":[{{"nodes":[0]}}],"nodes":{nodes},
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}{primitive}}}]}}],
+"buffers":[{{"byteLength":48}}],"bufferViews":[{{"buffer":0,"byteLength":48{view}}}],
+"accessors":[{{"bufferView":0,"componentType":5126,"type":"VEC3"{accessor}}}]}}"#
+    );
+    glb_of(&json, &bin)
+}
+
+#[test]
+fn a_damaged_glb_is_an_error_and_never_more() {
+    const NODE: &str = r#"[{"mesh":0}]"#;
+    let error = |bytes: &[u8]| read(bytes, "glb").unwrap_err();
+    // The file as it should be: a strip of four corners is two triangles
+    // that face the same way, and so is a fan.
+    for mode in [5, 6] {
+        let soup = read(
+            &square(&format!(r#","mode":{mode}"#), r#","count":4"#, NODE),
+            "glb",
+        )
+        .unwrap();
+        assert_eq!(soup.indices.len(), 6, "mode {mode}");
+        let facing: Vec<f32> = soup
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| Vec3::from(soup.positions[i as usize]));
+                (b - a).cross(c - a).z
+            })
+            .collect();
+        // The corners are in the order of a strip; a fan of them folds over.
+        assert_eq!(facing[0] * facing[1] > 0.0, mode == 5, "mode {mode}");
+        if mode == 6 {
+            assert_eq!(soup.indices, [0, 1, 2, 0, 2, 3]);
+        }
+    }
+    assert!(error(&square(r#","mode":1"#, r#","count":4"#, NODE)).contains("points and lines"));
+    // A count the file does not hold, however large: no room is made for it.
+    for count in [
+        "5",
+        "400000000",
+        "4000000000000000000",
+        "18446744073709551615",
+    ] {
+        let bytes = square("", &format!(r#","count":{count}"#), NODE);
+        assert!(error(&bytes).contains("damaged"), "count {count}");
+    }
+    for offset in ["40", "18446744073709551615"] {
+        let bytes = square("", &format!(r#","count":4,"byteOffset":{offset}"#), NODE);
+        assert!(error(&bytes).contains("damaged"), "offset {offset}");
+    }
+    // A node that holds itself, or is held twice: the walk ends.
+    let twice = r#"[{"children":[0,0]}]"#;
+    assert!(error(&square("", r#","count":4"#, twice)).contains("held by two"));
+    let ring = r#"[{"children":[1]},{"mesh":0,"children":[0]}]"#;
+    assert!(error(&square("", r#","count":4"#, ring)).contains("held by two"));
+    // A long chain of nodes is not damage.
+    let chain: Vec<String> = (0..200)
+        .map(|i| {
+            if i < 199 {
+                format!(r#"{{"children":[{}]}}"#, i + 1)
+            } else {
+                r#"{"mesh":0}"#.to_string()
+            }
+        })
+        .collect();
+    let soup = read(
+        &square("", r#","count":3"#, &format!("[{}]", chain.join(","))),
+        "glb",
+    )
+    .unwrap();
+    assert_eq!(soup.indices.len(), 3);
+    // What an extension keeps is said by its name.
+    let with = |name: &str| {
+        let view = format!(r#","extensions":{{"{name}":{{}}}}"#);
+        error(&square_with("", r#","count":4"#, NODE, &view))
+    };
+    assert!(with("EXT_meshopt_compression").contains("meshopt"));
+    assert!(with("ACME_packed").contains("`ACME_packed`"));
+}
+
+#[test]
+fn a_binary_stl_is_known_by_its_count() {
+    let (_, mesh) = ball(0.5);
+    let (bytes, _) = encode_scaled(&mesh, Format::Stl, 1.0).unwrap();
+    let triangles = read(&bytes, "stl").unwrap().indices.len();
+    // Some writers start the header with `solid`, and some leave bytes after
+    // the last triangle.
+    let mut named = bytes.clone();
+    named[..11].copy_from_slice(b"solid thing");
+    assert_eq!(read(&named, "stl").unwrap().indices.len(), triangles);
+    let mut longer = named.clone();
+    longer.extend([0u8; 7]);
+    assert_eq!(read(&longer, "stl").unwrap().indices.len(), triangles);
+    // A count the file does not hold is not a binary STL.
+    let mut short = bytes.clone();
+    short.truncate(bytes.len() - 60);
+    assert!(read(&short, "stl").unwrap_err().contains("not an STL"));
+}
+
+/// A cube of side one without its bottom, facing out.
+fn open_box() -> Soup {
+    let positions = (0..8)
+        .map(|i| [i & 1, i >> 1 & 1, i >> 2].map(|bit| bit as f32 - 0.5))
+        .collect();
+    let quads = [
+        [2, 6, 7, 3],
+        [1, 3, 7, 5],
+        [0, 4, 6, 2],
+        [4, 5, 7, 6],
+        [0, 2, 3, 1],
+    ];
+    let indices = quads
+        .iter()
+        .flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d])
+        .collect();
+    Soup { positions, indices }
+}
+
+#[test]
+fn a_hole_is_closed_with_a_true_distance() {
+    let placement = Placement {
+        detail: 64,
+        ..Placement::default()
+    };
+    // Facing out or in, it is the same solid.
+    let mut inward = open_box();
+    inward
+        .indices
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .for_each(|t| t.swap(1, 2));
+    for soup in [open_box(), inward] {
+        // Two units to a side, open at y = -1.
+        let imported = to_field(&soup, placement).unwrap();
+        assert_eq!(imported.open_edges, 4);
+        let field = std::sync::Arc::new(imported.field);
+        let cell = field.cell();
+        let at = |y: f32| field.eval(Vec3A::new(0.0, y, 0.0));
+        // The inside ends at the hole, and the distance near it is the one
+        // to there, not to the walls a whole unit away.
+        assert!(at(-1.0).abs() < 1.5 * cell, "{}", at(-1.0));
+        assert!((at(-0.9) + 0.1).abs() < 0.04, "{}", at(-0.9));
+        assert!((at(-1.1) - 0.1).abs() < 0.04, "{}", at(-1.1));
+        assert!((at(0.9) + 0.1).abs() < cell);
+        // No jump anywhere: two places are never further apart in distance
+        // than they are in space, give or take what is read between samples.
+        let mut pairs = scattered(20000, Vec3::splat(1.2));
+        while let (Some(p), Some(q)) = (pairs.next(), pairs.next()) {
+            let q = p + q * (2.0 * cell / 1.2);
+            let (a, b) = (field.eval(p), field.eval(q));
+            assert!(
+                (a - b).abs() <= (p - q).length() + cell,
+                "{a} at {p}, {b} at {q}"
+            );
+        }
+        // And a ray that steps by it never goes through the cap.
+        let program = Program::compile(&Node::grid(field.clone(), Vec3::ZERO, 0));
+        let moved = program.moved();
+        let mut steps = 0;
+        for p in scattered(6000, Vec3::splat(1.2)) {
+            let safe = (program.eval(p) - 2.0 * moved) * program.step_scale();
+            if safe <= 0.0 {
+                continue;
+            }
+            for q in scattered(6, Vec3::ONE) {
+                let step = q.normalize_or_zero() * safe;
+                assert!(program.eval(p + step) > 0.0, "{safe} from {p}");
+                steps += 1;
+            }
+        }
+        assert!(steps > 3000, "{steps}");
+    }
+}

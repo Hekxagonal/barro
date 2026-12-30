@@ -29,6 +29,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use barro_core::{Event, Revision};
 use barro_mesh::MeshOptions;
+use barro_sdf::{Bytecode, Program};
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -232,7 +233,7 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mes
     // What is looked at: the model, with the meshes it is built on.
     let (mesh, colors, curvature, clay) = match &revision.shown {
         Some(program) => {
-            let mesh = barro_mesh::extract(program, MeshOptions::new(resolution));
+            let mesh = shown_mesh(revision, resolution);
             let colors = palette::vertex_colors(program, &mesh);
             let curvature = palette::curvature_colors(program, &mesh);
             let clay = palette::clay_colors(program, &mesh);
@@ -242,6 +243,59 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mes
     };
     let frame = frame::encode(id, &mesh, &colors, &curvature, &clay);
     (mesh, frame)
+}
+
+/// The model and the meshes it is built on, each on a grid of its own and
+/// then put together. On one grid a piece that fits a mesh closely would
+/// share its cells with it: a shirt a few millimetres off a body is thinner
+/// than a cell of the body, and the two surfaces come out as one with holes.
+/// Apart, the piece gets cells of its own size and the mesh the cells it
+/// was read on.
+fn shown_mesh(revision: &Revision, resolution: u32) -> barro_mesh::Mesh {
+    let mut mesh = match &revision.program {
+        Some(program) => barro_mesh::extract(program, MeshOptions::new(resolution)),
+        None => barro_mesh::Mesh::default(),
+    };
+    if let Some(reference) = &revision.reference {
+        let read = reference_mesh(reference, resolution);
+        let first = mesh.positions.len() as u32;
+        mesh.positions.extend(&read.positions);
+        mesh.normals.extend(&read.normals);
+        mesh.parts.extend(&read.parts);
+        mesh.indices.extend(read.indices.iter().map(|i| first + i));
+    }
+    mesh
+}
+
+/// The preview of the meshes a scene read. They are the same from one
+/// revision to the next, so the last one is kept.
+fn reference_mesh(reference: &Program, resolution: u32) -> Arc<barro_mesh::Mesh> {
+    static KEPT: Mutex<Option<(Bytecode, Arc<barro_mesh::Mesh>)>> = Mutex::new(None);
+    let code = reference.bytecode();
+    let same = |kept: &Bytecode| {
+        kept.ops == code.ops
+            && kept.fields.len() == code.fields.len()
+            && kept
+                .fields
+                .iter()
+                .zip(&code.fields)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+    };
+    if let Some((_, mesh)) = KEPT.lock().unwrap().as_ref().filter(|(kept, _)| same(kept)) {
+        return mesh.clone();
+    }
+    // As fine as the grid it was read on, which is all there is to show,
+    // within twice what the model gets.
+    let finest = code
+        .fields
+        .iter()
+        .map(|f| f.cell())
+        .fold(f32::INFINITY, f32::min);
+    let cells = (reference.bounds().size().max_element() / finest).ceil();
+    let cells = (cells as u32).clamp(resolution, 2 * resolution);
+    let mesh = Arc::new(barro_mesh::extract(reference, MeshOptions::new(cells)));
+    *KEPT.lock().unwrap() = Some((code, mesh.clone()));
+    mesh
 }
 
 /// Meshes one revision. Heavy: call it off the async threads.
