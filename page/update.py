@@ -26,11 +26,12 @@ from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
-ORDER = ["wizard-from-picture", "bear-from-picture", "puppy-from-picture", "dragon-from-picture",
+ORDER = ["girl", "pig", "lion", "wizard-from-picture", "bear-from-picture", "puppy-from-picture", "dragon-from-picture",
          "dragon-sitting-from-picture", "dragon", "wizard", "octopus", "mud-monster", "turtle", "mouse",
          "fish", "mushroom", "two-spheres", "figure"]
-COVER = "wizard-from-picture"   # the model at the top of the page
+COVER = "girl"   # the model at the top of the page
 TRIANGLES = 9000    # per model on the page; a normal export allows 100,000
+DETAIL = {"girl": 40000}   # a model whose strands 9,000 triangles melt together
 HEIGHT = 60         # mm
 
 
@@ -116,7 +117,7 @@ def main():
         def export(script, name):
             target = t / f"{name}.glb"
             text = run(barro, "run", script, "--export", target, "--height", HEIGHT,
-                       "--triangles", TRIANGLES, "--inspect")
+                       "--triangles", DETAIL.get(name, TRIANGLES), "--inspect")
             meshes[name] = read_glb(target)
             return json.loads(text[text.index("\n{") + 1:text.rindex("}") + 1])
 
