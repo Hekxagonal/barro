@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use barro_sdf::{
     bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
-    GRAB_MOST, MAX_DEPTH, MAX_WARPS,
+    GRAB_MOST, MAX_DEPTH, MAX_WARPS, REFERENCE,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
 use crate::diag::Diagnostic;
+use crate::mesh::{MeshInfo, Meshes, Only, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
 use crate::spline;
 
 /// A scene, resolved.
@@ -24,19 +25,41 @@ pub struct Model {
     /// The shape of each definition; `None` for numbers and points.
     pub nodes: Vec<Option<Node>>,
     /// The shapes no other definition uses. With exactly one, it is the model.
+    /// A reference is never one of them.
     pub roots: Vec<String>,
     /// Hard union of the roots; `None` when the scene has no shape.
     pub root: Option<Node>,
+    /// The parts that are a mesh made elsewhere: something to build on and
+    /// to measure against, not a piece of the model.
+    pub references: Vec<String>,
+    /// Hard union of the references; `None` when the scene has none.
+    pub reference: Option<Node>,
+    /// The meshes the scene read.
+    pub meshes: Vec<MeshInfo>,
+    /// Millimetres for each unit, when a mesh of the scene says its real
+    /// size: the size of the model then follows from it.
+    pub mm_per_unit: Option<f32>,
     pub warnings: Vec<Diagnostic>,
 }
 
-const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock"];
+/// How a mesh was asked for.
+struct Asked {
+    /// What two readings of one mesh in one place have in common: the file,
+    /// its `height`, `up`, `turn` and `at`.
+    same: (String, Option<f32>, Option<Vec3>, f32, Option<Vec3>),
+    /// The shape it was read around, when only a piece was: its `only`.
+    zone: Option<Node>,
+}
+
+const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock", "mesh"];
 /// The name of every operation of the language.
 pub const OPERATIONS: &[&str] = &[
     "blend",
     "carve",
     "flat_base",
     "hollow",
+    "offset",
+    "keep",
     "mirror_x",
     "twist",
     "bend",
@@ -203,9 +226,21 @@ impl Value {
 }
 
 /// Resolves `definitions` (unique names, in scene order). Returns every error
-/// found, not only the first.
+/// found, not only the first. A scene with a `mesh(...)` needs
+/// [`build_with`]: nothing here reads a file.
 pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
+    build_with(definitions, None)
+}
+
+/// Like [`build`], with `meshes` to read the files of `mesh(...)`.
+pub fn build_with(
+    definitions: &[Definition],
+    meshes: Option<&dyn Meshes>,
+) -> Result<Model, Vec<Diagnostic>> {
     let mut builder = Builder {
+        meshes,
+        loaded: Vec::new(),
+        asked: Vec::new(),
         definitions,
         index: definitions
             .iter()
@@ -250,6 +285,8 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
 
     let mut roots = Vec::new();
     let mut root: Option<Node> = None;
+    let mut references = Vec::new();
+    let mut reference: Option<Node> = None;
     let mut nodes = Vec::with_capacity(definitions.len());
     for (i, definition) in definitions.iter().enumerate() {
         let State::Done(Value::Shape(shape)) = &builder.state[i] else {
@@ -257,7 +294,8 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             continue;
         };
         nodes.push(Some(shape.node.clone()));
-        if !builder.used[i] {
+        // A mesh alone is never the model: see below.
+        if !matches!(shape.node, Node::Grid { .. }) && !builder.used[i] {
             roots.push(definition.name.node.clone());
             root = Some(match root {
                 Some(r) => Node::blend(r, shape.node.clone(), 0.0),
@@ -265,7 +303,80 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
             });
         }
     }
+    // A mesh the model is made of (sculpted, joined, cut) is clay like any
+    // part. One that is only built on, measured against or left alone is a
+    // reference: shown in grey beside the model and not a piece of it.
+    let clay = root.as_ref().map(Node::made_of).unwrap_or_default();
+    for (definition, node) in definitions.iter().zip(&nodes) {
+        let Some(Node::Grid { field, at, .. }) = node else {
+            continue;
+        };
+        if clay.iter().any(|(f, a)| Arc::ptr_eq(f, field) && a == at) {
+            continue;
+        }
+        let mut shown = Node::grid(field.clone(), *at, REFERENCE);
+        // A piece of this mesh read apart, in finer cells, stands for it
+        // there: the whole gives way in and just around the shape the piece
+        // was read around, or its coarse surface would hide the fine one
+        // and be measured in its place.
+        let name = &definition.name.node;
+        let own = builder.loaded.iter().position(|m| m.part == *name);
+        if let Some(whole) = own.map(|i| &builder.asked[i]).filter(|a| a.zone.is_none()) {
+            for piece in &builder.asked {
+                if let (Some(zone), true) = (&piece.zone, piece.same == whole.same) {
+                    // A little past the shape, where the grid of the piece
+                    // still has room: what is cut by the shape ends on it,
+                    // and is measured against the piece there too.
+                    let room = 0.1 * zone.bounds().size().max_element();
+                    let wider = Node::offset(zone.clone(), room, None);
+                    shown = Node::carve(shown, wider, 0.0);
+                }
+            }
+        }
+        references.push(definition.name.node.clone());
+        reference = Some(match reference {
+            Some(r) => Node::blend(r, shown, 0.0),
+            None => shown,
+        });
+    }
     let mut warnings = std::mem::take(&mut builder.warnings);
+    // A mesh that was worked on and is only built on after that is in
+    // nothing that is shown: what is drawn is the mesh as it was read.
+    let unseen: Vec<usize> = (0..definitions.len())
+        .filter(|&i| match &nodes[i] {
+            Some(node) if builder.used[i] && !matches!(node, Node::Grid { .. }) => node
+                .made_of()
+                .iter()
+                .any(|(field, at)| !clay.iter().any(|(f, a)| Arc::ptr_eq(f, field) && a == at)),
+            _ => false,
+        })
+        .collect();
+    for &i in &unseen {
+        let name = &definitions[i].name;
+        // Only the last of a chain of them is named.
+        if unseen
+            .iter()
+            .any(|&other| other != i && definitions[other].uses(&name.node))
+        {
+            continue;
+        }
+        let join = match roots.first() {
+            Some(root) => format!("`blend({}, {root}, k: 0)`", name.node),
+            None => format!("`blend({}, piece, k: 0)`", name.node),
+        };
+        warnings.push(
+            Diagnostic::warning(format!(
+                "`{}` is a mesh that was worked on, and the model is only built on it: it is not in the model, and the mesh is shown as it was read",
+                name.node
+            ))
+            .help(format!(
+                "to see and export it with the piece, join them at the end: {join}"
+            ))
+            .part(name.node.clone())
+            .at(&definitions[i].source, name.span.clone()),
+        );
+    }
+    drop(clay);
     if roots.len() > 1 {
         warnings.push(
             Diagnostic::warning(format!(
@@ -281,6 +392,10 @@ pub fn build(definitions: &[Definition]) -> Result<Model, Vec<Diagnostic>> {
         nodes,
         roots,
         root,
+        references,
+        reference,
+        mm_per_unit: builder.loaded.iter().find_map(|m| m.mm_per_unit),
+        meshes: std::mem::take(&mut builder.loaded),
         warnings,
     })
 }
@@ -294,6 +409,12 @@ enum State {
 }
 
 struct Builder<'a> {
+    /// Reads the files of `mesh(...)`, where files can be read.
+    meshes: Option<&'a dyn Meshes>,
+    /// The meshes read so far.
+    loaded: Vec<MeshInfo>,
+    /// How each of them was asked for, in the same order.
+    asked: Vec<Asked>,
     definitions: &'a [Definition],
     index: HashMap<&'a str, usize>,
     state: Vec<State>,
@@ -421,6 +542,15 @@ impl<'a> Builder<'a> {
     fn eval(&mut self, expr: &'a Spanned<Expr>, def: usize) -> Option<Value> {
         match &expr.node {
             Expr::Number(n) => Some(Value::Number(*n as f32)),
+            Expr::Text(_) => {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("a text between quotes only names the file of a `mesh`")
+                        .help("example: body = mesh(\"body.stl\", height: 1.7)"),
+                );
+                None
+            }
             Expr::Tuple(items) => {
                 if items.len() != 3 {
                     self.error(
@@ -798,6 +928,7 @@ impl<'a> Builder<'a> {
                 Some(Shape { node, frame })
             }
             "sweep" | "lock" => self.sweep(&mut args, part, def),
+            "mesh" => self.mesh(&mut args, expr, def),
             "blend" => {
                 let inward = args.take_inward();
                 if let Some(points) = args.take_list("k") {
@@ -979,6 +1110,116 @@ impl<'a> Builder<'a> {
                     frame: shape.frame,
                 })
             }
+            "offset" => {
+                const EXAMPLE: &str = "offset(body, by: 0.03)";
+                let named = args.take("by");
+                self.finish(&args, &["by"], def);
+                if args.positional.is_empty() || args.positional.len() > 2 {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(
+                            "`offset` takes one shape and how far its surface moves out",
+                        )
+                        .help(format!("example: {EXAMPLE}; a negative number moves it in")),
+                    );
+                    return None;
+                }
+                let shape = self.shape(args.positional[0], def);
+                let Some(value) = named.or(args.positional.get(1).copied()) else {
+                    self.error(
+                        def,
+                        &name.span,
+                        Diagnostic::error("`offset` needs `by` (how far the surface moves out)")
+                            .help(format!("example: {EXAMPLE}")),
+                    );
+                    return None;
+                };
+                let by = self.number(value, def);
+                let (shape, by) = (shape?, by?);
+                let thinnest = (shape.frame.bounds.size() * 0.5).min_element();
+                if -by >= thinnest {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "moved in by {:.3}, nothing is left: the shape is only {:.3} thick",
+                            -by,
+                            thinnest * 2.0
+                        ))
+                        .help(format!(
+                            "use well under half of that, such as {:.3}",
+                            -thinnest * 0.25
+                        )),
+                    );
+                    return None;
+                }
+                // A mesh knows its distance only as far as its grid goes.
+                let fields = Program::compile(&shape.node);
+                let reach = fields
+                    .fields()
+                    .iter()
+                    .map(|field| 0.8 * field.reach())
+                    .fold(f32::INFINITY, f32::min);
+                if by.abs() > reach {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "a mesh that was read can be moved by {reach:.3} at most, got {by}"
+                        ))
+                        .help("its distance is only kept near its surface: for more, build a shape around it and `keep` what is wanted"),
+                    );
+                    return None;
+                }
+                // What comes from a mesh is no longer the mesh: it is this part.
+                let paint = fields.has_field().then_some(part);
+                let node = Node::offset(shape.node, by, paint);
+                let mut frame = shape.frame;
+                frame.bounds = node.bounds();
+                for (extreme, (_, d)) in frame.extremes.iter_mut().zip(DIRECTIONS) {
+                    *extreme += d * by;
+                }
+                Some(Shape { node, frame })
+            }
+            "keep" => {
+                const EXAMPLE: &str = "keep(shell, inside: chest)";
+                let inside = args.take("inside");
+                self.finish(&args, &["inside"], def);
+                let (Some(inside), [one]) = (inside, args.positional.as_slice()) else {
+                    self.error(
+                        def,
+                        &expr.span,
+                        Diagnostic::error(
+                            "`keep` takes one shape and `inside`, the shape it is kept in",
+                        )
+                        .help(format!(
+                            "example: {EXAMPLE}; what is outside `inside` is cut away"
+                        )),
+                    );
+                    return None;
+                };
+                let (shape, zone) = (self.shape(one, def), self.shape(inside, def));
+                let (shape, zone) = (shape?, zone?);
+                let (a, b) = (shape.frame.bounds, zone.frame.bounds);
+                if a.min.cmpgt(b.max).any() || b.min.cmpgt(a.max).any() {
+                    self.error(
+                        def,
+                        &inside.span,
+                        Diagnostic::error("the two shapes are apart, so nothing would be kept")
+                            .help("put `inside` where the part to keep is"),
+                    );
+                    return None;
+                }
+                let node = Node::keep(shape.node, zone.node);
+                let bounds = node.bounds();
+                let mut frame = shape.frame;
+                frame.bounds = bounds;
+                for extreme in &mut frame.extremes {
+                    *extreme = extreme.clamp(bounds.min, bounds.max);
+                }
+                Some(Shape { node, frame })
+            }
             "mirror_x" => {
                 let k = match args.take("k") {
                     Some(value) => match self.number(value, def) {
@@ -1050,6 +1291,194 @@ impl<'a> Builder<'a> {
                 None
             }
         }
+    }
+
+    /// `mesh`: a model made elsewhere, read from a file, as a reference to
+    /// build on.
+    fn mesh(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
+        const EXAMPLE: &str = "mesh(\"body.stl\", height: 1.7)";
+        let (height, up, turn) = (args.take("height"), args.take("up"), args.take("turn"));
+        let (detail, mm, only) = (args.take("detail"), args.take("mm"), args.take("only"));
+        // Without `at` it stands on the ground: see below.
+        let at = match args.take("at") {
+            Some(value) => self.point(value, def).map(Some),
+            None => Some(None),
+        };
+        self.finish(
+            args,
+            &["height", "up", "turn", "at", "detail", "mm", "only"],
+            def,
+        );
+        let file = match args.positional.as_slice() {
+            [Spanned {
+                node: Expr::Text(file),
+                span,
+            }] if !file.trim().is_empty() => Some((file.trim(), span)),
+            _ => {
+                self.error(
+                    def,
+                    &expr.span,
+                    Diagnostic::error("`mesh` takes the name of one file, between quotes")
+                        .help(format!("example: {EXAMPLE}; STL, OBJ and GLB are read")),
+                );
+                None
+            }
+        };
+        let height = match height {
+            Some(value) => self
+                .positive_number(value, "the `height` of the mesh", def)
+                .map(Some),
+            None => Some(None),
+        };
+        let up = match up {
+            Some(value) => self.direction(value, "up", def).map(Some),
+            None => Some(None),
+        };
+        let turn = match turn {
+            Some(value) => self.number(value, def),
+            None => Some(0.0),
+        };
+        let detail = match detail {
+            Some(value) => match self.number(value, def) {
+                Some(cells)
+                    if cells.fract() == 0.0
+                        && (DETAIL.0 as f32..=DETAIL.1 as f32).contains(&cells) =>
+                {
+                    Some(cells as u32)
+                }
+                Some(cells) => {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error(format!(
+                            "`detail` is a whole number from {} to {}, got {cells}",
+                            DETAIL.0, DETAIL.1
+                        ))
+                        .help(format!(
+                            "it is how many cells the longest side of the mesh is kept in: {DEFAULT_DETAIL} when left out, {} for a small piece with fine detail",
+                            DETAIL.1
+                        )),
+                    );
+                    None
+                }
+                None => None,
+            },
+            None => Some(DEFAULT_DETAIL),
+        };
+        let mm = match mm {
+            Some(value) => self
+                .positive_number(value, "the `mm` of the mesh, its real height,", def)
+                .map(|mm| Some((mm, &value.span))),
+            None => Some(None),
+        };
+        // Only the box around a shape of the scene: the cells go there.
+        let only = match only {
+            Some(value) => self.shape(value, def).and_then(|zone| {
+                let bounds = zone.node.bounds();
+                let size = bounds.size();
+                if size.is_finite() && size.min_element() > 0.0 {
+                    return Some(Some((bounds.min, bounds.max, zone.node)));
+                }
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error("the shape of `only` has no size, so no box of the mesh is read")
+                        .help("give a shape around the piece to read, such as `zone = sphere(at: body.local(0.9, 0, 0), r: 0.15)` and `only: zone`"),
+                );
+                None
+            }),
+            None => Some(None),
+        };
+        let ((file, span), at, height, up, mm, only) = (file?, at?, height?, up?, mm?, only?);
+        let placing = Placing {
+            height,
+            up,
+            turn: turn?,
+            detail: detail?,
+            only: only.as_ref().map(|(low, high, _)| Only {
+                low: *low,
+                high: *high,
+                at,
+            }),
+        };
+        let Some(meshes) = self.meshes else {
+            self.error(
+                def,
+                span,
+                Diagnostic::error("no file can be read here, so a `mesh` cannot be built")
+                    .help("run the scene with the `barro` command or through the MCP server"),
+            );
+            return None;
+        };
+        if self.loaded.len() >= MOST_MESHES {
+            self.error(
+                def,
+                span,
+                Diagnostic::error(format!("a scene reads {MOST_MESHES} meshes at most"))
+                    .help("join the meshes into one file in the program that made them"),
+            );
+            return None;
+        }
+        let loaded = match meshes.load(file, &placing) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                self.error(def, span, Diagnostic::error(message));
+                return None;
+            }
+        };
+        for note in &loaded.notes {
+            self.warn(def, span, Diagnostic::warning(note.clone()));
+        }
+        let name = self.definitions[def].name.node.clone();
+        // What it measures in the scene and what it really measures give
+        // the size of everything else.
+        let mm_per_unit = mm.map(|(mm, _)| mm / loaded.info.size[1]);
+        if let (Some(scale), Some((_, span))) = (mm_per_unit, mm) {
+            let other = self
+                .loaded
+                .iter()
+                .find_map(|m| Some((m.part.clone(), m.mm_per_unit?)))
+                .filter(|(_, other)| (scale / other - 1.0).abs() > 1e-3);
+            if let Some((other, theirs)) = other {
+                self.error(
+                    def,
+                    span,
+                    Diagnostic::error(format!(
+                        "`{name}` makes a unit {scale:.4} mm and `{other}` makes it {theirs:.4} mm: a scene has one size"
+                    ))
+                    .help(format!(
+                        "give `mm` in one of them only, or make this one `mm: {:.4}`, which is its height at the size of `{other}`",
+                        theirs * loaded.info.size[1]
+                    )),
+                );
+                return None;
+            }
+        }
+        self.loaded.push(MeshInfo {
+            part: name,
+            mm_per_unit,
+            ..loaded.info
+        });
+        self.asked.push(Asked {
+            same: (file.to_string(), height, up, placing.turn, at),
+            zone: only.map(|(_, _, zone)| zone),
+        });
+        // A figure made elsewhere stands on the ground, in the middle,
+        // like the ones made here; `at` puts its centre somewhere else.
+        let at = at.unwrap_or(Vec3::new(0.0, 0.5 * loaded.info.size[1], 0.0));
+        let extremes = loaded.field.extremes().map(|p| p + at);
+        // Its own part, as any shape: it is drawn as a reference while the
+        // model is not made of it.
+        let part = def.min(PartId::MAX as usize) as PartId;
+        let node = Node::grid(loaded.field, at, part);
+        Some(Shape {
+            frame: Frame {
+                bounds: node.bounds(),
+                extremes,
+                axis: None,
+            },
+            node,
+        })
     }
 
     /// `sweep`, a tube on a curve, and `lock`, strands side by side on one.
@@ -1218,6 +1647,18 @@ impl<'a> Builder<'a> {
             }
         });
         let keep: Option<spline::Keep> = keep.as_ref().map(|keep| keep as spline::Keep);
+        // A lock or a band lies flat on the shape: its width follows the
+        // surface. A ringlet keeps its strands along the line it goes around.
+        let ground = lying
+            .as_ref()
+            .filter(|_| coil.as_ref().is_none_or(|coil| coil.flat))
+            .map(|(field, _, fine)| {
+                move |at: Vec3| -> (f32, Vec3) {
+                    let p = Vec3A::from(at);
+                    (field.eval(p), field.normal(p, *fine).into())
+                }
+            });
+        let ground: Option<spline::Ground> = ground.as_ref().map(|ground| ground as spline::Ground);
         if let (Some(side), Some(towards)) = (coil.as_ref().and_then(|c| c.towards), towards) {
             if !spline::crosses(&points, side) {
                 self.error(
@@ -1268,11 +1709,13 @@ impl<'a> Builder<'a> {
                         coil: Option<&spline::Coil>,
                         ribbon: Option<&spline::Ribbon>| match ribbon {
                 Some(ribbon) if ribbon.band => {
-                    let (middle, face) = spline::band(points, radii, coil, ribbon, keep, lanes);
+                    let (middle, face) =
+                        spline::band(points, radii, coil, ribbon, keep, ground, lanes);
                     (middle, Vec::new(), face)
                 }
                 Some(ribbon) => {
-                    let (middle, strands) = spline::ribbon(points, radii, coil, ribbon, keep);
+                    let (middle, strands) =
+                        spline::ribbon(points, radii, coil, ribbon, keep, ground);
                     (middle, strands, Vec::new())
                 }
                 None => {
@@ -1392,7 +1835,8 @@ impl<'a> Builder<'a> {
             return Some(Shape { node, frame });
         }
         if let Some(ribbon) = ribbon.as_ref().filter(|ribbon| ribbon.band) {
-            let (middle, face) = spline::band(&points, &radii, coil.as_ref(), ribbon, keep, lanes);
+            let (middle, face) =
+                spline::band(&points, &radii, coil.as_ref(), ribbon, keep, ground, lanes);
             let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
             let node = Node::shell(face, part);
             let mut frame = Frame::of_chain(&node, all);
@@ -1400,7 +1844,8 @@ impl<'a> Builder<'a> {
             return Some(Shape { node, frame });
         }
         if let Some(ribbon) = &ribbon {
-            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), ribbon, keep);
+            let (middle, strands) =
+                spline::ribbon(&points, &radii, coil.as_ref(), ribbon, keep, ground);
             let all: Vec<(Vec3, f32)> = strands.iter().flatten().copied().collect();
             let node = Node::strands(strands, part);
             let mut frame = Frame::of_chain(&node, all);

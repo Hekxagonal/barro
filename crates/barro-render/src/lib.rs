@@ -3,7 +3,7 @@
 //! All views are orthographic; the views of one grid share the same scale, so
 //! proportions can be compared between them.
 
-use barro_sdf::{Aabb, PartId, Program, Vec3A};
+use barro_sdf::{Aabb, PartId, Program, Vec3A, REFERENCE};
 use image::{Rgb, RgbImage};
 use rayon::prelude::*;
 
@@ -92,14 +92,34 @@ const PALETTE: [([u8; 3], &str); 12] = [
     ([0x9a, 0xb3, 0xc9], "grey blue"),
 ];
 
+/// A mesh that was read is not clay: it is drawn in this grey in every mode.
+const REFERENCE_GREY: [u8; 3] = [0x8e, 0x94, 0x9c];
+
 /// Colour of a named part, the same in the renders and in the live viewer.
 pub fn part_color(part: PartId) -> [u8; 3] {
+    if part == REFERENCE {
+        return REFERENCE_GREY;
+    }
     PALETTE[part as usize % PALETTE.len()].0
 }
 
 /// Plain name of [`part_color`], for a legend in text.
 pub fn part_color_name(part: PartId) -> &'static str {
+    if part == REFERENCE {
+        return "grey";
+    }
     PALETTE[part as usize % PALETTE.len()].1
+}
+
+/// Linear colour of every part in clay: the clay, and the grey of a mesh
+/// that was read.
+fn clay_table() -> &'static [Vec3A] {
+    static TABLE: std::sync::OnceLock<Vec<Vec3A>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = vec![Vec3A::from(CLAY); PartId::MAX as usize + 1];
+        table[REFERENCE as usize] = part_table()[REFERENCE as usize];
+        table
+    })
 }
 
 /// Linear colour of every possible part, for [`Program::mix`].
@@ -428,6 +448,9 @@ impl Camera {
             Mode::Curvature => {
                 let color = bend_color(bend(program, p, self.normal_eps * 2.0, self.radius));
                 (color * (0.55 + 0.45 * light)).to_array()
+            }
+            Mode::Clay | Mode::Silhouette if program.has_field() => {
+                (program.mix(p, clay_table()) * (light * 1.12)).to_array()
             }
             Mode::Clay | Mode::Silhouette => CLAY.map(|c| c * light * 1.12),
         }

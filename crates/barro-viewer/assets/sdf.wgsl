@@ -14,12 +14,14 @@ struct Uniforms {
   cam_dir: vec4f,   // w: how far brushes and relief move the surface
   box_min: vec4f,   // w: slack of the sweep boxes
   box_max: vec4f,   // w: 1 / smallest taper scale
-  screen: vec4f,    // width, height, angle of a pixel, unused
+  screen: vec4f,    // width, height, angle of a pixel, 1 with a mesh that was read
 }
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var<storage, read> ops: array<vec4f>;
 @group(0) @binding(2) var<storage, read> records: array<vec4f>;
+// The samples of the meshes that were read: `Field::packed` in `barro_sdf`.
+@group(0) @binding(3) var<storage, read> samples: array<u32>;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -44,7 +46,45 @@ fn part_color(part: f32) -> vec3f {
     vec3f(0.851, 0.435, 0.490), vec3f(0.553, 0.561, 0.878), vec3f(0.722, 0.627, 0.478),
     vec3f(0.435, 0.769, 0.549), vec3f(0.890, 0.608, 0.659), vec3f(0.604, 0.702, 0.788),
   );
+  // A mesh that was read: `REFERENCE` in `barro_sdf`, in its grey.
+  if (part > 65534.5) {
+    return pow(vec3f(0.557, 0.580, 0.612), vec3f(2.2));
+  }
+  // In clay everything else is clay.
+  if (u.cam_pos.w < 0.5) {
+    return vec3f(0.72, 0.58, 0.49);
+  }
   return pow(palette[i32(part) % 12], vec3f(2.2));
+}
+
+// The sample `i` of the field whose samples start at the word `first`.
+fn sample_of(first: i32, i: i32, least: f32, step: f32) -> f32 {
+  let word = samples[first + i / 2];
+  return least + f32((word >> u32(16 * (i % 2))) & 0xffffu) * step;
+}
+
+// `Field::eval` in `barro_sdf`: read between the eight samples around `p`,
+// and outside the grid a lower bound that joins what is read on its faces.
+fn grid(p: vec3f, h: vec4f, a: vec4f, b: vec4f, c: vec4f) -> f32 {
+  let first = i32(h.z) * 512;
+  let last = b.xyz - vec3f(1.0);
+  let q = (p - a.xyz) / a.w;
+  let inside = clamp(q, vec3f(0.0), last);
+  let low = min(floor(inside), last - vec3f(1.0));
+  let f = inside - low;
+  let nx = i32(b.x);
+  let layer = nx * i32(b.y);
+  let i = i32(low.x) + nx * i32(low.y) + layer * i32(low.z);
+  let x00 = mix(sample_of(first, i, b.w, c.x), sample_of(first, i + 1, b.w, c.x), f.x);
+  let x10 = mix(sample_of(first, i + nx, b.w, c.x), sample_of(first, i + nx + 1, b.w, c.x), f.x);
+  let x01 = mix(sample_of(first, i + layer, b.w, c.x), sample_of(first, i + layer + 1, b.w, c.x), f.x);
+  let x11 = mix(sample_of(first, i + layer + nx, b.w, c.x), sample_of(first, i + layer + nx + 1, b.w, c.x), f.x);
+  let d = mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+  let outside = length((q - inside) * a.w);
+  if (outside > 0.0) {
+    return max(outside + h.w, d - outside);
+  }
+  return d;
 }
 
 fn smin(a: f32, b: f32, k: f32) -> f32 {
@@ -368,6 +408,10 @@ fn map(start: vec3f, band: f32) -> vec4f {
         }
         stack[top - 1] = vec4f(mix(near.rgb, other.rgb, share(k, other.w - near.w)), join(x.w, y.w, k));
       }
+      case 22 {
+        stack[top] = vec4f(part_color(h.y), grid(p, h, a, b, c));
+        top++;
+      }
       case 6 {
         let y = stack[top - 1];
         let x = stack[top - 2];
@@ -388,6 +432,16 @@ fn map(start: vec3f, band: f32) -> vec4f {
       case 8 {
         let d = stack[top - 1].w;
         stack[top - 1].w = max(d, -(d + h.z));
+      }
+      case 23 {
+        stack[top - 1].w -= h.z;
+        if (h.y >= 0.0) {
+          stack[top - 1] = vec4f(part_color(h.y), stack[top - 1].w);
+        }
+      }
+      case 24 {
+        top--;
+        stack[top - 1].w = max(stack[top - 1].w, stack[top].w);
       }
       case 9, 10, 11, 20 {
         let x = b.xyz;
@@ -626,8 +680,12 @@ fn fs(@builtin(position) frag: vec4f) -> @location(0) vec4f {
 
   var color = vec3f(0.72, 0.58, 0.49) * light * 1.12;
   var here = vec4f(0.0);
-  if (mode == 1 || mode == 3) {
+  if (mode == 1 || mode == 3 || (mode == 0 && u.screen.w > 0.5)) {
     here = map(p, 3.4e38);
+  }
+  if (mode == 0 && u.screen.w > 0.5) {
+    // The clay, and the grey of a mesh that was read.
+    color = here.rgb * light * 1.12;
   }
   if (mode == 1) {
     color = here.rgb * light * 1.25;

@@ -55,6 +55,9 @@ pub struct ExportOptions {
     pub format: Format,
     /// Height of the piece, in millimetres. Everything else scales with it.
     pub height_mm: f32,
+    /// Millimetres per model unit, when the scene knows its real size: the
+    /// piece is then as tall as that makes it, and `height_mm` is not read.
+    pub mm_per_unit: Option<f32>,
     /// Grid cells along the longest side of the model.
     pub resolution: u32,
     /// Side of a grid cell in millimetres, instead of `resolution`: the same
@@ -190,18 +193,20 @@ impl Built {
 }
 
 /// The scale that makes `whole` `height_mm` tall, in millimetres per unit,
-/// and the height its lowest point is at. Both come from the surface, not
+/// or the one the scene already knows, and the height its lowest point is at. Both come from the surface, not
 /// from a mesh: a grid that loses a thin tip makes a shorter mesh, and must
 /// not make a larger piece.
-fn scale(whole: &Program, height_mm: f32) -> io::Result<(f32, f32)> {
-    if !(height_mm.is_finite() && height_mm > 0.0) {
+fn scale(whole: &Program, options: &ExportOptions) -> io::Result<(f32, f32)> {
+    let height_mm = options.height_mm;
+    let known = options.mm_per_unit.filter(|s| s.is_finite() && *s > 0.0);
+    if known.is_none() && !(height_mm.is_finite() && height_mm > 0.0) {
         return Err(invalid("the height must be greater than zero"));
     }
     let extent = whole
         .extent()
         .filter(|extent| extent.size().y > 0.0)
         .ok_or_else(|| invalid("the model has no surface to export"))?;
-    Ok((height_mm / extent.size().y, extent.min.y))
+    Ok((known.unwrap_or(height_mm / extent.size().y), extent.min.y))
 }
 
 /// Grid cells along the longest side of `program`: the ones asked for, or as
@@ -233,7 +238,7 @@ fn cells(
 /// Meshes `program` at full resolution and writes it to `path`, scaled to
 /// `height_mm` tall.
 pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Result<Report> {
-    let (mm_per_unit, _) = scale(program, options.height_mm)?;
+    let (mm_per_unit, _) = scale(program, &options)?;
     let resolution = cells(program, &options, mm_per_unit, "the model")?;
     let built = build(program, resolution, options.max_triangles);
     let (bytes, _) = encode_scaled(&built.mesh, options.format, mm_per_unit)?;
@@ -280,7 +285,7 @@ pub fn export_in_place(
     if pieces.is_empty() {
         return Err(invalid("there is no part to export"));
     }
-    let (mm_per_unit, floor) = scale(whole, options.height_mm)?;
+    let (mm_per_unit, floor) = scale(whole, &options)?;
     let mut built = Vec::with_capacity(pieces.len());
     for piece in pieces {
         let what = format!("`{}`", piece.name);

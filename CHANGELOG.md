@@ -2,6 +2,21 @@
 
 What changed for someone who uses Barro, newest first. The engine is below 1.0: the language and the tools may still change between versions.
 
+## 0.4.0
+
+- **Building on a model made elsewhere.** `mesh("body.glb", height: 1.7)` reads an STL, an OBJ or a GLB into the scene as something to build on: a body to dress, a head to put hair on. It is drawn in grey and is not the model; its anchors and `on:` work as on any part. `up`, `turn` and `at` put it the right way, and `detail` says how fine it is kept.
+- **A piece that fits it.** `offset` moves a surface out or in and `keep` cuts a shape by another, so a shirt is a shell around the body, kept where the chest is, with a clearance cut out of it. The group `meshes` of `guide` and the skill have the recipe.
+- **A mesh that is worked on is clay.** Inflate, bend or blend a mesh that was read and the result is a part of the model like any other, and is exported.
+- **One region in finer cells.** `only: zone` reads just the box around a shape of the scene and spends the cells there: a hand read this way keeps its fingers apart, where the whole body at the same `detail` makes a mitten. The region stays in its place and at the size of the whole mesh.
+- **Real size.** `mm: 1700` on a mesh gives `inspect` and `export` their millimetres, with no height to pass.
+- **`inspect` measures the fit**: how deep the model goes into the mesh it was built on, or the smallest gap left, and how precise that number is.
+- **Views and export.** `view` leaves the meshes out with `mesh: false` (`--no-mesh`), and `export` writes them with the model with `with_mesh: true` (`--with-mesh`).
+- **Where a mesh is read from.** Only from a file of this machine: a path of the network or of a device and an address are refused, and so is a file that is not an STL, an OBJ or a GLB, before anything is opened.
+- **Changed: a lock laid on a shape.** With `on:`, the width of a `lock` or a band now follows the surface under it, so a lock that leaves a parting sideways and then falls no longer stands on its edge. Scenes with hair laid on a head look different.
+- **Viewer.** A mesh that was read is drawn in both modes; its samples are sent to the page once and kept, not with every eval.
+
+Known limits: a scene reads up to four meshes; a wall thinner than the cell of a mesh is lost, so small features want `only`; the anchors of a region are those of the piece that was cut, so take anchors from the whole mesh; the Mesh mode of the viewer shows pinholes in a wall of a few millimetres that the exact view and the export do not have; a drive letter that stands for a folder of the network is not told apart from a disk.
+
 ## 0.3.0
 
 - **Coils and waves.** A `sweep` winds around its own line with `turns` and `amplitude`: a curly tail, a spring, a spiral horn. With `flat` it is a wave in one plane; `towards` and `phase` say on which side and where it starts.

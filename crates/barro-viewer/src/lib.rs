@@ -17,7 +17,7 @@ mod palette;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
@@ -29,6 +29,7 @@ use axum::routing::{get, post};
 use axum::Router;
 use barro_core::{Event, Revision};
 use barro_mesh::MeshOptions;
+use barro_sdf::{Field, Program};
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -163,6 +164,7 @@ pub async fn start(
         .route("/ws", get(upgrade))
         .route("/mesh/{revision}", get(old_mesh))
         .route("/sdf/{revision}", get(old_sdf))
+        .route("/grid/{id}", get(grid))
         .route("/inspect/{revision}", get(old_inspect))
         .route("/grade/sheet", get(grading::sheet))
         .route("/grade/sdf/{sheet}/{model}", get(grading::sdf))
@@ -199,7 +201,7 @@ async fn pump(
                     "changed": changed,
                     "roots": revision.roots,
                     "parts": revision.parts.len(),
-                    "empty": revision.program.is_none(),
+                    "empty": revision.shown.is_none(),
                     "warnings": revision.warnings,
                     "eval_ms": revision.eval_ms,
                 }));
@@ -212,8 +214,21 @@ async fn pump(
                         }
                     }
                     revisions.push_back(revision.clone());
+                    // An old revision on a mesh that is no longer read
+                    // would keep its grid alive only to be gone back to:
+                    // the engine lets go of it too. Its mesh, when it was
+                    // built, can still be shown.
+                    let keep = barro_core::affordable(revisions.iter().rev().map(|r| &**r));
+                    let mut keep = keep.into_iter().rev();
+                    revisions.retain(|old| {
+                        let stays = keep.next().unwrap_or(true);
+                        if !stays {
+                            shared.inspected.lock().unwrap().remove(&old.id);
+                        }
+                        stays
+                    });
                 }
-                let program = frame::encode_sdf(revision.id, revision.program.as_deref());
+                let program = frame::encode_sdf(revision.id, revision.shown.as_deref());
                 shared.sdf.send_replace(Some(Bytes::from(program)));
                 let _ = latest.send(Some(revision));
             }
@@ -229,17 +244,75 @@ async fn pump(
 
 /// The preview mesh of a revision and its frame, stamped with `id`. Heavy.
 fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mesh, Vec<u8>) {
-    let (mesh, colors, curvature) = match &revision.program {
+    // What is looked at: the model, with the meshes it is built on.
+    let (mesh, colors, curvature, clay) = match &revision.shown {
         Some(program) => {
-            let mesh = barro_mesh::extract(program, MeshOptions::new(resolution));
+            let mesh = shown_mesh(revision, resolution);
             let colors = palette::vertex_colors(program, &mesh);
             let curvature = palette::curvature_colors(program, &mesh);
-            (mesh, colors, curvature)
+            let clay = palette::clay_colors(program, &mesh);
+            (mesh, colors, curvature, clay)
         }
         None => Default::default(),
     };
-    let frame = frame::encode(id, &mesh, &colors, &curvature);
+    let frame = frame::encode(id, &mesh, &colors, &curvature, &clay);
     (mesh, frame)
+}
+
+/// The model and the meshes it is built on, each on a grid of its own and
+/// then put together. On one grid a piece that fits a mesh closely would
+/// share its cells with it: a shirt a few millimetres off a body is thinner
+/// than a cell of the body, and the two surfaces come out as one with holes.
+/// Apart, the piece gets cells of its own size and the mesh the cells it
+/// was read on.
+fn shown_mesh(revision: &Revision, resolution: u32) -> barro_mesh::Mesh {
+    let mut mesh = match &revision.program {
+        Some(program) => barro_mesh::extract(program, MeshOptions::new(resolution)),
+        None => barro_mesh::Mesh::default(),
+    };
+    if let Some(reference) = &revision.reference {
+        let read = reference_mesh(reference, resolution);
+        let first = mesh.positions.len() as u32;
+        mesh.positions.extend(&read.positions);
+        mesh.normals.extend(&read.normals);
+        mesh.parts.extend(&read.parts);
+        mesh.indices.extend(read.indices.iter().map(|i| first + i));
+    }
+    mesh
+}
+
+/// The preview of the meshes a scene read. They are the same from one
+/// revision to the next, so the last one is kept.
+fn reference_mesh(reference: &Program, resolution: u32) -> Arc<barro_mesh::Mesh> {
+    // The grids are told apart and not held: a mesh no scene reads any
+    // more is not kept alive by its preview.
+    type Kept = (Vec<f32>, Vec<Weak<Field>>, Arc<barro_mesh::Mesh>);
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    let code = reference.bytecode();
+    let same = |(ops, fields, _): &&Kept| {
+        *ops == code.ops
+            && fields.len() == code.fields.len()
+            && fields
+                .iter()
+                .zip(&code.fields)
+                .all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)) && a.strong_count() > 0)
+    };
+    if let Some((_, _, mesh)) = KEPT.lock().unwrap().as_ref().filter(same) {
+        return mesh.clone();
+    }
+    // As fine as the grid it was read on, which is all there is to show,
+    // within twice what the model gets.
+    let finest = code
+        .fields
+        .iter()
+        .map(|f| f.cell())
+        .fold(f32::INFINITY, f32::min);
+    let cells = (reference.bounds().size().max_element() / finest).ceil();
+    let cells = (cells as u32).clamp(resolution, 2 * resolution);
+    let mesh = Arc::new(barro_mesh::extract(reference, MeshOptions::new(cells)));
+    let fields = code.fields.iter().map(Arc::downgrade).collect();
+    *KEPT.lock().unwrap() = Some((code.ops, fields, mesh.clone()));
+    mesh
 }
 
 /// Meshes one revision. Heavy: call it off the async threads.
@@ -429,10 +502,43 @@ async fn old_sdf(State(shared): State<Arc<Shared>>, Path(id): Path<u32>) -> Resp
                 (header::CONTENT_TYPE, "application/octet-stream"),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
-            frame::encode_sdf(id, revision.program.as_deref()),
+            frame::encode_sdf(id, revision.shown.as_deref()),
         )
             .into_response(),
         None => (StatusCode::NOT_FOUND, GONE).into_response(),
+    }
+}
+
+/// The samples of a grid the page was told of and does not have. They are
+/// named by what is in them, so a page may keep them for good.
+async fn grid(State(shared): State<Arc<Shared>>, Path(id): Path<String>) -> Response {
+    let found = {
+        let revisions = shared.revisions.lock().unwrap();
+        let shown = revisions.iter().rev().flat_map(|r| r.fields());
+        shown
+            .chain(shared.grading.fields())
+            .find(|field| frame::grid_name(field) == id)
+    };
+    let Some(field) = found else {
+        return (
+            StatusCode::NOT_FOUND,
+            "this grid is no longer kept by the viewer",
+        )
+            .into_response();
+    };
+    match tokio::task::spawn_blocking(move || frame::encode_grid(&field)).await {
+        Ok(samples) => (
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
+            ],
+            samples,
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 

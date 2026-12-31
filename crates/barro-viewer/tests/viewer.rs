@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use barro_core::Engine;
@@ -16,7 +17,9 @@ const OPTIONS: ViewerOptions = ViewerOptions {
     resolution: 32,
 };
 
-/// What a page receives until `done` says it has seen enough.
+/// What a page receives until `done` says it has seen enough. As the page
+/// does, it drops by `seq` what it gets twice: a message sent while it
+/// connects is also in the log it is given.
 async fn listen(
     port: u16,
     mut done: impl FnMut(&[Value], &[Vec<u8>]) -> bool,
@@ -24,7 +27,8 @@ async fn listen(
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
         .await
         .unwrap();
-    let (mut texts, mut frames) = (Vec::new(), Vec::new());
+    let (mut texts, mut frames) = (Vec::<Value>::new(), Vec::new());
+    let mut last = 0;
     while !done(&texts, &frames) {
         let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
             .await
@@ -32,7 +36,15 @@ async fn listen(
             .unwrap()
             .unwrap();
         match message {
-            Message::Text(text) => texts.push(serde_json::from_str(text.as_str()).unwrap()),
+            Message::Text(text) => {
+                let text: Value = serde_json::from_str(text.as_str()).unwrap();
+                match text["seq"].as_u64() {
+                    Some(seq) if seq <= last => continue,
+                    Some(seq) => last = seq,
+                    None => {}
+                }
+                texts.push(text);
+            }
             // The frames of the model as a program have their own test.
             Message::Binary(frame) if frame.starts_with(b"BARR") => frames.push(frame.to_vec()),
             _ => {}
@@ -57,7 +69,12 @@ async fn page_that_connects_late_gets_the_log_and_the_mesh() {
     // Let the mesh be built with no page connected.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
+    // The measures come when they are taken, after the mesh: a page waits
+    // for them as long as it takes.
+    let (texts, frames) = listen(viewer.addr.port(), |texts, frames| {
+        !frames.is_empty() && types(texts).contains(&"inspect")
+    })
+    .await;
     assert_eq!(
         types(&texts),
         ["hello", "eval_started", "revision", "mesh", "inspect"]
@@ -90,17 +107,23 @@ async fn connected_page_follows_evals_and_errors() {
     let mut engine = Engine::new();
     let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
     let port = viewer.addr.port();
-    let page = tokio::spawn(listen(port, |texts, frames| {
+    // The page says how many revisions it has the measures of. A revision
+    // that arrives while another is measured takes its place, so each eval
+    // waits for the measures of the one before, however long they take.
+    let (seen, mut measured) = tokio::sync::watch::channel(0);
+    let page = tokio::spawn(listen(port, move |texts, frames| {
+        let inspects = types(texts).iter().filter(|t| **t == "inspect").count();
+        seen.send_replace(inspects);
         frames.len() == 2 && types(texts).contains(&"error")
     }));
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     engine.eval(SCENE).unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    measured.wait_for(|inspects| *inspects == 1).await.unwrap();
     engine
         .eval("b = sphere(at: (0.45, 0.1, 0), r: 0.9)")
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    measured.wait_for(|inspects| *inspects == 2).await.unwrap();
     engine.eval("c = blend(both, nope)").unwrap_err();
 
     let (texts, frames) = page.await.unwrap();
@@ -155,12 +178,12 @@ async fn only_the_newest_revision_is_meshed_after_a_burst() {
             .unwrap();
     }
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
-    assert_eq!(
-        u32_at(&frames[0], 4),
-        30,
-        "the page ends on the last revision"
-    );
+    // The page ends on the last revision. One that connects while that
+    // mesh is still being built is given an earlier one first.
+    let (texts, _) = listen(viewer.addr.port(), |_, frames| {
+        frames.last().is_some_and(|frame| u32_at(frame, 4) == 30)
+    })
+    .await;
     let meshes = types(&texts).iter().filter(|t| **t == "mesh").count();
     assert!(
         meshes < 30,
@@ -448,4 +471,80 @@ fn the_shader_of_the_page_is_valid() {
     )
     .validate(&module)
     .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+}
+
+/// Reads any file as a ball as tall as asked.
+struct Balls;
+
+impl barro_core::Meshes for Balls {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_core::Placing,
+    ) -> Result<barro_core::LoadedMesh, String> {
+        use barro_sdf::{Field, Vec3};
+        let radius = 0.5 * placing.height.unwrap_or(2.0);
+        let side = 41usize;
+        let cell = 2.5 * radius / (side - 1) as f32;
+        let origin = Vec3::splat(-0.5 * (side - 1) as f32 * cell);
+        let mut values = Vec::with_capacity(side * side * side);
+        for z in 0..side {
+            for y in 0..side {
+                for x in 0..side {
+                    let p = origin + Vec3::new(x as f32, y as f32, z as f32) * cell;
+                    values.push(p.length() - radius);
+                }
+            }
+        }
+        Ok(barro_core::LoadedMesh::new(
+            Arc::new(Field::new(origin, cell, [side as u32; 3], values)),
+            file.to_string(),
+            84,
+            "01234567".to_string(),
+            12,
+            1000.0,
+            Vec3::Z,
+            [2.0 * radius; 3],
+            Vec::new(),
+        ))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_samples_of_a_mesh_are_asked_for_apart_and_once() {
+    let mut engine = Engine::with_meshes(Arc::new(Balls));
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+    let length = |response: &str| -> usize {
+        let line = response
+            .lines()
+            .find(|line| line.to_ascii_lowercase().starts_with("content-length:"))
+            .expect("a length");
+        line[15..].trim().parse().unwrap()
+    };
+    let first = engine
+        .eval("body = mesh(\"body.stl\", height: 1)\nhat = sphere(at: body.top, r: 0.2)")
+        .unwrap();
+    let second = engine.eval("hat = sphere(at: body.top, r: 0.3)").unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    // The program names the grid, in a frame of a few hundred bytes, and
+    // the next one on the same mesh names the same.
+    let (fields, again) = (first.fields(), second.fields());
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].id(), again[0].id());
+    for revision in [1, 2] {
+        let program = http_get(port, &format!("/sdf/{revision}")).await;
+        assert!(program.starts_with("HTTP/1.1 200"), "{program}");
+        assert!(length(&program) < 1024, "{}", length(&program));
+    }
+    // Its samples are sixteen bits each, in whole blocks, under a name the
+    // page can keep for good.
+    let name = format!("{:016x}", fields[0].id());
+    let samples = http_get(port, &format!("/grid/{name}")).await;
+    assert!(samples.starts_with("HTTP/1.1 200"), "{}", &samples[..80]);
+    assert_eq!(length(&samples), (41usize * 41 * 41).div_ceil(1024) * 2048);
+    assert!(samples.to_ascii_lowercase().contains("immutable"));
+    let unknown = http_get(port, "/grid/0123456789abcdef").await;
+    assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
 }

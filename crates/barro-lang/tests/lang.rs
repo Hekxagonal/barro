@@ -597,6 +597,77 @@ fn a_lock_is_strands_side_by_side_on_one_line() {
 }
 
 #[test]
+fn a_lock_on_a_shape_keeps_its_width_on_the_surface() {
+    // Hair from a parting: the line leaves the top sideways and then falls,
+    // so no one side is across it and along the surface all the way.
+    let source = |towards: &str| {
+        format!(
+            "ball = sphere(at: (0, 0, 0), r: 1)\n\
+             hair = lock(spline[(0, 1, 0), (0.75, 0.7, 0), (1.05, 0, 0), (1.1, -2, 0)], strands: 5, width: 0.3, radius: 0.03{towards}, on: ball)"
+        )
+    };
+    let strands = |source: &str| {
+        let m = model(source);
+        let found = m.nodes.iter().flatten().find_map(|node| match node {
+            barro_sdf::Node::Sweep {
+                points, strands, ..
+            } if !strands.is_empty() => {
+                // `strands` holds where each strand after the first starts.
+                let mut cuts = vec![0];
+                cuts.extend(strands.iter().map(|s| *s as usize));
+                cuts.push(points.len());
+                Some(
+                    cuts.windows(2)
+                        .map(|w| points[w[0]..w[1]].to_vec())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            _ => None,
+        });
+        found.expect("a lock")
+    };
+    for towards in ["", ", towards: up", ", towards: front", ", towards: back"] {
+        let chains = strands(&source(towards));
+        assert_eq!(chains.len(), 5);
+        // Over the ball every strand is on it, half sunk, or where the line
+        // itself is: none stands off by the width, as one on its edge would.
+        let (mut least, mut most, mut seen) = (f32::MAX, 0.0f32, 0);
+        for (p, _) in chains.iter().flatten().filter(|(p, _)| p.y > 0.2) {
+            least = least.min(p.length());
+            most = most.max(p.length());
+            seen += 1;
+        }
+        assert!(seen > 40, "{towards}: {seen}");
+        assert!(
+            least > 1.015 - 5e-3 && most < 1.05,
+            "{towards}: {least} to {most}"
+        );
+        // The ribbon is still as wide: its edges are apart across the line.
+        let edge = |chain: &Vec<(barro_sdf::Vec3, f32)>| {
+            let at = chain
+                .iter()
+                .min_by(|a, b| (a.0.y - 0.7).abs().total_cmp(&(b.0.y - 0.7).abs()));
+            at.expect("a strand").0
+        };
+        let apart = (edge(&chains[0]) - edge(&chains[4])).length();
+        assert!(apart > 0.24 && apart < 0.36, "{towards}: {apart}");
+    }
+    // Below the ball it hangs as it left it, flat against the side, whatever
+    // `towards` says; a lock that never comes near the ball lies as told.
+    let side = |source: &str| {
+        let chains = strands(source);
+        let end = |chain: &Vec<(barro_sdf::Vec3, f32)>| chain[chain.len() - 1].0;
+        (end(&chains[4]) - end(&chains[0])).normalize()
+    };
+    for towards in ["", ", towards: right", ", towards: front"] {
+        let side = side(&source(towards));
+        assert!(side.z.abs() > 0.95, "{towards}: {side:?}");
+    }
+    let far = "ball = sphere(at: (0, 0, 0), r: 1)\nhair = lock(spline[(3, 1, 0), (3, -1, 0)], strands: 5, width: 0.3, radius: 0.03, towards: right, on: ball)";
+    assert!(side(far).x.abs() > 0.95, "{:?}", side(far));
+}
+
+#[test]
 fn a_line_lies_on_a_shape_it_is_told_to() {
     let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
     let chain = |source: &str| {
@@ -1852,4 +1923,532 @@ all = blend(cut, far, k: 0)"
     assert!(e[0].message.contains("nowhere inside"), "{}", e[0].message);
     let e = errors(&format!("{pair}cut = crease(both, {stroke}, within: 3)"));
     assert!(!e.is_empty());
+}
+
+/// Reads a ball for any file: `height` across, or 2. Files named after what
+/// goes wrong with them go wrong.
+struct Balls;
+
+impl barro_lang::Meshes for Balls {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_lang::Placing,
+    ) -> Result<barro_lang::LoadedMesh, String> {
+        if file == "missing.stl" {
+            return Err("the file `missing.stl` is not there".to_string());
+        }
+        let radius = 0.5 * placing.height.unwrap_or(2.0);
+        let ball = Program::compile(&barro_sdf::Node::sphere(barro_sdf::Vec3::ZERO, radius, 0));
+        let cell = 2.0 * radius / placing.detail as f32;
+        let side = placing.detail as usize + 2 * (placing.detail as usize / 8) + 1;
+        let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
+        let values = barro_sdf::sample_grid(&ball, origin, cell, [side; 3], f32::INFINITY);
+        let field = barro_sdf::Field::new(origin.into(), cell, [side as u32; 3], values);
+        Ok(barro_lang::LoadedMesh::new(
+            std::sync::Arc::new(field),
+            format!("/models/{file}"),
+            84,
+            "01234567".to_string(),
+            12,
+            1000.0,
+            placing.up.unwrap_or(barro_sdf::Vec3::Z),
+            [2.0 * radius; 3],
+            (file == "holes.stl")
+                .then(|| "the mesh has 8 open edges".to_string())
+                .into_iter()
+                .collect(),
+        ))
+    }
+}
+
+fn with_meshes(source: &str) -> Result<Model, Vec<Diagnostic>> {
+    let parsed = parse(source);
+    assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+    barro_lang::build_with(&parsed.definitions(), Some(&Balls))
+}
+
+#[test]
+fn a_mesh_is_a_reference_to_build_on_and_never_the_model() {
+    let m = with_meshes(
+        "
+body = mesh(\"ball.stl\", height: 1, at: (0, 1, 0), detail: 64)
+hat = sphere(at: body.top, r: 0.2)
+strand = sweep(spline[(-1, 1.1, 0), (1, 1.1, 0)], radius: 0.04, on: body)
+top = body.top
+side = body.surface(1, 0, 0)
+",
+    )
+    .unwrap();
+    // Used by another part or not, the mesh is not a piece of the model.
+    assert_eq!(m.roots, ["hat", "strand"]);
+    assert_eq!(m.references, ["body"]);
+    assert_eq!(m.meshes.len(), 1);
+    let info = &m.meshes[0];
+    assert_eq!(
+        (info.part.as_str(), info.file.as_str()),
+        ("body", "/models/ball.stl")
+    );
+    let whole = Program::compile(m.root.as_ref().unwrap());
+    assert!(whole.eval(Vec3A::new(0.0, 1.0, 0.0)) > 0.2);
+    let reference = Program::compile(m.reference.as_ref().unwrap());
+    assert!((reference.eval(Vec3A::new(0.0, 1.0, 0.0)) + 0.5).abs() < 0.02);
+    assert_eq!(
+        reference.sample(Vec3A::new(0.0, 1.6, 0.0)).part,
+        barro_sdf::REFERENCE
+    );
+
+    // It is anchored to like any part, on the surface the file has.
+    let cell = 1.0 / 64.0;
+    let hat = m.nodes[1].as_ref().unwrap().bounds().center();
+    assert!((hat - barro_sdf::Vec3::new(0.0, 1.5, 0.0)).length() < 1.5 * cell);
+    let model_of = |source: &str| with_meshes(source).unwrap();
+    let side = model_of(
+        "body = mesh(\"ball.stl\", height: 1, at: (0, 1, 0))\nmark = sphere(at: body.surface(1, 0, 0), r: 0.05)",
+    );
+    let mark = side.nodes[1].as_ref().unwrap().bounds().center();
+    assert!(
+        (mark - barro_sdf::Vec3::new(0.5, 1.0, 0.0)).length() < 0.01,
+        "{mark}"
+    );
+
+    // A line lies on it: no point of the strand is inside the ball.
+    let Some(barro_sdf::Node::Sweep { points, .. }) = &m.nodes[2] else {
+        panic!("a sweep");
+    };
+    assert!(points.len() > 12);
+    let nearest = points
+        .iter()
+        .map(|(p, _)| (*p - barro_sdf::Vec3::new(0.0, 1.0, 0.0)).length())
+        .fold(f32::MAX, f32::min);
+    assert!((nearest - 0.52).abs() < 0.01, "{nearest}");
+
+    // What is carved by it, or grown from it, is a piece of the model.
+    let cut = model_of(
+        "body = mesh(\"ball.stl\", height: 1)\ncap = sphere(at: (0, 0.8, 0), r: 0.5)\nfitted = carve(cap, body, k: 0)",
+    );
+    assert_eq!(
+        (cut.roots, cut.references),
+        (vec!["fitted".to_string()], vec!["body".to_string()])
+    );
+    let fitted = Program::compile(cut.root.as_ref().unwrap());
+    // Without `at` the mesh stands on the ground: its middle is half its
+    // height up.
+    assert!(fitted.eval(Vec3A::new(0.0, 0.8, 0.0)) > 0.0);
+    assert!(fitted.eval(Vec3A::new(0.0, 1.15, 0.0)) < 0.0);
+    let body = Program::compile(cut.reference.as_ref().unwrap());
+    assert!(body.eval(Vec3A::new(0.0, 0.5, 0.0)) < -0.45);
+    assert!(body.eval(Vec3A::new(0.0, -0.1, 0.0)) > 0.05);
+
+    // Alone in the scene, there is a reference and no model.
+    let alone = model_of("body = mesh(\"ball.stl\")");
+    assert!(alone.root.is_none() && alone.roots.is_empty() && alone.reference.is_some());
+    assert!(alone.warnings.is_empty());
+}
+
+#[test]
+fn a_mesh_says_what_is_wrong_with_it() {
+    let failed = |source: &str| {
+        let errors = with_meshes(source).expect_err("an error");
+        format!("{:?}", errors[0])
+    };
+    assert!(failed("a = mesh(\"missing.stl\")").contains("is not there"));
+    assert!(failed("a = mesh()").contains("between quotes"));
+    assert!(failed("a = mesh(body)").contains("between quotes"));
+    assert!(failed("a = mesh(\"a.stl\", \"b.stl\")").contains("one file"));
+    assert!(failed("a = mesh(\"a.stl\", detail: 1000)").contains("from 32 to 256"));
+    assert!(failed("a = mesh(\"a.stl\", height: 0)").contains("greater than zero"));
+    assert!(failed("a = mesh(\"a.stl\", up: (0, 0, 0))").contains("`up` cannot be zero"));
+    assert!(failed("a = mesh(\"a.stl\", size: 2)").contains("height, up, turn, at, detail"));
+    assert!(failed("a = sphere(r: \"big\")").contains("only names the file"));
+    let many: String = (0..5)
+        .map(|i| format!("m{i} = mesh(\"{i}.stl\")\n"))
+        .collect();
+    assert!(failed(&many).contains("4 meshes at most"));
+    // Where no file can be read, the scene says so instead of building.
+    let parsed = parse("a = mesh(\"a.stl\")");
+    let errors = build(&parsed.definitions()).expect_err("an error");
+    assert!(format!("{:?}", errors[0]).contains("no file can be read here"));
+
+    // What the reader notes is a warning on the part.
+    let noted = with_meshes("a = mesh(\"holes.stl\")").unwrap();
+    assert_eq!(noted.warnings.len(), 1);
+    assert!(format!("{:?}", noted.warnings[0]).contains("8 open edges"));
+
+    // A name is taken as it is written.
+    let parsed = parse("a = mesh(\"C:\\models\\my body.stl\", up: front)");
+    assert!(parsed.errors.is_empty());
+    let Expr::Call { args, .. } = &parsed.definitions()[0].value.node else {
+        panic!("a call");
+    };
+    assert_eq!(
+        args[0].value.node,
+        Expr::Text("C:\\models\\my body.stl".to_string())
+    );
+    assert!(!parse("a = mesh(\"no end)\nb = sphere(r: 1)")
+        .errors
+        .is_empty());
+}
+
+#[test]
+fn offset_and_keep_make_a_piece_that_fits_a_mesh() {
+    // A shirt: the body moved out, kept around the chest, with the body and
+    // a clearance cut out of it.
+    let model = with_meshes(
+        "body = mesh(\"body.stl\", height: 2)
+chest = ellipsoid(at: body.center, size[1.4, 0.4, 1.4])
+shirt = carve(keep(offset(body, by: 0.08), inside: chest), offset(body, 0.01), k: 0)",
+    )
+    .unwrap();
+    assert!(model.warnings.is_empty(), "{:#?}", model.warnings);
+    assert_eq!(model.roots, ["shirt"]);
+    assert_eq!(model.references, ["body"]);
+    let shirt = Program::compile(model.root.as_ref().unwrap());
+    let body = Program::compile(model.reference.as_ref().unwrap());
+    let shirt_id = model.parts.iter().position(|p| p == "shirt").unwrap() as u16;
+    let mut inside = 0;
+    for p in scattered(20000, 1.3) {
+        // The body stands on the ground: its middle is at a height of 1.
+        let p = p + Vec3A::Y;
+        let (r, d) = ((p - Vec3A::Y).length(), shirt.eval(p));
+        if d < 0.0 {
+            inside += 1;
+            // Never in the body, nor nearer to it than the clearance.
+            assert!(body.eval(p) > 0.01 - 0.03, "{p}: {}", body.eval(p));
+            assert!(r > 1.0 && r < 1.09 && (p.y - 1.0).abs() < 0.41, "{p}");
+            assert_eq!(
+                shirt.leading_part(p),
+                Some(shirt_id),
+                "it is the shirt, not the mesh"
+            );
+        }
+    }
+    assert!(inside > 100, "{inside}");
+    // The piece is where it was kept, and its anchors follow.
+    let bounds = shirt.bounds();
+    assert!(bounds.max.y < 1.45 && bounds.min.y > 0.55, "{bounds:?}");
+
+    let failed = |source: &str| {
+        let errors = with_meshes(source).expect_err("an error");
+        errors
+            .iter()
+            .map(|e| format!("{} {}", e.message, e.help.clone().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let body = "body = mesh(\"body.stl\", height: 2)\n";
+    let far = failed(&format!("{body}a = offset(body, 0.9)"));
+    assert!(
+        far.contains("can be moved by") && far.contains("at most"),
+        "{far}"
+    );
+    let gone = failed("b = sphere(r: 0.5)\na = offset(b, -0.6)");
+    assert!(gone.contains("nothing is left"), "{gone}");
+    let bare = failed("b = sphere(r: 0.5)\na = offset(b)");
+    assert!(bare.contains("`offset` needs `by`"), "{bare}");
+    let apart =
+        failed("b = sphere(r: 0.5)\nc = sphere(at: (3, 0, 0), r: 0.5)\na = keep(b, inside: c)");
+    assert!(apart.contains("nothing would be kept"), "{apart}");
+    let alone = failed("b = sphere(r: 0.5)\na = keep(b)");
+    assert!(
+        alone.contains("`keep` takes one shape and `inside`"),
+        "{alone}"
+    );
+}
+
+/// Points all through the cube from `-half` to `half`, always the same.
+fn scattered(count: usize, half: f32) -> impl Iterator<Item = Vec3A> {
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0) * half
+    };
+    (0..count).map(move |_| Vec3A::new(next(), next(), next()))
+}
+
+#[test]
+fn the_examples_of_the_meshes_group_build() {
+    let section = barro_lang::SPEC.split("## Meshes").nth(1).unwrap();
+    let script = section.split("```").nth(1).unwrap();
+    let scene = format!("{script}look = blend(hat, strap, shirt, k: 0)\n");
+    let model = with_meshes(&scene).unwrap();
+    assert!(model.warnings.is_empty(), "{:#?}", model.warnings);
+    assert_eq!(model.roots, ["look"]);
+    assert_eq!(model.references, ["body"]);
+    // What the text says of the limits is what the language keeps to.
+    assert!(section.contains(&format!("reads {} at most", barro_lang::MOST_MESHES)));
+    assert!(section.contains(&format!(
+        "{} when left out, {} to {}",
+        barro_lang::DEFAULT_DETAIL,
+        barro_lang::DETAIL.0,
+        barro_lang::DETAIL.1
+    )));
+}
+
+#[test]
+fn a_mesh_the_model_is_made_of_is_clay_like_any_part() {
+    // Each of these works on the mesh itself: it is then a part of the
+    // model, with its own name, and no longer a reference beside it.
+    for made in [
+        "inflate(body, at: body.local(0, 0.3, 1), r: 0.4, by: 0.1)",
+        "blend(body, sphere(at: body.top, r: 0.3), k: 0.1)",
+        "mirror_x(body)",
+        "bend(body, angle: 20)",
+        "flat_base(body, y: 0.2)",
+        "hollow(body, wall: 0.1)",
+        "carve(body, sphere(at: body.top, r: 0.3), k: 0.05)",
+        "keep(body, inside: sphere(at: body.top, r: 0.8))",
+        "noise(body, scale: 0.1, amp: 0.01)",
+    ] {
+        let model = with_meshes(&format!(
+            "body = mesh(\"body.stl\", height: 2, detail: 48)\nfigure = {made}"
+        ))
+        .unwrap_or_else(|errors| panic!("{made}: {errors:#?}"));
+        assert_eq!(model.roots, ["figure"], "{made}");
+        assert!(model.references.is_empty(), "{made}");
+        assert!(model.reference.is_none(), "{made}");
+        // The mesh is still told about: where it came from and what it lost.
+        assert_eq!(model.meshes.len(), 1, "{made}");
+        let figure = Program::compile(model.root.as_ref().unwrap());
+        assert_eq!(
+            figure.leading_part(Vec3A::new(0.0, 0.5, 0.0)),
+            Some(0),
+            "{made}"
+        );
+    }
+    // What is made around it, cut by it or laid on it leaves it a reference,
+    // in the part that is for references.
+    for around in [
+        "offset(body, by: 0.1)",
+        "carve(sphere(at: body.top, r: 0.5), body, k: 0)",
+        "keep(sphere(at: body.top, r: 0.5), inside: body)",
+        "sweep(spline[(-1.2, 1, 0), (1.2, 1, 0)], radius: 0.05, on: body)",
+    ] {
+        let model = with_meshes(&format!(
+            "body = mesh(\"body.stl\", height: 2, detail: 48)\npiece = {around}"
+        ))
+        .unwrap_or_else(|errors| panic!("{around}: {errors:#?}"));
+        assert_eq!(model.roots, ["piece"], "{around}");
+        assert_eq!(model.references, ["body"], "{around}");
+        let shown = Program::compile(model.reference.as_ref().unwrap());
+        assert_eq!(
+            shown.leading_part(Vec3A::new(0.0, 0.5, 0.0)),
+            Some(barro_sdf::REFERENCE),
+            "{around}"
+        );
+    }
+    // One mesh sculpted and another only built on.
+    let model = with_meshes(
+        "body = mesh(\"body.stl\", height: 2, detail: 48)
+stand = mesh(\"stand.stl\", height: 0.5, at: (0, -0.25, 0), detail: 48)
+figure = inflate(body, at: body.local(0, 0.3, 1), r: 0.4, by: 0.1)",
+    )
+    .unwrap();
+    assert_eq!(model.roots, ["figure"]);
+    assert_eq!(model.references, ["stand"]);
+}
+
+#[test]
+fn a_mesh_that_says_its_real_size_gives_the_scene_its_millimetres() {
+    // A ball 1.7 tall that is really 1700 mm: a unit is a metre.
+    let m = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhat = sphere(at: body.top, r: 0.2)",
+    )
+    .unwrap();
+    assert!((m.mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    assert!((m.meshes[0].mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    // Without it nothing is known, and the height is asked for as before.
+    let plain = with_meshes("body = mesh(\"ball.stl\", height: 1.7)").unwrap();
+    assert_eq!(
+        (plain.mm_per_unit, plain.meshes[0].mm_per_unit),
+        (None, None)
+    );
+
+    // Two meshes at the same size agree, said by one or by both.
+    let two = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhead = mesh(\"head.stl\", height: 0.25, mm: 250, at: (2, 1, 0))\nprop = mesh(\"prop.stl\", height: 0.5, at: (-2, 1, 0))",
+    )
+    .unwrap();
+    assert!((two.mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    // Two that do not are an error that says both sizes and a way out.
+    let errors = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhead = mesh(\"head.stl\", height: 0.25, mm: 300, at: (2, 1, 0))",
+    )
+    .expect_err("two sizes");
+    let error = &errors[0];
+    assert!(
+        error.message.contains("`head` makes a unit 1200")
+            && error.message.contains("`body` makes it 1000")
+            && error.message.contains("a scene has one size"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error.help.as_deref().unwrap().contains("mm: 250"),
+        "{:?}",
+        error.help
+    );
+    assert_eq!(error.part.as_deref(), Some("head"));
+
+    let errors = with_meshes("body = mesh(\"ball.stl\", mm: 0)").expect_err("no size");
+    assert!(
+        errors[0].message.contains("greater than zero"),
+        "{}",
+        errors[0].message
+    );
+}
+
+#[test]
+fn a_mesh_worked_on_and_only_built_on_is_said_to_be_unseen() {
+    let said = |source: &str| -> Vec<Diagnostic> {
+        let model = with_meshes(source).unwrap();
+        model
+            .warnings
+            .into_iter()
+            .filter(|w| w.message.contains("worked on"))
+            .collect()
+    };
+    let base = "body = mesh(\"ball.stl\", height: 1, detail: 64)\nfigure = inflate(body, at: body.surface(0, 0, 1), r: 0.2, by: 0.05)\n";
+    // The shirt is cut from a shell of the figure, and the figure is in
+    // nothing: what is drawn is the body as it was read.
+    let warnings = said(&format!("{base}shirt = offset(figure, by: 0.02)"));
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    let warning = &warnings[0];
+    assert!(
+        warning
+            .message
+            .contains("`figure` is a mesh that was worked on"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        warning
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("`blend(figure, shirt, k: 0)`"),
+        "{:?}",
+        warning.help
+    );
+    assert_eq!(warning.part.as_deref(), Some("figure"));
+    // Of a chain of them, the last is the one to join.
+    let chain = said(&format!(
+        "{base}fuller = inflate(figure, at: body.surface(0, 0, -1), r: 0.2, by: 0.05)\nshirt = offset(fuller, by: 0.02)"
+    ));
+    assert_eq!(chain.len(), 1, "{chain:#?}");
+    assert!(
+        chain[0].message.contains("`fuller`"),
+        "{}",
+        chain[0].message
+    );
+    // Joined, it is seen; and a mesh left as it was read is a reference,
+    // which is drawn anyway.
+    assert!(said(&format!(
+        "{base}shirt = offset(figure, by: 0.02)\nall = blend(figure, shirt, k: 0)"
+    ))
+    .is_empty());
+    assert!(said(
+        "body = mesh(\"ball.stl\", height: 1, detail: 64)\nshirt = offset(body, by: 0.02)"
+    )
+    .is_empty());
+    assert!(said(base).is_empty());
+}
+
+/// Reads balls and keeps how each was asked for.
+struct Asked(std::sync::Mutex<Vec<barro_lang::Placing>>);
+
+impl barro_lang::Meshes for Asked {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_lang::Placing,
+    ) -> Result<barro_lang::LoadedMesh, String> {
+        self.0.lock().unwrap().push(*placing);
+        let read = Balls.load(file, placing)?;
+        let region = placing
+            .only
+            .map(|only| [only.low.to_array(), only.high.to_array()]);
+        Ok(read.of_region(region))
+    }
+}
+
+#[test]
+fn only_reads_the_box_around_a_shape_of_the_scene() {
+    let build = |source: &str| {
+        let asked = Asked(std::sync::Mutex::new(Vec::new()));
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+        let built = barro_lang::build_with(&parsed.definitions(), Some(&asked));
+        (built, asked.0.into_inner().unwrap())
+    };
+    let (model, asked) = build(
+        "
+body = mesh(\"ball.stl\", height: 2)
+zone = sphere(at: body.local(1, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, only: zone, detail: 256)
+glove = carve(keep(offset(hand, by: 0.02), inside: zone), offset(hand, by: 0.005), k: 0)
+",
+    );
+    let model = model.unwrap();
+    assert_eq!(model.roots, ["glove"]);
+    // The whole mesh is asked for whole, and the piece by the box of the
+    // shape, with the mesh standing on the ground as it does without `at`.
+    assert_eq!(asked[0].only, None);
+    let only = asked[1].only.unwrap();
+    assert_eq!(asked[1].detail, 256);
+    assert_eq!(only.at, None);
+    assert!((only.low - barro_sdf::Vec3::new(0.75, 0.75, -0.25)).length() < 1e-5);
+    assert!((only.high - barro_sdf::Vec3::new(1.25, 1.25, 0.25)).length() < 1e-5);
+    // Both are told of, the piece with its box and the size of the whole.
+    assert_eq!(model.meshes[0].region, None);
+    assert_eq!(model.meshes[1].size, model.meshes[0].size);
+    assert!(model.meshes[1]
+        .region_note()
+        .contains("(0.750, 0.750, -0.250)"));
+    assert!(model.meshes[0].region_note().is_empty());
+    // Where the piece was read, it stands for the whole mesh: in what is
+    // shown and measured the whole gives way inside the shape of `only`.
+    let gives_way = |model: &Model| {
+        let Some(barro_sdf::Node::Blend { a, b, .. }) = &model.reference else {
+            panic!("two references");
+        };
+        [a, b]
+            .iter()
+            .any(|side| matches!(&***side, barro_sdf::Node::Carve { k, .. } if *k == 0.0))
+    };
+    assert!(gives_way(&model));
+    // Another mesh, or the same one put another way, is left whole.
+    let (other, _) = build(
+        "
+body = mesh(\"ball.stl\", height: 2)
+zone = sphere(at: body.local(1, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, turn: 90, only: zone)
+",
+    );
+    assert!(!gives_way(&other.unwrap()));
+
+    // Put somewhere, the reader is told where.
+    let (_, asked) = build(
+        "
+zone = sphere(at: (3, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, at: (2, 0, 0), only: zone)
+",
+    );
+    assert_eq!(
+        asked[0].only.unwrap().at,
+        Some(barro_sdf::Vec3::new(2.0, 0.0, 0.0))
+    );
+
+    // What is not a shape, and what the reader refuses, say where.
+    let (wrong, asked) = build("hand = mesh(\"ball.stl\", only: 3)");
+    let errors = wrong.unwrap_err();
+    assert!(asked.is_empty());
+    assert!(
+        errors[0].message.contains("expected a shape"),
+        "{}",
+        errors[0].message
+    );
+    assert_eq!(errors[0].part.as_deref(), Some("hand"));
 }

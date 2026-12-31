@@ -7,6 +7,33 @@ const MAGIC = 0x46445342; // "BSDF"
 const BAND_MS = 100;
 const MODES = { clay: 0, parts: 1, silhouette: 2, curvature: 3 };
 
+// The samples of the meshes that were read, by the id of their grid. A grid
+// is the same from one revision to the next, so it is asked for once and
+// kept: the frame of a program only names it.
+const grids = new Map();
+const GRIDS = 8;
+
+function gridOf(id, wanted) {
+  let grid = grids.get(id);
+  if (grid) grids.delete(id);
+  else {
+    grid = fetch(`/grid/${id}`).then(async (response) => {
+      if (!response.ok) throw new Error(`grid ${id}: ${response.status}`);
+      return new Uint32Array(await response.arrayBuffer());
+    });
+    grid.catch(() => {
+      if (grids.get(id) === grid) grids.delete(id);
+    });
+  }
+  // The last one used is the last to go, and never one that is wanted now.
+  grids.set(id, grid);
+  for (const old of grids.keys()) {
+    if (grids.size <= GRIDS) break;
+    if (!wanted.includes(old)) grids.delete(old);
+  }
+  return grid;
+}
+
 export const isProgram = (buffer) => buffer.byteLength >= 64 && new DataView(buffer).getUint32(0, true) === MAGIC;
 
 // What a frame says without a GPU: the revision, whether there is anything
@@ -86,6 +113,8 @@ export async function createRenderer(canvas, shared) {
   });
   let bindGroup = null;
   let buffers = [];
+  let meshes = 0; // 1 when the program has a mesh that was read
+  let asked = 0; // the last program given: an older one gives up
 
   // A storage buffer cannot be empty: there is always room for one record.
   function storage(numbers) {
@@ -96,6 +125,11 @@ export async function createRenderer(canvas, shared) {
     if (numbers.byteLength) device.queue.writeBuffer(buffer, 0, numbers);
     return buffer;
   }
+
+  // The samples on the GPU, and the grids they are of: a program on the same
+  // meshes as the one before uses them as they are.
+  let samples = storage(new Uint32Array(0));
+  let sampled = '';
 
   let target = null; // the picture being made, copied to the canvas when whole
   let current = 0; // the last picture asked for: an older one gives up
@@ -157,36 +191,73 @@ export async function createRenderer(canvas, shared) {
       return gpu.lost;
     },
 
-    // Takes a frame; returns false when it is not one.
+    // Takes a frame; returns false when it is not one. A program on a mesh
+    // whose samples are not here yet returns a promise instead, of true once
+    // they are and it can be drawn, or of false when it was given up.
     setProgram(buffer) {
       if (!isProgram(buffer)) return false;
       const view = new DataView(buffer);
       const ops = view.getUint32(8, true);
       const records = view.getUint32(12, true);
       const header = new Float32Array(buffer, 16, 12);
+      // The grids of the meshes that were read: two words of id, the blocks
+      // of 512 words its samples take, and a word to spare.
+      const table = new Uint32Array(buffer, 64 + ops * 64 + records * 48, header[11] * 4);
+      const ids = [];
+      for (let i = 0; i < table.length; i += 4) {
+        ids.push(table[i + 1].toString(16).padStart(8, '0') + table[i].toString(16).padStart(8, '0'));
+      }
+      const turn = ++asked;
       current++; // a picture of the old program gives up
       busy = false;
-      for (const old of buffers) old.destroy();
-      buffers = [
-        storage(new Float32Array(buffer, 64, ops * 16)),
-        storage(new Float32Array(buffer, 64 + ops * 64, records * 12)),
-      ];
-      bindGroup = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: uniformBuffer } },
-          { binding: 1, resource: { buffer: buffers[0] } },
-          { binding: 2, resource: { buffer: buffers[1] } },
-        ],
-      });
-      // Brushes and relief can reach a little outside the box of the shapes.
-      const pad = header[7] + 1e-4;
-      uniforms.set([header[0] - pad, header[1] - pad, header[2] - pad, header[8]], 32);
-      uniforms.set([header[3] + pad, header[4] + pad, header[5] + pad, 1 / header[9]], 36);
-      uniforms[23] = ops;
-      uniforms[27] = header[6];
-      uniforms[31] = header[7];
-      return true;
+      const set = () => {
+        for (const old of buffers) old.destroy();
+        buffers = [storage(new Float32Array(buffer, 64, ops * 16)), storage(new Float32Array(buffer, 64 + ops * 64, records * 12))];
+        bindGroup = device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: buffers[0] } },
+            { binding: 2, resource: { buffer: buffers[1] } },
+            { binding: 3, resource: { buffer: samples } },
+          ],
+        });
+        // Brushes and relief can reach a little outside the box of the shapes.
+        const pad = header[7] + 1e-4;
+        uniforms.set([header[0] - pad, header[1] - pad, header[2] - pad, header[8]], 32);
+        uniforms.set([header[3] + pad, header[4] + pad, header[5] + pad, 1 / header[9]], 36);
+        uniforms[23] = ops;
+        uniforms[27] = header[6];
+        uniforms[31] = header[7];
+        meshes = ids.length > 0 ? 1 : 0;
+        return true;
+      };
+      if (ids.join() === sampled) return set();
+      // Nothing can be drawn until the samples are here.
+      bindGroup = null;
+      return Promise.all(ids.map((id) => gridOf(id, ids)))
+        .then((parts) => {
+          if (turn !== asked || gpu.lost) return false;
+          const words = parts.reduce((sum, part) => sum + part.length, 0);
+          if (parts.some((part, i) => part.length !== table[i * 4 + 2] * 512)) throw new Error('a grid is not the size its program says');
+          const all = device.createBuffer({
+            size: Math.max(words * 4, 64),
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+          });
+          let at = 0;
+          for (const part of parts) {
+            device.queue.writeBuffer(all, at * 4, part);
+            at += part.length;
+          }
+          samples.destroy();
+          samples = all;
+          sampled = ids.join();
+          return set();
+        })
+        .catch((error) => {
+          console.error(error);
+          return false;
+        });
     },
 
     // Whether a picture is being drawn or waits for its turn.
@@ -221,7 +292,7 @@ export async function createRenderer(canvas, shared) {
       uniforms.set([world[4], world[5], world[6]], 24);
       uniforms.set([-world[8], -world[9], -world[10]], 28);
       const pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
-      uniforms.set([width, height, pixel, 0], 40);
+      uniforms.set([width, height, pixel, meshes], 40);
       busy = true;
       const values = uniforms.slice();
       // The canvases of a page share the device: one draws at a time.

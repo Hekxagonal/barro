@@ -66,7 +66,7 @@ all   = blend(ball, egg, bone, tail, neck, k: 0)
 | `width` | `lock` | From the first strand to the last, across the line. One value, or a profile spread evenly from start to end like `radius[...]`: no value below zero and at least one above. A small last value gathers the strands into a tip. It has to be given. |
 | `radius[...]` | `lock` | The thickness of each strand, as for a sweep. Left out, 0.6 of the distance between two strands where the lock is widest, so that neighbours touch and leave a groove. |
 | `twist` | `lock` | Degrees the ribbon turns over about its line from start to end. |
-| `on` | `sweep`, `lock` | A shape the line lies on: wherever the centre of the tube, or of a strand, would be inside it or nearer than `lift`, it is moved out to that distance, the way the shape's field grows. Where the line is clear of the shape it stays as given. The shape is what its name stands for on that line of the script. |
+| `on` | `sweep`, `lock` | A shape the line lies on: wherever the centre of the tube, or of a strand, would be inside it or nearer than `lift`, it is moved out to that distance, the way the shape's field grows. Where the line is clear of the shape it stays as given. A `lock` or a band lies flat on the shape: where its middle is on it, its width goes along the surface, across the line, and `towards` does not count; clear of the shape, by more than its width, it keeps the lie it had where it left, carried along the line, so `towards` counts only for one that never comes near the shape. A ringlet (`turns` without `flat`) keeps its strands along the line it goes around. The shape is what its name stands for on that line of the script. |
 | `lift` | `sweep`, `lock` | How far the centre of the tube stays out of the shape of `on`, zero or more. Left out, half the radius there, so the tube is half sunk and joins the shape. It needs `on`. |
 
 `lock` takes its line as a `sweep` does, and `turns`, `amplitude`, `flat`, `towards` and `phase` with the same meaning, for the whole lock: a flat wave is a ribbon in the plane of the wave, a coil is a ringlet with its strands along the line it goes around, and with no `turns` the strands lie towards `towards`. It is one part, anchored along its middle.
@@ -268,6 +268,39 @@ all   = blend(torso, head, nose, knob, k: 0.05)
 | `up` `down` `left` `right` `front` `back` | The six directions, to add to a point: `head.top + up * 0.2`. |
 | `p.x` `p.y` `p.z` | One coordinate of a point. |
 
+## A model made elsewhere
+
+`mesh` reads a model from a file (a body, a scan, a part something has to fit) to build on or to sculpt. Left as it is, it is a reference: parts are laid on it, cut against it and measured against it; it is drawn in grey, it is not the model and it is not exported unless that is asked for. Worked on (`figure = inflate(body, ...)`, a `blend` with it, `carve(body, ...)`, `keep(body, inside: ...)`, `mirror_x`, a deformation, a brush, `hollow`, `flat_base`), it is clay: a part of the model like any other, drawn once and exported. What `offset` makes around it, what is cut by it and what is laid on it leave it a reference. This scene is not built by the test, as it needs a file:
+
+```
+body  = mesh("body.stl", height: 1.7)
+chest = ellipsoid(at: body.local(0, 0.3, 0), size[0.5, 0.25, 0.5])
+shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.005), k: 0)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| the file | `mesh` | Between quotes, first and without a name: an STL, an OBJ or a GLB of at most 200 MB and 5 million triangles. A whole path, or a path from the folder of the scene (for the MCP server, its output folder). Only a file of this machine is read: a path of the network or of a device (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`), an address with a scheme (`http://...`, `file:///...`) and a name in a folder that is itself on the network are refused, and so is a name that does not end in `.stl`, `.obj` or `.glb`, all before the system is asked anything about the path. A drive letter that stands for a network share is not told apart from a disk. A scene reads 4 meshes at most. |
+| `height` | `mesh` | How tall the mesh is made, in the units of the scene. Left out, its longest side is 2. |
+| `up` | `mesh` | The direction of the file that is up. Left out, Z for an STL and Y for an OBJ or a GLB. |
+| `turn` | `mesh` | Degrees it is turned about the way up; 0 when left out. |
+| `at` | `mesh` | Where its centre goes. Left out, it stands on the ground (y = 0) with its middle on the Y axis. |
+| `detail` | `mesh` | Cells along its longest side of the grid it is kept on: a whole number from 32 to 256, 128 when left out. Nothing thinner than a cell is kept. A grid has 8 million samples at most; a mesh that would need more gets larger cells, and a warning says so. |
+| `only` | `mesh` | A shape of the scene: only the box around it is read, and `detail` is then the cells along the longest side of that box, so a hand read alone has cells of a millimetre where the whole body has 7 to 13. The piece stays where it is in the whole mesh, at the same size: `height`, `mm`, `up`, `turn` and `at` still mean the whole mesh, and the same file can be read whole and in part in one scene. A shape with no size, a box that misses the mesh and a box with no surface in it (in the air, or deep inside) are errors. |
+| `mm` | `mesh` | How tall the thing it shows really is, in millimetres: `mesh("body.glb", height: 1.7, mm: 1700)`. It gives the scene its size, `mm` over the height of the mesh here for each unit, so `inspect` and `export` need no height and the model comes out at the size of the mesh it was made on. Left out, the height is given to them as for any scene. Two meshes that give it must agree within a thousandth, and a height given as well must be the one it makes, within half a percent: each is an error otherwise. |
+| `by` | `offset` | How far the surface moves out; negative moves it in. It can also be the second value, without a name. What comes from a mesh can be moved by about a tenth of its longest side, and becomes a part of the model. |
+| `inside` | `keep` | The shape that what is kept has to be in: `keep(a, inside: b)` is what of `a` is inside `b`. |
+
+The mesh has the anchors of any part (`body.top`, `body.local(u, v, w)`, `body.surface(u, v, w)`) and can be the `on` of a `sweep` or a `lock`. The inside of a mesh with holes, or made of shells that overlap, is where most of the mesh is around a point, whichever way its triangles face: each hole is closed with a smooth cap where the inside ends, distances near it are measured to that cap, and a warning says when a mesh is not closed. A shell that faces in inside one that faces out is a hollow in it.
+
+A mesh read with `only` is cut by its box. Inside the box nothing is lost by the cut: the distances and the inside are those of the whole mesh, measured to all of its triangles, and true up to an eighth of the longest side of the box away from the surface, so `offset` moves it by a tenth of that side at most. The grid goes that eighth past the box on every side, and where the mesh crosses the end of the grid it ends flat: there is no wall on the box itself, and one a little past it. What is not reliable: anything built or measured past the box, the flat end, and the anchors of the piece (`hand.top`, `hand.local(u, v, w)`, `hand.surface(u, v, w)`), which are those of the cut piece with its stump, not of the hand. Cut what is built with the shape given to `only`, and take anchors from the same file read whole. When the same file is also read whole with the same `height`, `up`, `turn` and `at`, the whole gives way in the shape of `only`, and a tenth of its size around it, in what is shown and measured, so its coarse surface neither hides the fine one nor is measured in its place, up to the rim of a piece cut by that shape; farther out both are there. `inspect` gives as the `precision` of `fit` the cell of the grid that decides at the place it reports: the one of the piece there.
+
+What is kept of the file is its surface on that grid, and nothing else: no detail under a cell, and none of its triangles, UVs, materials or rig. A mesh that was sculpted here and exported again is a new mesh of that surface. In a GLB, triangles, strips and fans are read, with the place each node gives them; points and lines are left out, and Draco, meshopt and sparse accessors are refused with a message that says so. The file is read again only when it changes, and a warning says when it did.
+
+The grid of a mesh takes up to 32 MB, and a change of `height`, `turn`, `up`, `detail` or `only` makes another. The newest revision keeps its grids, and the ones before it keep theirs while they add up to 64 MB; an older revision lets go of its shapes and keeps its scene. `history` builds such a revision again when it is compared or gone back to, which reads its file again: when the file is gone the answer says to put it back, and when it changed, comparing is refused and going back builds on the file as it is now, with a warning. The reader of the files keeps the fields used last, 8 of them or 96 MB, and always the last 4. The live viewer sends the samples of a grid to a page once: every revision names its grids, and the page asks only for one it does not have.
+
+`inspect` measures the model against the mesh: `fit` in its answer has how deep the model goes into it (`intrusion`), the smallest gap between them (`clearance`), where, and how fine both numbers are (`precision`, what the mesh loses on its grid). Going in by more than that precision is something to fix.
+
 ## Looking, measuring and exporting
 
 Not part of the language: these belong to the tools of the MCP server (and to `barro run`, as `--focus`, `--part`, `--height`).
@@ -277,3 +310,5 @@ Not part of the language: these belong to the tools of the MCP server (and to `b
 | `focus` | `view` | The name of a part to look at closely. The whole model is drawn, with the four views centred on that part and about twice its size. For a brush, they go to where its strokes are. |
 | `part` | `view`, `inspect` | Shows or measures that part alone, without the rest of the model. |
 | `height_mm` | the `inspect` and `export` tools of the MCP server | The real height of the model, in millimetres. Everything else is scaled with it, and the thin wall check needs it. |
+| `mesh` | `view` (`--no-mesh` of `barro run`) | `false` leaves the meshes read with `mesh` out of the picture; they are drawn in grey otherwise. |
+| `with_mesh` | `export` (`--with-mesh` of `barro run`) | `true` writes the meshes read with `mesh` in the file too, as one object with the model and as they are kept on their grids; `height_mm` is then the height of both together. |

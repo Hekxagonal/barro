@@ -94,6 +94,16 @@ impl Grading {
         }
     }
 
+    /// The grids of the meshes the models of the sheet are made of.
+    pub(crate) fn fields(&self) -> Vec<Arc<barro_sdf::Field>> {
+        let models = self.open().map(|open| open.sheet.models.clone());
+        models
+            .iter()
+            .flatten()
+            .flat_map(|model| model.revision.fields())
+            .collect()
+    }
+
     fn open(&self) -> Option<Arc<Open>> {
         self.open.lock().unwrap().1.clone()
     }

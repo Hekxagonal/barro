@@ -14,10 +14,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use barro_core::{Changes, Engine, Revision};
-use barro_inspect::{inspect, PartBox, Report};
+use barro_core::{Changes, Engine, LoadedMesh, Meshes, Placing, Revision};
+use barro_inspect::{inspect_against, Against, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
+use barro_mesh::import::{usual_up, Placement, Region};
+use barro_mesh::library::Library;
 use barro_render::outline::{self, Mask, OutlineError};
 use barro_render::{
     part_color_name, png, render_compare, render_grid, render_grid_close, Mode, RenderOptions, View,
@@ -92,6 +94,7 @@ const TOPICS: &[(&str, &[&str])] = &[
     ("coils", &["turns:", "amplitude"]),
     ("locks", &["lock(", "width"]),
     ("copies", &["copies:"]),
+    ("meshes", &["mesh(", "offset(", "keep("]),
 ];
 
 const GROUPS: &str = "\
@@ -179,7 +182,7 @@ struct EvalParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct GuideParams {
-    /// The group: "junctions", "deformations", "brushes", "relief", "coils", "locks" or "copies". Leave out to list them.
+    /// The group: "junctions", "deformations", "brushes", "relief", "coils", "locks", "copies" or "meshes". Leave out to list them.
     #[serde(default)]
     topic: Option<String>,
 }
@@ -198,6 +201,9 @@ struct ViewParams {
     /// What the image shows: "clay" (default, lit surface), "silhouette" (black on white, for proportions), "parts" (each named part in its own colour), "curvature" (bumps in red, creases in blue) or "match" (the outline of the model over the pictures set with `reference`).
     #[serde(default)]
     mode: Option<String>,
+    /// Also draw, in grey, the meshes read with `mesh`. Default true; false shows the model alone.
+    #[serde(default)]
+    mesh: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -218,7 +224,7 @@ struct ReferenceParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct InspectParams {
-    /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check.
+    /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check, unless a mesh of the scene gives its real size with `mm`.
     #[serde(default)]
     height_mm: Option<f32>,
     /// Measure only this part instead of the whole model.
@@ -246,8 +252,9 @@ struct HistoryParams {
 struct ExportParams {
     /// File format: "stl" or "3mf" for printing (millimetres, Z up, sitting on the bed), "glb" or "obj" for other 3D programs (Y up).
     format: String,
-    /// Height of the piece in millimetres. Width and depth follow.
-    height_mm: f32,
+    /// Height of the piece in millimetres. Width and depth follow. Leave it out when a mesh of the scene gives its real size with `mm`: the size comes from it.
+    #[serde(default)]
+    height_mm: Option<f32>,
     /// File name without extension. Default: the name of the model.
     #[serde(default)]
     name: Option<String>,
@@ -260,6 +267,9 @@ struct ExportParams {
     /// Most triangles in the file. Beyond it the mesh is thinned where the surface is flat, keeping the shape. Default 100000; 0 keeps every triangle.
     #[serde(default)]
     triangles: Option<usize>,
+    /// Also write the meshes read with `mesh`, as one object with the model. Default false: they are what the model was built on, not the model. `height_mm` is then the height of both together.
+    #[serde(default)]
+    with_mesh: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -356,6 +366,8 @@ const MATCH_LEGEND: &str = "image: one tile for each view of the reference, the 
 struct Barro {
     state: Arc<Mutex<State>>,
     out_dir: Arc<PathBuf>,
+    /// Reads the meshes of the scenes, and keeps their fields.
+    meshes: Arc<dyn Meshes>,
     /// The output folder is the default one in the temp directory.
     temporary: bool,
     viewer: Option<Viewer>,
@@ -400,6 +412,7 @@ fn describe(diagnostic: &Diagnostic) -> String {
 
 fn model_of(revision: &Revision) -> String {
     match revision.roots.as_slice() {
+        [] if !revision.references.is_empty() => "a mesh to build on and no model yet".to_string(),
         [] => "the scene has no shape".to_string(),
         [one] => format!("model `{one}`"),
         many => format!("{} separate shapes, no single model", many.len()),
@@ -428,6 +441,26 @@ fn describe_revision(revision: &Revision) -> String {
         );
     }
     out += &format!("\nparts: {}", revision.parts.join(", "));
+    for mesh in &revision.meshes {
+        let [w, h, d] = mesh.size;
+        out += &format!(
+            "\nmesh `{}`: {} ({} triangles, {} bytes, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up (`up`); nothing thinner than {:.4} is kept (`detail`){}. ",
+            mesh.part, mesh.file, mesh.triangles, mesh.bytes, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell, mesh.region_note()
+        );
+        out += &if revision.references.contains(&mesh.part) {
+            format!(
+                "It is a reference, in grey: build on it (`{0}.top`, `on: {0}`) and measure against it; it is not part of the model. Work on the mesh itself (`inflate({0}, ...)`, `blend({0}, ...)`) and it becomes clay",
+                mesh.part
+            )
+        } else {
+            "The model is made of it: it is clay, a part like any other, and is exported as it is kept here, without the detail under a cell and without the triangles, UVs or rig of the file".to_string()
+        };
+        if let Some(scale) = mesh.mm_per_unit {
+            out += &format!(
+                ". It gives its real size (`mm`): 1 unit is {scale:.4} mm, so `inspect` and `export` need no `height_mm`"
+            );
+        }
+    }
     for warning in &revision.warnings {
         out += "\n";
         out += &describe(warning);
@@ -492,7 +525,7 @@ fn grid_image(
     size: u32,
     mode: Mode,
 ) -> Result<Vec<u8>, String> {
-    Ok(grid_image_close(revision, part, None, size, mode)?.0)
+    Ok(grid_image_close(revision, part, None, size, mode, true)?.0)
 }
 
 /// The four views, of everything or close around the part `focus`; then also
@@ -503,10 +536,14 @@ fn grid_image_close(
     focus: Option<&str>,
     size: u32,
     mode: Mode,
+    meshes: bool,
 ) -> Result<(Vec<u8>, Option<f32>), String> {
-    let program = revision
-        .program_of(part)
-        .map_err(|diagnostic| describe(&diagnostic))?;
+    let program = if meshes {
+        revision.shown_of(part)
+    } else {
+        revision.program_of(part)
+    }
+    .map_err(|diagnostic| describe(&diagnostic))?;
     let options = RenderOptions {
         size,
         supersample: 2,
@@ -536,7 +573,9 @@ fn mode_legend(revision: &Revision, mode: Mode) -> String {
                 .parts
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| revision.nodes[*i].is_some())
+                .filter(|(i, name)| {
+                    revision.nodes[*i].is_some() && !revision.references.contains(name)
+                })
                 .map(|(i, name)| format!("{name} = {}", part_color_name(i as u16)))
                 .collect();
             format!(
@@ -545,6 +584,17 @@ fn mode_legend(revision: &Revision, mode: Mode) -> String {
             )
         }
     }
+}
+
+/// What the grey in an image is, when the meshes that were read are in it.
+fn mesh_legend(revision: &Revision, drawn: bool) -> String {
+    if !drawn || revision.references.is_empty() {
+        return String::new();
+    }
+    format!(
+        " Grey is what `mesh` read ({}): it is built on and measured against, and is not part of the model; `mesh: false` hides it.",
+        revision.references.join(", ")
+    )
 }
 
 fn image(png: &[u8]) -> ContentBlock {
@@ -563,6 +613,16 @@ fn measure(
     let program = revision
         .program_of(part)
         .map_err(|diagnostic| describe(&diagnostic))?;
+    if let Some(conflict) = options
+        .height_mm
+        .and_then(|given| revision.other_height(&program, given, "`height_mm`"))
+    {
+        return Err(conflict);
+    }
+    let options = barro_inspect::Options {
+        mm_per_unit: revision.mm_per_unit,
+        ..options
+    };
     let parts: Vec<PartBox> = revision
         .parts
         .iter()
@@ -575,7 +635,11 @@ fn measure(
         })
         .filter(|listed| part.is_none_or(|only| only == listed.name))
         .collect();
-    inspect(&program, &revision.parts, &parts, options)
+    let against = revision.against(part).map(|program| Against {
+        program,
+        names: &revision.references,
+    });
+    inspect_against(&program, &revision.parts, &parts, options, against)
         .ok_or_else(|| "error: the model has no surface to measure".to_string())
 }
 
@@ -683,7 +747,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`), \"locks\" (`lock`, strands side by side, and a `sweep` with `width`, a flat band) or \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
+        description = "Gives the part of the language reference on one group of operations, with parameters, limits and examples: \"junctions\" (a fillet that changes from place to place), \"deformations\" (`bend`, `twist`, `taper`, `grab`), \"brushes\" (`inflate`, `pinch`, `crease`, `layer`, `flatten`), \"relief\" (`noise`), \"coils\" (a `sweep` wound around its line, as a coil or a flat wave, with `turns` and `amplitude`), \"locks\" (`lock`, strands side by side, and a `sweep` with `width`, a flat band), \"copies\" (a `sweep` or a `lock` repeated about an axis, with variation) or \"meshes\" (`mesh`, a model made elsewhere to build on, with `offset` and `keep` for a piece that fits it). Read a group before the first use of one of its operations. Without `topic`, lists the groups."
     )]
     async fn guide(&self, Parameters(params): Parameters<GuideParams>) -> CallToolResult {
         let input = json!(params);
@@ -743,7 +807,8 @@ impl Barro {
         let this = self.clone();
         self.run("view", input, move || {
             let focus = params.focus.as_deref().map(str::trim).filter(|f| !f.is_empty());
-            match grid_image_close(&revision, params.part.as_deref(), focus, size, mode) {
+            let meshes = params.mesh.unwrap_or(true);
+            match grid_image_close(&revision, params.part.as_deref(), focus, size, mode, meshes) {
                 Ok((png, closer)) => {
                     if params.part.is_none() && focus.is_none() {
                         this.mark_seen(&revision);
@@ -760,8 +825,9 @@ impl Barro {
                     };
                     CallToolResult::success(vec![
                         ContentBlock::text(format!(
-                            "{what}. {GRID_LEGEND}{}",
-                            mode_legend(&revision, mode)
+                            "{what}. {GRID_LEGEND}{}{}",
+                            mode_legend(&revision, mode),
+                            mesh_legend(&revision, params.part.is_none() && meshes)
                         )),
                         image(&png),
                     ])
@@ -783,7 +849,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the place and size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the place and size of every part. Give `height_mm` to get millimetres and the thin wall check; a scene whose mesh gives its real size (`mm`) needs none. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
@@ -826,7 +892,12 @@ impl Barro {
             for note in &report.notes {
                 out += &format!("\nnote: {note}");
             }
-            if params.height_mm.is_none() && report.print_checks {
+            if let Some(mesh) = revision.meshes.iter().find(|m| m.mm_per_unit.is_some()) {
+                out += &format!(
+                    "\nnote: the millimetres come from `{}`, which gives its real size with `mm`",
+                    mesh.part
+                );
+            } else if params.height_mm.is_none() && report.print_checks {
                 out += "\nnote: without `height_mm` sizes are in model units and thin walls are not checked";
             }
             let json = serde_json::to_string(&report).unwrap_or_default();
@@ -855,7 +926,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
+        description = "Writes the model as a mesh file, scaled to the given height in millimetres (or to the real size a mesh of the scene gives with `mm`), and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
     )]
     async fn export(&self, Parameters(params): Parameters<ExportParams>) -> CallToolResult {
         let input = json!(params);
@@ -869,12 +940,21 @@ impl Barro {
                 params.format
             ));
         };
-        if !(params.height_mm.is_finite() && params.height_mm > 0.0 && params.height_mm <= 2000.0) {
-            return failure(format!(
-                "error: `height_mm` must be between 0 and 2000, got {}\n  fix: give the height of the printed piece, such as 80",
-                params.height_mm
-            ));
-        }
+        let height_mm = match (params.height_mm, revision.mm_per_unit) {
+            (Some(height), _) if !(height.is_finite() && height > 0.0 && height <= 2000.0) => {
+                return failure(format!(
+                    "error: `height_mm` must be between 0 and 2000, got {height}\n  fix: give the height of the printed piece, such as 80"
+                ));
+            }
+            (Some(height), _) => height,
+            // The size comes from the mesh: see `mm_per_unit` below.
+            (None, Some(_)) => 0.0,
+            (None, None) => {
+                return failure(
+                    "error: `height_mm` is missing\n  fix: give the height of the printed piece, such as 80; only a scene with a mesh that gives its real size, with `mm`, needs none",
+                );
+            }
+        };
         let name = params
             .name
             .clone()
@@ -886,7 +966,8 @@ impl Barro {
             .join(format!("{}.{}", safe_name(&name), format.extension()));
         let options = ExportOptions {
             format,
-            height_mm: params.height_mm,
+            height_mm,
+            mm_per_unit: revision.mm_per_unit,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
             cell_mm: None,
             max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
@@ -894,10 +975,22 @@ impl Barro {
         let temporary = self.temporary;
         let unseen = params.part.is_none() && !self.was_seen(&revision);
         self.run("export", input, move || {
-            let program = match revision.program_of(params.part.as_deref()) {
+            let together = params.with_mesh == Some(true) && !revision.references.is_empty();
+            let program = if together {
+                revision.shown_of(params.part.as_deref())
+            } else {
+                revision.program_of(params.part.as_deref())
+            };
+            let program = match program {
                 Ok(program) => program,
                 Err(diagnostic) => return failure(describe(&diagnostic)),
             };
+            if let Some(conflict) = params
+                .height_mm
+                .and_then(|given| revision.other_height(&program, given, "`height_mm`"))
+            {
+                return failure(conflict);
+            }
             match export(&program, &path, options) {
                 Ok(report) => {
                     let mut out = format!(
@@ -918,6 +1011,24 @@ impl Barro {
                         out += "\n  fix: export again with a higher `resolution`, or thicken the thinnest parts";
                     } else if report.pinched_edges > 0 {
                         out += "\n  fix: slicers usually repair this; another `resolution` usually removes it";
+                    }
+                    if together && params.part.is_none() {
+                        let coarsest = revision
+                            .meshes
+                            .iter()
+                            .filter(|m| revision.references.contains(&m.part))
+                            .map(|m| m.cell)
+                            .fold(0.0, f32::max);
+                        out += &format!(
+                            "\nnote: the file also holds {}, as it is kept here: nothing of it thinner than {:.3} units is there. For its every detail, join this piece to the original file in the program that made it",
+                            revision.references.join(", "),
+                            coarsest
+                        );
+                    } else if !revision.references.is_empty() && params.part.is_none() {
+                        out += &format!(
+                            "\nnote: {} is not in the file: it is what the model was built on. `with_mesh: true` writes both together",
+                            revision.references.join(", ")
+                        );
                     }
                     if revision.roots.len() > 1 && params.part.is_none() {
                         out += &format!(
@@ -1123,11 +1234,13 @@ impl Barro {
                     ))
                 }
             };
-            let revision = Engine::new().load(&script).map_err(|errors| {
-                let mut lines = vec![format!("error: model `{name}` does not build")];
-                lines.extend(errors.iter().map(describe));
-                lines.join("\n")
-            })?;
+            let revision = Engine::with_meshes(self.meshes.clone())
+                .load(&script)
+                .map_err(|errors| {
+                    let mut lines = vec![format!("error: model `{name}` does not build")];
+                    lines.extend(errors.iter().map(describe));
+                    lines.join("\n")
+                })?;
             if revision.program.is_none() {
                 return Err(format!(
                     "error: model `{name}` has no shape\n  fix: its scene must define at least one part"
@@ -1445,13 +1558,17 @@ impl Barro {
                     "error: there is no earlier revision to compare with\n  fix: give `revision` and `against`",
                 );
             }
+            // An old revision on a mesh reads its file again: see
+            // `Engine::restored`.
             let pair = state
                 .engine
-                .revision(old_id)
-                .and_then(|old| Ok((old.clone(), state.engine.revision(new_id)?.clone())));
+                .restored(old_id)
+                .and_then(|old| Ok((old, state.engine.restored(new_id)?)));
             match pair {
                 Ok(pair) => pair,
-                Err(diagnostic) => return failure(describe(&diagnostic)),
+                Err(errors) => {
+                    return failure(errors.iter().map(describe).collect::<Vec<_>>().join("\n"))
+                }
             }
         };
         let mut out = format!(
@@ -1574,6 +1691,41 @@ fn session_dir() -> PathBuf {
         .join(format!("session-{stamp}"))
 }
 
+/// Reads the meshes of a scene from the disk: the engine never does.
+struct Files(Library);
+
+impl Meshes for Files {
+    fn load(&self, file: &str, placing: &Placing) -> Result<LoadedMesh, String> {
+        let kind = Path::new(file).extension().and_then(|e| e.to_str());
+        let placement = Placement {
+            height: placing.height,
+            up: placing
+                .up
+                .unwrap_or_else(|| usual_up(kind.unwrap_or_default())),
+            turn: placing.turn.to_radians(),
+            detail: placing.detail,
+            only: placing.only.map(|only| Region {
+                low: only.low,
+                high: only.high,
+                at: only.at,
+            }),
+        };
+        let read = self.0.load(file, placement)?;
+        Ok(LoadedMesh::new(
+            read.field,
+            read.file,
+            read.bytes,
+            read.hash,
+            read.triangles,
+            read.unit,
+            placement.up,
+            read.size,
+            read.notes,
+        )
+        .of_region(read.region))
+    }
+}
+
 fn prepare(dir: &Path) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     // Not `canonicalize`: on Windows it gives `\\?\` paths, which people and
@@ -1596,7 +1748,8 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    let engine = Engine::new();
+    let meshes: Arc<dyn Meshes> = Arc::new(Files(Library::new(out_dir.clone())));
+    let engine = Engine::with_meshes(meshes.clone());
     let viewer = if cli.viewer {
         let options = ViewerOptions {
             port: cli.port,
@@ -1629,6 +1782,7 @@ async fn main() -> std::process::ExitCode {
             references: Vec::new(),
         })),
         out_dir: Arc::new(out_dir),
+        meshes,
         temporary,
         router: Barro::router_for(viewer.is_some()),
         viewer,

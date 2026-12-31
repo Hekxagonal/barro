@@ -501,6 +501,7 @@ fn export_thins_a_mesh_over_the_budget() {
     let folder = std::env::temp_dir().join(format!("barro-thin-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let options = |max_triangles| ExportOptions {
+        mm_per_unit: None,
         format: Format::Stl,
         height_mm: 40.0,
         resolution: 120,
@@ -603,6 +604,7 @@ fn the_scale_of_an_export_does_not_change_with_the_grid() {
     for resolution in [120, 200, 600] {
         let path = folder.join(format!("strand-{resolution}.obj"));
         let options = ExportOptions {
+            mm_per_unit: None,
             format: Format::Obj,
             height_mm: 200.0,
             resolution,
@@ -656,6 +658,7 @@ mod in_place {
 
     fn options(format: Format) -> ExportOptions {
         ExportOptions {
+            mm_per_unit: None,
             format,
             height_mm: 60.0,
             resolution: 48,
@@ -839,6 +842,7 @@ mod in_place {
         let folder = folder("cell");
         let path = folder.join("balls.glb");
         let by_cell = ExportOptions {
+            mm_per_unit: None,
             cell_mm: Some(0.5),
             ..options(Format::Glb)
         };
@@ -868,6 +872,7 @@ mod in_place {
 
         // A cell too small for the piece is refused, with the smallest that fits.
         let too_small = ExportOptions {
+            mm_per_unit: None,
             cell_mm: Some(0.01),
             ..options(Format::Glb)
         };
@@ -900,6 +905,7 @@ fn an_export_says_when_the_grid_broke_the_model_into_pieces() {
     let folder = std::env::temp_dir().join(format!("barro-loose-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let options = |resolution| ExportOptions {
+        mm_per_unit: None,
         format: Format::Stl,
         height_mm: 100.0,
         resolution,

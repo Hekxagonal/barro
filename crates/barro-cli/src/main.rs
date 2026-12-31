@@ -6,8 +6,10 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use barro_core::{Engine, Revision};
+use barro_core::{Engine, LoadedMesh, Meshes, Placing, Revision};
 use barro_mesh::export::{export, export_in_place, ExportOptions, Format, Piece, Report};
+use barro_mesh::import::{usual_up, Placement, Region};
+use barro_mesh::library::Library;
 use barro_render::outline::{self, Mask, OutlineError};
 use barro_render::{render_grid, render_grid_close, render_turnaround, Mode, RenderOptions, View};
 use barro_viewer::{ViewerOptions, DEFAULT_PORT};
@@ -69,13 +71,13 @@ struct Run {
     /// Writes a PNG with the model from the front, the right, the back and the left in one row: a reference sheet of it
     #[arg(long, value_name = "PNG")]
     turnaround: Option<PathBuf>,
-    /// Prints the measures and the print checks as JSON; with --height, in millimetres
+    /// Prints the measures and the print checks as JSON; in millimetres with --height, or when a mesh of the scene gives its real size with `mm`
     #[arg(long)]
     inspect: bool,
     /// Writes the mesh; the extension picks the format: .stl, .3mf, .glb or .obj
-    #[arg(long, value_name = "FILE", requires = "height")]
+    #[arg(long, value_name = "FILE")]
     export: Option<PathBuf>,
-    /// Height of the piece, in millimetres
+    /// Height of the piece, in millimetres; not needed when a mesh of the scene gives its real size with `mm`
     #[arg(long, value_name = "MM")]
     height: Option<f32>,
     /// Grid cells along the longest side of the exported mesh
@@ -99,6 +101,12 @@ struct Run {
     /// Draws the views close around this part, in place on the model
     #[arg(long, value_name = "NAME")]
     focus: Option<String>,
+    /// Leaves the meshes read with `mesh` out of the views: they are drawn in grey otherwise
+    #[arg(long)]
+    no_mesh: bool,
+    /// With --export: also writes the meshes read with `mesh`, as one object with the model; --height is then the height of both together
+    #[arg(long, requires = "export", conflicts_with_all = ["each_part", "in_place"])]
+    with_mesh: bool,
     /// Opens the live viewer on a local page
     #[arg(long)]
     viewer: bool,
@@ -276,8 +284,52 @@ fn write_turnaround(revision: &Revision, run: &Run, path: &Path) -> bool {
     }
 }
 
+/// Reads the meshes of a scene from the disk: the engine never does.
+struct Files(Library);
+
+impl Meshes for Files {
+    fn load(&self, file: &str, placing: &Placing) -> Result<LoadedMesh, String> {
+        let kind = Path::new(file).extension().and_then(|e| e.to_str());
+        let placement = Placement {
+            height: placing.height,
+            up: placing
+                .up
+                .unwrap_or_else(|| usual_up(kind.unwrap_or_default())),
+            turn: placing.turn.to_radians(),
+            detail: placing.detail,
+            only: placing.only.map(|only| Region {
+                low: only.low,
+                high: only.high,
+                at: only.at,
+            }),
+        };
+        let read = self.0.load(file, placement)?;
+        Ok(LoadedMesh::new(
+            read.field,
+            read.file,
+            read.bytes,
+            read.hash,
+            read.triangles,
+            read.unit,
+            placement.up,
+            read.size,
+            read.notes,
+        )
+        .of_region(read.region))
+    }
+}
+
+/// An engine whose scenes read their meshes from `folder`.
+fn engine_in(folder: Option<&Path>) -> Engine {
+    let folder = match folder {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    Engine::with_meshes(std::sync::Arc::new(Files(Library::new(folder))))
+}
+
 fn run_command(run: Run) -> Result<ExitCode, String> {
-    let mut engine = Engine::new();
+    let mut engine = engine_in(run.file.parent());
     let stay = run.viewer || run.watch;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -406,8 +458,15 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
             if run.inspect {
                 done &= print_inspect(&revision, run);
             }
-            if let (Some(path), Some(height)) = (&run.export, run.height) {
-                done &= write_mesh(&revision, run, path, height);
+            if let Some(path) = &run.export {
+                done &= match (run.height, revision.mm_per_unit) {
+                    (None, None) => {
+                        eprintln!("error: --export needs --height, the height of the piece in millimetres: no mesh of the scene gives its real size with `mm`");
+                        false
+                    }
+                    // With a mesh that gives its size the height is not read.
+                    (height, _) => write_mesh(&revision, run, path, height.unwrap_or(0.0)),
+                };
             }
             done
         }
@@ -432,16 +491,40 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
 
 fn summary(revision: &Revision) -> String {
     let model = match revision.roots.as_slice() {
+        [] if !revision.references.is_empty() => "a mesh to build on and no model yet".to_string(),
         [] => "empty scene".to_string(),
         [one] => format!("model `{one}`"),
         many => format!("{} unused parts", many.len()),
     };
-    format!(
+    let mut out = format!(
         "revision {}: {model}, {} parts, eval in {:.1} ms",
         revision.id,
         revision.parts.len(),
         revision.eval_ms
-    )
+    );
+    for mesh in &revision.meshes {
+        let [w, h, d] = mesh.size;
+        out += &format!(
+            "\nmesh `{}`: {} ({} triangles, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up; nothing thinner than {:.4} is kept{}; {}",
+            mesh.part,
+            mesh.file,
+            mesh.triangles,
+            mesh.hash,
+            mesh.unit,
+            mesh.up_name(),
+            mesh.cell,
+            mesh.region_note(),
+            if revision.references.contains(&mesh.part) {
+                "a reference, not part of the model"
+            } else {
+                "the model is made of it"
+            }
+        );
+        if let Some(scale) = mesh.mm_per_unit {
+            out += &format!("; 1 unit is {scale:.4} mm, so --height is not needed");
+        }
+    }
+    out
 }
 
 fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
@@ -452,7 +535,12 @@ fn write_view(revision: &Revision, run: &Run, path: &Path) -> bool {
         );
         return false;
     };
-    let program = match revision.program_of(run.part.as_deref()) {
+    let program = if run.no_mesh {
+        revision.program_of(run.part.as_deref())
+    } else {
+        revision.shown_of(run.part.as_deref())
+    };
+    let program = match program {
         Ok(program) => program,
         Err(diagnostic) => {
             eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
@@ -510,12 +598,28 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
             })
         })
         .collect();
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&program, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let options = barro_inspect::Options {
         height_mm: run.height,
+        mm_per_unit: revision.mm_per_unit,
         print: revision.target == barro_core::Target::Print,
         ..barro_inspect::Options::default()
     };
-    let Some(report) = barro_inspect::inspect(&program, &revision.parts, &parts, options) else {
+    let against = revision
+        .against(run.part.as_deref())
+        .map(|program| barro_inspect::Against {
+            program,
+            names: &revision.references,
+        });
+    let Some(report) =
+        barro_inspect::inspect_against(&program, &revision.parts, &parts, options, against)
+    else {
         eprintln!("error: the model has no surface to measure");
         return false;
     };
@@ -654,7 +758,7 @@ fn given_reference(dir: &Path) -> Option<(String, Vec<String>)> {
 /// true views: the overlap of each view, as `--mode match` gives it.
 fn final_overlaps(dir: &Path, file: &str, views: &[String]) -> Option<String> {
     let script = std::fs::read_to_string(dir.join("scene.barro")).ok()?;
-    let revision = Engine::new().load(&script).ok()?;
+    let revision = engine_in(Some(dir)).load(&script).ok()?;
     let program = revision.program.as_ref()?;
     let spec = format!("{}={}", dir.join(file).display(), views.join(","));
     let set = read_references(&[spec]).ok()?;
@@ -794,6 +898,7 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
     let options = ExportOptions {
         format,
         height_mm,
+        mm_per_unit: revision.mm_per_unit,
         resolution: run.resolution.clamp(16, 1024),
         cell_mm: run.cell,
         max_triangles: (run.triangles > 0).then_some(run.triangles),
@@ -801,13 +906,25 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
     if run.each_part || run.in_place {
         return write_parts(revision, run, path, options);
     }
-    let program = match revision.program_of(run.part.as_deref()) {
+    let program = if run.with_mesh {
+        revision.shown_of(run.part.as_deref())
+    } else {
+        revision.program_of(run.part.as_deref())
+    };
+    let program = match program {
         Ok(program) => program,
         Err(diagnostic) => {
             eprint!("{}", diagnostic.render(std::io::stderr().is_terminal()));
             return false;
         }
     };
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&program, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let started = Instant::now();
     match export(&program, path, options) {
         Ok(report) => {
@@ -872,6 +989,13 @@ fn write_parts(revision: &Revision, run: &Run, path: &Path, options: ExportOptio
         Ok(program) => program,
         Err(diagnostic) => return complain(&diagnostic),
     };
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&whole, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let names: Vec<&str> = match &run.part {
         Some(part) => vec![part.as_str()],
         None => revision.roots.iter().map(String::as_str).collect(),

@@ -7,14 +7,16 @@
 mod ast;
 mod build;
 mod diag;
+mod mesh;
 mod parser;
 mod spline;
 
 pub use ast::{
     Arg, BinOp, Definition, Expr, Removal, Span, Spanned, Statement, Target, TargetLine,
 };
-pub use build::{build, Model, OPERATIONS};
+pub use build::{build, build_with, Model, OPERATIONS};
 pub use diag::{Diagnostic, Severity};
+pub use mesh::{LoadedMesh, MeshInfo, Meshes, Only, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
 pub use parser::{parse, Parsed};
 
 /// The language reference, short enough to hand to an agent.

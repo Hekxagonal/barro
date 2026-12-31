@@ -160,7 +160,7 @@ The line is given as for a `sweep`: `spline[...]`, or `from`, `dir` and `len`. `
 
 `turns`, `amplitude`, `flat`, `towards` and `phase` are those of a coiled `sweep` (the guide of "coils"), for the whole lock: with `flat` it waves as a ribbon in the plane of the wave and keeps its width round every bend; without, it winds as a ringlet, its strands along the line it goes around. With no `turns` the strands lie towards `towards`, or up, or front for a line that starts upright. `twist: 180` turns the ribbon over about its line from start to end.
 
-`on: head` lays it on a shape: wherever a strand would be in `head`, it goes out to its surface, so a few points near the head are enough and the lock wraps it; where the line is clear of the head it hangs as given. `lift` is how far the centre of a strand stays out, half its radius when left out (half sunk, so it joins the head); `lift: 0.03` clears it. A `sweep` takes `on` and `lift` too: a strap, a vein, a seam. The shape is as it is on that line of the script, joined and sculpted or not; give points near its surface, not deep in it, where the way out is not clear.
+`on: head` lays it on a shape: wherever a strand would be in `head`, it goes out to its surface, so a few points near the head are enough and the lock wraps it. On the head its width lies along the surface, across the line, whichever way the line turns: a lock that leaves a parting sideways and then falls stays flat all the way, and where it leaves the head it hangs with the lie it had there. `towards` then counts only for a lock that never comes near the head; `twist` still turns it. `lift` is how far the centre of a strand stays out, half its radius when left out (half sunk, so it joins the head); `lift: 0.03` clears it. A `sweep` takes `on` and `lift` too: a strap, a vein, a seam. The shape is as it is on that line of the script, joined and sculpted or not; give points near its surface, not deep in it, where the way out is not clear.
 
 ```
 head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
@@ -193,6 +193,43 @@ sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies
 `vary`, 0 to 1, makes each copy its own: where it is in the fan, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
 
 `on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line from the same crown, with a few copies in the gap the fan of the back leaves over the face. Hair that all leaves the crown needs no seam; a lock drawn down one side and mirrored meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
+
+## Meshes
+
+`mesh`: a model made elsewhere (a body, a scan, a part to fit), read from a file to build on, to measure against or to sculpt further; `offset` moves a surface out or in and `keep` cuts a shape by another, which together make a piece that fits it: a shirt, a helmet, a tooth.
+
+```
+body = mesh("body.stl", height: 1.7)                 # STL, OBJ or GLB; stands on the ground, 1.7 tall
+hat = sphere(at: body.top, r: 0.15)                  # its anchors work as on any part
+strap = sweep(spline[body.local(-1, 0.4, 0), body.local(0, 0.4, 1), body.local(1, 0.4, 0)], radius: 0.02, width[0.08, 0.08], on: body)
+chest = ellipsoid(at: body.local(0, 0.3, 0), size[0.5, 0.25, 0.5])
+shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.005), k: 0)
+```
+
+Left as it is, a mesh is a reference: it is drawn in grey, it is not the model and `export` leaves it out unless asked (`with_mesh: true`). It has no parts of its own: point at places of it with `body.local(u, v, w)`, `body.surface(u, v, w)` and `body.top`, and lay a `sweep` or a `lock` on it with `on: body`. `inspect` says how deep the model goes into it, or the smallest gap between them.
+
+Worked on, a mesh is clay. An operation on the mesh itself (`figure = inflate(body, at: body.local(0, 0.3, 1), r: 0.15, by: 0.05)`, a `blend` with it, `carve(body, ...)`, `keep(body, inside: ...)`, `mirror_x`, a deformation, a brush, `hollow`, `flat_base`) makes it a part of the model like any other: drawn once, in clay, measured and exported without asking. That is how a model made elsewhere is loaded, sculpted and exported again. What `offset` makes around it, what is cut by it and what is laid on it leave it a reference. What is exported is the mesh as it is kept here: nothing of it thinner than a cell, and none of the triangles, UVs, materials or rig of the file. To dress a figure that was sculpted, build on the sculpted part and join the two at the end: `blend(figure, shirt, k: 0)`; left out of every `blend`, the sculpted figure is in nothing that is shown or exported, and a warning says so.
+
+A mesh with a hole (a scan without a base, a body cut at the neck) still has an inside: each hole is closed with a smooth cap, and the inside ends there. A warning says when a mesh is not closed: look at it there.
+
+The file is named between quotes, by its whole path; a short name is looked for in the folder of the scene, which for the server is its output folder. It is a file of this machine whose name ends in `.stl`, `.obj` or `.glb`: a path of the network (`\\server\share`, `//server/share`), of a device or an address (`http://...`) is refused before it is looked for. A scene reads 4 at most. `height` is how tall it is made (left out, its longest side is 2). `up` is the direction of the file that is up: Z for an STL and Y for the others when left out, so say `up: front` or `up: (0, 0, 1)` when it comes in lying down. `turn` turns it about the way up, in degrees: `turn: 180` when it shows its back. Without `at` it stands on the ground (y = 0) in the middle; `at` is where its centre goes. What `eval` answers says its size here, how many units of the file one unit is and which way was taken as up: check them with a `view` before building on it.
+
+`mm` is how tall the thing the mesh shows really is, in millimetres: `mesh("body.glb", height: 1.7, mm: 1700)` is a person of 1.7 m, made 1.7 tall here. The scene then has a real size: `inspect` and `export` take their millimetres from it and need no height, so a shirt made on that body comes out the size of the body, whatever its own height, and a gap of 0.3 mm is 0.0003 units there. Two meshes that give `mm` have to agree on the size of a unit, and a height given to `inspect` or `export` as well has to be the one this makes: both are errors that say the numbers.
+
+A mesh is kept on a grid of `detail` cells along its longest side: 128 when left out, 32 to 256. Nothing thinner than a cell is kept, so fingers and thin edges of a whole body round off. Each mesh takes a few seconds the first time.
+
+`only` reads just the box around a shape of the scene, and spends the cells there: fingers come out apart where the whole body gave a mitten.
+
+```
+body = mesh("body.glb", height: 1.7)                           # the whole of it, to point at
+zone = sphere(at: body.local(0.95, 0.02, 0), r: 0.12)          # around the hand
+hand = mesh("body.glb", height: 1.7, only: zone, detail: 256)  # the same file, the hand alone, in fine cells
+glove = carve(keep(offset(hand, by: 0.004), inside: zone), offset(hand, by: 0.001), k: 0)
+```
+
+The piece is where it is in the whole mesh and at the same size: give it the same `height`, `mm`, `up`, `turn` and `at` as the whole, which still mean the whole mesh. Read the same way, the piece stands for the whole in and just around the shape of `only`: there the views show the fine surface and `inspect` measures against it. Inside the box everything is as on the whole mesh, only finer: distances, the inside, `offset`, `keep`, `carve`, `on:`, `inspect`. Past the box the piece is not the mesh: it goes on a little, an eighth of the box, and ends flat, so an arm is a stump with a lid. Build only inside the box, cutting with the same shape (`keep(..., inside: zone)`), keep `offset` under a tenth of the box, and take anchors from the whole mesh: `hand.top`, `hand.local` and `hand.surface` are those of the stump. A box with nothing of the surface in it is an error.
+
+`offset(shape, by: 0.04)` moves the surface out by that much; a negative number moves it in. It works on any shape, and what comes from a mesh becomes a part of the model, in clay. A mesh can be moved by about a tenth of its longest side at most. `keep(shape, inside: zone)` leaves only what of `shape` is inside `zone`. A piece that fits is the three together, as `shirt` above: the mesh moved out by the thickness of the piece plus the gap, kept where the piece is, and with the mesh moved out by the gap carved from it (`k: 0` keeps the cut clean). The gap is what the piece needs to go on: 0.2 to 0.4 mm for a printed part, so give it in units from the scale `inspect` reports.
 
 ## Anchors
 
