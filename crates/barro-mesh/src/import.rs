@@ -97,6 +97,9 @@ pub struct Imported {
     pub region: Option<[[f32; 3]; 2]>,
 }
 
+/// The kinds of file that are read, by the end of their name.
+pub const EXTENSIONS: [&str; 3] = ["stl", "obj", "glb"];
+
 /// Reads the triangles of a file by its extension: `stl`, `obj` or `glb`.
 pub fn read(bytes: &[u8], extension: &str) -> Result<Soup, String> {
     let (positions, indices) = match extension.to_ascii_lowercase().as_str() {

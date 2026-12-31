@@ -280,7 +280,7 @@ shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.00
 
 | Parameter | In | Means |
 | --- | --- | --- |
-| the file | `mesh` | Between quotes, first and without a name: an STL, an OBJ or a GLB of at most 200 MB and 5 million triangles. A whole path, or a path from the folder of the scene (for the MCP server, its output folder). A scene reads 4 meshes at most. |
+| the file | `mesh` | Between quotes, first and without a name: an STL, an OBJ or a GLB of at most 200 MB and 5 million triangles. A whole path, or a path from the folder of the scene (for the MCP server, its output folder). Only a file of this machine is read: a path of the network or of a device (`\\server\share\...`, `//server/share/...`, `\\?\...`, `\\.\...`), an address with a scheme (`http://...`, `file:///...`) and a name in a folder that is itself on the network are refused, and so is a name that does not end in `.stl`, `.obj` or `.glb`, all before the system is asked anything about the path. A drive letter that stands for a network share is not told apart from a disk. A scene reads 4 meshes at most. |
 | `height` | `mesh` | How tall the mesh is made, in the units of the scene. Left out, its longest side is 2. |
 | `up` | `mesh` | The direction of the file that is up. Left out, Z for an STL and Y for an OBJ or a GLB. |
 | `turn` | `mesh` | Degrees it is turned about the way up; 0 when left out. |

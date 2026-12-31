@@ -287,6 +287,64 @@ fn a_library_reads_a_file_once_and_says_when_it_changed() {
     let settled = library.load("ball.stl", placement).unwrap();
     assert!(settled.notes.is_empty(), "{:?}", settled.notes);
 
+    // Only a file of this machine, of a kind that is read: said before
+    // the path is looked for, so nothing is asked of another machine.
+    for name in [
+        "\\\\server\\share\\body.stl",
+        "//server/share/body.stl",
+        "\\/server/share/body.stl",
+        "\\\\?\\C:\\models\\body.stl",
+        "\\\\?\\UNC\\server\\share\\body.stl",
+        "\\\\.\\C:\\models\\body.stl",
+    ] {
+        let refused = library.load(name, placement).unwrap_err();
+        assert!(
+            refused.contains("a path of the network or of a device")
+                && refused.contains("`mesh(\"C:/models/body.glb\")`"),
+            "{name}: {refused}"
+        );
+    }
+    for (name, scheme) in [
+        ("http://example.com/body.stl", "http"),
+        ("https://example.com/body.glb", "https"),
+        ("file:///C:/models/body.stl", "file"),
+        ("smb://server/share/body.obj", "smb"),
+    ] {
+        let refused = library.load(name, placement).unwrap_err();
+        assert!(
+            refused.contains(&format!("is an address (`{scheme}:`)")),
+            "{name}: {refused}"
+        );
+    }
+    // A name in a folder of the network is as far away as the folder.
+    for base in ["//server/share/scenes", "\\\\server\\share"] {
+        let refused = Library::new(base).load("ball.stl", placement).unwrap_err();
+        assert!(
+            refused.contains("would be read from") && refused.contains("on the network"),
+            "{base}: {refused}"
+        );
+    }
+    for (name, said) in [
+        ("body.fbx", "is a `.fbx`, which is not read"),
+        ("body", "does not say what kind of file it is"),
+        ("ball.stl.exe", "is a `.exe`, which is not read"),
+        ("body.gltf", "save it as one `.glb`"),
+    ] {
+        let refused = library.load(name, placement).unwrap_err();
+        assert!(
+            refused.contains(said) && refused.contains("STL, OBJ and GLB are read"),
+            "{name}: {refused}"
+        );
+    }
+    // A drive and capital letters are neither.
+    let whole = dir.join("Other.STL");
+    std::fs::write(&whole, std::fs::read(dir.join("ball.stl")).unwrap()).unwrap();
+    assert!(library.load(whole.to_str().unwrap(), placement).is_ok());
+    assert!(library
+        .load("missing.stl", placement)
+        .unwrap_err()
+        .contains("there is no file `missing.stl`"));
+
     // Eight fields are kept, and the one asked for longest ago goes first:
     // not the one read first.
     let library = Library::new(&dir);

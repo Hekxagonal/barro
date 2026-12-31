@@ -815,6 +815,24 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
     let (error, text, _) = client.call("eval", json!({"script": sized, "replace": true}));
     assert!(!error, "{text}");
 
+    // A mesh is a file of this machine, of a kind that is read: the answer
+    // says where the name is and what to give instead.
+    for (name, said) in [
+        (
+            "//server/share/body.stl",
+            "a path of the network or of a device",
+        ),
+        ("https://example.com/body.glb", "is an address (`https:`)"),
+        ("body.fbx", "STL, OBJ and GLB are read"),
+    ] {
+        let script = format!("far = mesh(\"{name}\")");
+        let (error, text, _) = client.call("eval", json!({"script": script}));
+        assert!(
+            error && text.contains(said) && text.contains("line 1") && text.contains("`far`"),
+            "{name}: {text}"
+        );
+    }
+
     // Without a mesh that says it, the height is still needed.
     let (error, text, _) = client.call(
         "eval",

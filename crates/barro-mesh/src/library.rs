@@ -10,7 +10,7 @@ use std::time::SystemTime;
 
 use barro_sdf::Field;
 
-use crate::import::{read, to_field, Placement, MOST_BYTES};
+use crate::import::{read, to_field, Placement, EXTENSIONS, MOST_BYTES};
 
 /// Fields kept at once: the one asked for longest ago goes when another
 /// comes.
@@ -72,6 +72,9 @@ impl Library {
     /// The field of `file`, put as `placement` says. An error says what to
     /// fix.
     pub fn load(&self, file: &str, placement: Placement) -> Result<Loaded, String> {
+        // Before anything asks the system about the path: even asking
+        // whether a file is there makes it go to the network for one.
+        let extension = allowed(file, &self.base)?;
         let inside = self.base.join(file);
         let path =
             if Path::new(file).is_relative() && !inside.is_file() && Path::new(file).is_file() {
@@ -79,11 +82,6 @@ impl Library {
             } else {
                 inside
             };
-        let extension = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         let about = std::fs::metadata(&path).map_err(|_| {
             format!(
                 "there is no file `{file}` in `{}`: give its whole path, or its path from that folder",
@@ -198,6 +196,85 @@ impl Library {
     pub fn kept(&self) -> Vec<PathBuf> {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         kept.iter().map(|k| k.path.clone()).collect()
+    }
+}
+
+/// Whether `file`, looked for in `base`, may be read: a file of this
+/// machine, of a kind that is read. Gives its extension, in small letters.
+/// Nothing here asks the system about the path.
+fn allowed(file: &str, base: &Path) -> Result<String, String> {
+    const EXAMPLE: &str = "copy the file to this machine and give that path, such as `mesh(\"C:/models/body.glb\")`, or a name in the folder of the scene";
+    let scheme = file
+        .split_once(':')
+        .map(|(scheme, _)| scheme)
+        .filter(|scheme| {
+            // One letter is a drive of Windows.
+            scheme.len() > 1
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        });
+    if let Some(scheme) = scheme {
+        return Err(format!(
+            "`{file}` is an address (`{scheme}:`), and a mesh is only read from a file of this machine: {EXAMPLE}"
+        ));
+    }
+    if remote(file) {
+        return Err(format!(
+            "`{file}` is a path of the network or of a device, and a mesh is only read from a file of this machine: {EXAMPLE}"
+        ));
+    }
+    let extension = Path::new(file)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !EXTENSIONS.contains(&extension.as_str()) {
+        let kinds = "STL, OBJ and GLB are read, told by the end of the name";
+        return Err(match extension.as_str() {
+            "" => format!(
+                "`{file}` does not say what kind of file it is: {kinds}, as in `mesh(\"body.glb\")`"
+            ),
+            "gltf" => format!(
+                "`{file}` is a `.gltf`, which keeps its triangles in other files: save it as one `.glb`; {kinds}"
+            ),
+            other => format!(
+                "`{file}` is a `.{other}`, which is not read: {kinds}; export it as one of those, as in `mesh(\"body.glb\")`"
+            ),
+        });
+    }
+    // A name in the folder of the scene is as far away as that folder is,
+    // and so is one from the folder the program runs in.
+    let from_here = Path::new(file).is_relative();
+    for folder in [Some(base), from_here.then_some(Path::new("."))] {
+        let Some(folder) = folder else { continue };
+        let whole = std::path::absolute(folder.join(file))
+            .map_err(|e| format!("`{file}` cannot be read: {e}"))?;
+        if remote(&folder.to_string_lossy()) || remote_root(&whole) {
+            return Err(format!(
+                "`{file}` would be read from `{}`, which is on the network or a device, and a mesh is only read from a file of this machine: {EXAMPLE}",
+                whole.parent().unwrap_or(&whole).display()
+            ));
+        }
+    }
+    Ok(extension)
+}
+
+/// Whether a path, as it is written, starts on another machine or on a
+/// device: `\\server\share`, `//server/share`, `\\?\` and `\\.\`.
+fn remote(path: &str) -> bool {
+    let mut first = path.chars().take(2);
+    let slash = |c: Option<char>| matches!(c, Some('/' | '\\'));
+    slash(first.next()) && slash(first.next())
+}
+
+/// The same of a whole path, by what the system takes its root to be.
+fn remote_root(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => !matches!(prefix.kind(), Prefix::Disk(_)),
+        _ => false,
     }
 }
 
