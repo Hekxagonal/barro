@@ -14,7 +14,7 @@ use barro_sdf::{
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
 use crate::diag::Diagnostic;
-use crate::mesh::{MeshInfo, Meshes, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
+use crate::mesh::{MeshInfo, Meshes, Only, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
 use crate::spline;
 
 /// A scene, resolved.
@@ -40,6 +40,15 @@ pub struct Model {
     /// size: the size of the model then follows from it.
     pub mm_per_unit: Option<f32>,
     pub warnings: Vec<Diagnostic>,
+}
+
+/// How a mesh was asked for.
+struct Asked {
+    /// What two readings of one mesh in one place have in common: the file,
+    /// its `height`, `up`, `turn` and `at`.
+    same: (String, Option<f32>, Option<Vec3>, f32, Option<Vec3>),
+    /// The shape it was read around, when only a piece was: its `only`.
+    zone: Option<Node>,
 }
 
 const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock", "mesh"];
@@ -231,6 +240,7 @@ pub fn build_with(
     let mut builder = Builder {
         meshes,
         loaded: Vec::new(),
+        asked: Vec::new(),
         definitions,
         index: definitions
             .iter()
@@ -304,7 +314,25 @@ pub fn build_with(
         if clay.iter().any(|(f, a)| Arc::ptr_eq(f, field) && a == at) {
             continue;
         }
-        let shown = Node::grid(field.clone(), *at, REFERENCE);
+        let mut shown = Node::grid(field.clone(), *at, REFERENCE);
+        // A piece of this mesh read apart, in finer cells, stands for it
+        // there: the whole gives way in and just around the shape the piece
+        // was read around, or its coarse surface would hide the fine one
+        // and be measured in its place.
+        let name = &definition.name.node;
+        let own = builder.loaded.iter().position(|m| m.part == *name);
+        if let Some(whole) = own.map(|i| &builder.asked[i]).filter(|a| a.zone.is_none()) {
+            for piece in &builder.asked {
+                if let (Some(zone), true) = (&piece.zone, piece.same == whole.same) {
+                    // A little past the shape, where the grid of the piece
+                    // still has room: what is cut by the shape ends on it,
+                    // and is measured against the piece there too.
+                    let room = 0.1 * zone.bounds().size().max_element();
+                    let wider = Node::offset(zone.clone(), room, None);
+                    shown = Node::carve(shown, wider, 0.0);
+                }
+            }
+        }
         references.push(definition.name.node.clone());
         reference = Some(match reference {
             Some(r) => Node::blend(r, shown, 0.0),
@@ -385,6 +413,8 @@ struct Builder<'a> {
     meshes: Option<&'a dyn Meshes>,
     /// The meshes read so far.
     loaded: Vec<MeshInfo>,
+    /// How each of them was asked for, in the same order.
+    asked: Vec<Asked>,
     definitions: &'a [Definition],
     index: HashMap<&'a str, usize>,
     state: Vec<State>,
@@ -1129,7 +1159,7 @@ impl<'a> Builder<'a> {
                 let reach = fields
                     .fields()
                     .iter()
-                    .map(|field| 0.8 * field.margin())
+                    .map(|field| 0.8 * field.reach())
                     .fold(f32::INFINITY, f32::min);
                 if by.abs() > reach {
                     self.error(
@@ -1268,13 +1298,17 @@ impl<'a> Builder<'a> {
     fn mesh(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         const EXAMPLE: &str = "mesh(\"body.stl\", height: 1.7)";
         let (height, up, turn) = (args.take("height"), args.take("up"), args.take("turn"));
-        let (detail, mm) = (args.take("detail"), args.take("mm"));
+        let (detail, mm, only) = (args.take("detail"), args.take("mm"), args.take("only"));
         // Without `at` it stands on the ground: see below.
         let at = match args.take("at") {
             Some(value) => self.point(value, def).map(Some),
             None => Some(None),
         };
-        self.finish(args, &["height", "up", "turn", "at", "detail", "mm"], def);
+        self.finish(
+            args,
+            &["height", "up", "turn", "at", "detail", "mm", "only"],
+            def,
+        );
         let file = match args.positional.as_slice() {
             [Spanned {
                 node: Expr::Text(file),
@@ -1337,12 +1371,35 @@ impl<'a> Builder<'a> {
                 .map(|mm| Some((mm, &value.span))),
             None => Some(None),
         };
-        let ((file, span), at, height, up, mm) = (file?, at?, height?, up?, mm?);
+        // Only the box around a shape of the scene: the cells go there.
+        let only = match only {
+            Some(value) => self.shape(value, def).and_then(|zone| {
+                let bounds = zone.node.bounds();
+                let size = bounds.size();
+                if size.is_finite() && size.min_element() > 0.0 {
+                    return Some(Some((bounds.min, bounds.max, zone.node)));
+                }
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error("the shape of `only` has no size, so no box of the mesh is read")
+                        .help("give a shape around the piece to read, such as `zone = sphere(at: body.local(0.9, 0, 0), r: 0.15)` and `only: zone`"),
+                );
+                None
+            }),
+            None => Some(None),
+        };
+        let ((file, span), at, height, up, mm, only) = (file?, at?, height?, up?, mm?, only?);
         let placing = Placing {
             height,
             up,
             turn: turn?,
             detail: detail?,
+            only: only.as_ref().map(|(low, high, _)| Only {
+                low: *low,
+                high: *high,
+                at,
+            }),
         };
         let Some(meshes) = self.meshes else {
             self.error(
@@ -1401,6 +1458,10 @@ impl<'a> Builder<'a> {
             part: name,
             mm_per_unit,
             ..loaded.info
+        });
+        self.asked.push(Asked {
+            same: (file.to_string(), height, up, placing.turn, at),
+            zone: only.map(|(_, _, zone)| zone),
         });
         // A figure made elsewhere stands on the ground, in the middle,
         // like the ones made here; `at` puts its centre somewhere else.

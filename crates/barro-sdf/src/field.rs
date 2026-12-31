@@ -29,6 +29,9 @@ pub struct Field {
     range: (f32, f32),
     /// Tells two fields apart without comparing their samples.
     id: u64,
+    /// How far from the surface the samples are a true distance, when
+    /// whoever sampled it says so: see [`Field::cut`].
+    reach: Option<f32>,
 }
 
 impl std::fmt::Debug for Field {
@@ -51,8 +54,9 @@ impl PartialEq for Field {
 impl Field {
     /// A field from its samples: `dims[0] * dims[1] * dims[2]` distances,
     /// the one of `(x, y, z)` at `x + dims[0] * (y + dims[1] * z)`, taken
-    /// `cell` apart from `origin` on. The surface must be inside the grid,
-    /// away from its faces. Panics when the samples are not as many as
+    /// `cell` apart from `origin` on. The surface is inside the grid, away
+    /// from its faces; where it is not, it ends flat on the face it crosses:
+    /// see [`Field::cut`]. Panics when the samples are not as many as
     /// `dims` says, or when a side has fewer than two.
     pub fn new(origin: Vec3, cell: f32, dims: [u32; 3], values: Vec<f32>) -> Field {
         let [nx, ny, nz] = dims.map(|n| n as usize);
@@ -131,7 +135,23 @@ impl Field {
             extremes,
             id,
             values,
+            reach: None,
         }
+    }
+
+    /// A field of a piece of a surface that goes on beyond the grid: the
+    /// samples are distances to all of it, true up to `reach` from it, and
+    /// the faces it crosses have no room around them. Outside the grid the
+    /// piece ends flat on those faces, which is not where the surface is.
+    pub fn cut(mut self, reach: f32) -> Field {
+        self.reach = Some(reach.max(0.0));
+        self
+    }
+
+    /// How far from the surface a value read inside the grid is a true
+    /// distance.
+    pub fn reach(&self) -> f32 {
+        self.reach.unwrap_or(self.margin)
     }
 
     /// Samples along each side.

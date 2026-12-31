@@ -11,7 +11,7 @@ use std::time::Instant;
 use barro_lang::Model;
 pub use barro_lang::Target;
 use barro_lang::{build_with, parse, Definition, Diagnostic, Statement};
-pub use barro_lang::{LoadedMesh, MeshInfo, Meshes, Placing};
+pub use barro_lang::{LoadedMesh, MeshInfo, Meshes, Only, Placing};
 use barro_sdf::{Aabb, Field, Node, Program};
 use tokio::sync::broadcast;
 

@@ -341,11 +341,15 @@ fn fit(
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .unwrap_or((f32::INFINITY, Vec3A::ZERO));
+    // As fine as the grid that says where the surface is there: a piece
+    // of a mesh read in finer cells is measured in them.
+    let read = reference.eval(at);
     let precision = reference
-        .fields()
-        .iter()
-        .map(|field| field.slack())
-        .fold(0.0, f32::max);
+        .grids()
+        .into_iter()
+        .map(|(field, put)| ((field.eval(at - put) - read).abs(), field.slack()))
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map_or(0.0, |(_, slack)| slack);
     let (intrusion, clearance) = ((-value).max(0.0), value.max(0.0));
     Fit {
         against: against.names.to_vec(),

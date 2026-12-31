@@ -40,8 +40,21 @@ pub struct Placement {
     pub up: Vec3,
     /// Turned by this much about the way up, in radians.
     pub turn: f32,
-    /// Cells along its longest side.
+    /// Cells along its longest side, or along the longest side of the box
+    /// of `only`.
     pub detail: u32,
+    /// Only this box of it is kept, when given.
+    pub only: Option<Region>,
+}
+
+/// A box of the scene: the piece of a mesh that is read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Region {
+    pub low: Vec3,
+    pub high: Vec3,
+    /// Where the middle of the whole mesh is in the scene; `None` when it
+    /// stands on the ground, over the origin.
+    pub at: Option<Vec3>,
 }
 
 impl Default for Placement {
@@ -51,6 +64,7 @@ impl Default for Placement {
             up: Vec3::Y,
             turn: 0.0,
             detail: 128,
+            only: None,
         }
     }
 }
@@ -76,8 +90,11 @@ pub struct Imported {
     pub open_edges: usize,
     /// Units of the file for each unit of the scene.
     pub unit: f32,
-    /// Width, height and depth in the scene.
+    /// Width, height and depth in the scene, of the whole mesh.
     pub size: [f32; 3],
+    /// The box that was kept, from its lowest to its highest corner in the
+    /// scene, when only a piece was asked for.
+    pub region: Option<[[f32; 3]; 2]>,
 }
 
 /// Reads the triangles of a file by its extension: `stl`, `obj` or `glb`.
@@ -780,6 +797,7 @@ pub fn to_field(soup: &Soup, placement: Placement) -> Result<Imported, String> {
     let middle = (low + high) * 0.5;
     points.iter_mut().for_each(|p| *p = (*p - middle) * scale);
     let size = size * scale;
+    let whole = size;
     let half = size * 0.5;
 
     let tris: Vec<[Vec3A; 3]> = soup
@@ -800,6 +818,37 @@ pub fn to_field(soup: &Soup, placement: Placement) -> Result<Imported, String> {
     let triangles = tris.len();
     let tree = Tree::new(tris);
 
+    // Only a box of it, when asked: the cells are spent there. The
+    // distances and the side are still those of the whole mesh.
+    let (low, size, region) = match placement.only {
+        Some(only) => {
+            let at = Vec3A::from(only.at.unwrap_or(Vec3::new(0.0, half.y, 0.0)));
+            let (asked_low, asked_high) = (Vec3A::from(only.low), Vec3A::from(only.high));
+            let low = (asked_low - at).max(-half);
+            let high = (asked_high - at).min(half);
+            let show = |p: Vec3A| format!("({:.3}, {:.3}, {:.3})", p.x, p.y, p.z);
+            if !(asked_low.is_finite() && asked_high.is_finite())
+                || (asked_high - asked_low).min_element() <= 0.0
+            {
+                return Err(
+                    "the box of `only` has no size: give it a shape with a width, a height and a depth, such as `sphere(at: body.local(0.9, 0, 0), r: 0.15)`"
+                        .to_string(),
+                );
+            }
+            if (high - low).min_element() <= 0.0 {
+                return Err(format!(
+                    "the box of `only` misses the mesh: it goes from {} to {} and the mesh from {} to {}; put the shape of `only` on the piece to read",
+                    show(asked_low),
+                    show(asked_high),
+                    show(at - half),
+                    show(at + half)
+                ));
+            }
+            (low, high - low, Some([low + at, high + at]))
+        }
+        None => (-half, size, None),
+    };
+
     // Room around the mesh, so that what is built a little off its surface
     // still reads a true distance.
     let longest = size.max_element();
@@ -814,7 +863,7 @@ pub fn to_field(soup: &Soup, placement: Placement) -> Result<Imported, String> {
         }
         detail = (detail * 7 / 8).max(DETAIL.0);
     };
-    let origin = -half - Vec3A::splat(pad as f32 * cell);
+    let origin = low - Vec3A::splat(pad as f32 * cell);
     // The grid is centred on the mesh: what `ceil` added goes on both sides.
     let origin = origin - ((dims - 1 - 2 * pad).as_vec3a() * cell - size) * 0.5;
     let (nx, ny, nz) = (dims.x as usize, dims.y as usize, dims.z as usize);
@@ -840,11 +889,34 @@ pub fn to_field(soup: &Soup, placement: Placement) -> Result<Imported, String> {
             }
         });
     close(&tree, &mut values, [nx, ny, nz], cell, &point);
+    if let Some([from, to]) = region {
+        // A box in the air, or deep inside the mesh, has no surface in it.
+        let within = |i: usize| {
+            let p = point(i);
+            p.cmpge(low).all() && p.cmple(low + size).all()
+        };
+        let touched = (0..values.len())
+            .into_par_iter()
+            .any(|i| values[i].abs() <= cell && within(i));
+        if !touched {
+            return Err(format!(
+                "the box of `only`, from ({:.3}, {:.3}, {:.3}) to ({:.3}, {:.3}, {:.3}), has no surface of the mesh in it: put the shape of `only` on the piece to read",
+                from.x, from.y, from.z, to.x, to.y, to.z
+            ));
+        }
+    }
+    let field = Field::new(origin.into(), cell, dims.to_array(), values);
     Ok(Imported {
-        field: Field::new(origin.into(), cell, dims.to_array(), values),
+        // Its faces cut the mesh: the room around it is no measure of how
+        // far the distances are true.
+        field: match region {
+            Some(_) => field.cut(band - 0.71 * cell),
+            None => field,
+        },
         triangles,
         open_edges,
         unit: 1.0 / scale,
-        size: size.to_array(),
+        size: whole.to_array(),
+        region: region.map(|corners| corners.map(|p| p.to_array())),
     })
 }

@@ -25,8 +25,21 @@ pub struct Placing {
     pub up: Option<Vec3>,
     /// Turned by this much about the way up, in degrees.
     pub turn: f32,
-    /// Cells along its longest side.
+    /// Cells along its longest side, or along the longest side of the box
+    /// of `only`.
     pub detail: u32,
+    /// Only this box of it is read, when given.
+    pub only: Option<Only>,
+}
+
+/// The box of a mesh that is read, in the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Only {
+    pub low: Vec3,
+    pub high: Vec3,
+    /// Where the mesh is put, its `at`; `None` when it stands on the
+    /// ground, over the origin.
+    pub at: Option<Vec3>,
 }
 
 /// What is worth telling about a mesh that was read.
@@ -46,8 +59,11 @@ pub struct MeshInfo {
     pub up: Vec3,
     /// Nothing thinner than this is kept, in units of the scene.
     pub cell: f32,
-    /// Width, height and depth in the scene.
+    /// Width, height and depth in the scene, of the whole mesh.
     pub size: [f32; 3],
+    /// The box that was read, from its lowest to its highest corner in the
+    /// scene, when only a piece was asked for: its `only`.
+    pub region: Option<[[f32; 3]; 2]>,
     /// Millimetres for each unit of the scene, when the mesh says how tall
     /// the thing it shows really is: its `mm`.
     pub mm_per_unit: Option<f32>,
@@ -63,6 +79,20 @@ impl MeshInfo {
             }
         }
         format!("({x:.2}, {y:.2}, {z:.2})")
+    }
+
+    /// What to tell of the box that was read, when only a piece was: it
+    /// follows what is said of the whole mesh.
+    pub fn region_note(&self) -> String {
+        let Some([low, high]) = self.region else {
+            return String::new();
+        };
+        let show = |p: [f32; 3]| format!("({:.3}, {:.3}, {:.3})", p[0], p[1], p[2]);
+        format!(
+            "; only the box from {} to {} of it is read (`only`), and past that box it ends flat, which is not where the file ends",
+            show(low),
+            show(high)
+        )
     }
 }
 
@@ -103,11 +133,19 @@ impl LoadedMesh {
                 up,
                 cell: field.cell(),
                 size,
+                region: None,
                 mm_per_unit: None,
             },
             field,
             notes,
         }
+    }
+
+    /// The same, of a mesh of which only the box from `low` to `high` was
+    /// read.
+    pub fn of_region(mut self, region: Option<[[f32; 3]; 2]>) -> Self {
+        self.info.region = region;
+        self
     }
 }
 

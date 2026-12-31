@@ -785,6 +785,36 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
             "{text}"
         );
     }
+    // A piece of it read apart is in finer cells, in the same place and at
+    // the same size, and what is made on it is measured in those cells.
+    let (error, text, _) = client.call("inspect", json!({}));
+    assert!(!error, "{text}");
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    let coarse = report["fit"]["precision_mm"].as_f64().unwrap();
+    let piece = "zone = sphere(at: body.local(0, 1, 0), r: 0.2)\nhead = mesh(\"body.stl\", height: 1.7, mm: 1700, only: zone)\ncap = carve(keep(offset(head, by: 0.03), inside: zone), offset(head, by: 0.005), k: 0)";
+    let (error, text, _) = client.call(
+        "eval",
+        json!({"script": format!("{sized}\n{piece}"), "replace": true}),
+    );
+    assert!(
+        !error && text.contains("mesh `head`:") && text.contains("only the box from ("),
+        "{text}"
+    );
+    let (error, text, _) = client.call("inspect", json!({}));
+    assert!(!error, "{text}");
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    let fine = report["fit"]["precision_mm"].as_f64().unwrap();
+    assert!(fine < 0.4 * coarse, "{fine} of {coarse}: {text}");
+    let gap = report["fit"]["clearance_mm"].as_f64().unwrap();
+    assert!((gap - 5.0).abs() < fine.max(1.0), "{gap}: {text}");
+    let (error, text, _) = client.call(
+        "eval",
+        json!({"script": "zone = sphere(at: (5, 5, 5), r: 0.2)"}),
+    );
+    assert!(error && text.contains("misses the mesh"), "{text}");
+    let (error, text, _) = client.call("eval", json!({"script": sized, "replace": true}));
+    assert!(!error, "{text}");
+
     // Without a mesh that says it, the height is still needed.
     let (error, text, _) = client.call(
         "eval",

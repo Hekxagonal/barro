@@ -38,8 +38,10 @@ pub struct Loaded {
     pub open_edges: usize,
     /// Units of the file for each unit of the scene.
     pub unit: f32,
-    /// Width, height and depth in the scene.
+    /// Width, height and depth in the scene, of the whole mesh.
     pub size: [f32; 3],
+    /// The box that was kept, when only a piece was asked for.
+    pub region: Option<[[f32; 3]; 2]>,
     /// What whoever wrote the scene should know.
     pub notes: Vec<String>,
 }
@@ -135,7 +137,11 @@ impl Library {
                 imported.open_edges
             ));
         }
-        let longest = imported.size.iter().copied().fold(0.0, f32::max);
+        let kept_size = match imported.region {
+            Some([low, high]) => [0, 1, 2].map(|i| high[i] - low[i]),
+            None => imported.size,
+        };
+        let longest = kept_size.iter().copied().fold(0.0, f32::max);
         if cell > longest / placement.detail as f32 * 1.01 {
             notes.push(format!(
                 "`{file}` is kept in cells of {cell:.4}, larger than `detail: {}` asks, as a field has a most of samples",
@@ -150,6 +156,7 @@ impl Library {
             open_edges: imported.open_edges,
             unit: imported.unit,
             size: imported.size,
+            region: imported.region,
             field: Arc::new(imported.field),
             notes,
         };

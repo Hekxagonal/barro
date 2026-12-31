@@ -18,7 +18,7 @@ use barro_core::{Changes, Engine, LoadedMesh, Meshes, Placing, Revision};
 use barro_inspect::{inspect_against, Against, PartBox, Report};
 use barro_lang::Diagnostic;
 use barro_mesh::export::{export, ExportOptions, Format};
-use barro_mesh::import::{usual_up, Placement};
+use barro_mesh::import::{usual_up, Placement, Region};
 use barro_mesh::library::Library;
 use barro_render::outline::{self, Mask, OutlineError};
 use barro_render::{
@@ -444,8 +444,8 @@ fn describe_revision(revision: &Revision) -> String {
     for mesh in &revision.meshes {
         let [w, h, d] = mesh.size;
         out += &format!(
-            "\nmesh `{}`: {} ({} triangles, {} bytes, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up (`up`); nothing thinner than {:.3} is kept (`detail`). ",
-            mesh.part, mesh.file, mesh.triangles, mesh.bytes, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell
+            "\nmesh `{}`: {} ({} triangles, {} bytes, hash {}), here {w:.2} wide, {h:.2} tall, {d:.2} deep; 1 unit here is {:.4} of the file, whose {} is up (`up`); nothing thinner than {:.4} is kept (`detail`){}. ",
+            mesh.part, mesh.file, mesh.triangles, mesh.bytes, mesh.hash, mesh.unit, mesh.up_name(), mesh.cell, mesh.region_note()
         );
         out += &if revision.references.contains(&mesh.part) {
             format!(
@@ -1704,6 +1704,11 @@ impl Meshes for Files {
                 .unwrap_or_else(|| usual_up(kind.unwrap_or_default())),
             turn: placing.turn.to_radians(),
             detail: placing.detail,
+            only: placing.only.map(|only| Region {
+                low: only.low,
+                high: only.high,
+                at: only.at,
+            }),
         };
         let read = self.0.load(file, placement)?;
         Ok(LoadedMesh::new(
@@ -1716,7 +1721,8 @@ impl Meshes for Files {
             placement.up,
             read.size,
             read.notes,
-        ))
+        )
+        .of_region(read.region))
     }
 }
 

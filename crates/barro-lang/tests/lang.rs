@@ -2355,3 +2355,100 @@ fn a_mesh_worked_on_and_only_built_on_is_said_to_be_unseen() {
     .is_empty());
     assert!(said(base).is_empty());
 }
+
+/// Reads balls and keeps how each was asked for.
+struct Asked(std::sync::Mutex<Vec<barro_lang::Placing>>);
+
+impl barro_lang::Meshes for Asked {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_lang::Placing,
+    ) -> Result<barro_lang::LoadedMesh, String> {
+        self.0.lock().unwrap().push(*placing);
+        let read = Balls.load(file, placing)?;
+        let region = placing
+            .only
+            .map(|only| [only.low.to_array(), only.high.to_array()]);
+        Ok(read.of_region(region))
+    }
+}
+
+#[test]
+fn only_reads_the_box_around_a_shape_of_the_scene() {
+    let build = |source: &str| {
+        let asked = Asked(std::sync::Mutex::new(Vec::new()));
+        let parsed = parse(source);
+        assert!(parsed.errors.is_empty(), "{:#?}", parsed.errors);
+        let built = barro_lang::build_with(&parsed.definitions(), Some(&asked));
+        (built, asked.0.into_inner().unwrap())
+    };
+    let (model, asked) = build(
+        "
+body = mesh(\"ball.stl\", height: 2)
+zone = sphere(at: body.local(1, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, only: zone, detail: 256)
+glove = carve(keep(offset(hand, by: 0.02), inside: zone), offset(hand, by: 0.005), k: 0)
+",
+    );
+    let model = model.unwrap();
+    assert_eq!(model.roots, ["glove"]);
+    // The whole mesh is asked for whole, and the piece by the box of the
+    // shape, with the mesh standing on the ground as it does without `at`.
+    assert_eq!(asked[0].only, None);
+    let only = asked[1].only.unwrap();
+    assert_eq!(asked[1].detail, 256);
+    assert_eq!(only.at, None);
+    assert!((only.low - barro_sdf::Vec3::new(0.75, 0.75, -0.25)).length() < 1e-5);
+    assert!((only.high - barro_sdf::Vec3::new(1.25, 1.25, 0.25)).length() < 1e-5);
+    // Both are told of, the piece with its box and the size of the whole.
+    assert_eq!(model.meshes[0].region, None);
+    assert_eq!(model.meshes[1].size, model.meshes[0].size);
+    assert!(model.meshes[1]
+        .region_note()
+        .contains("(0.750, 0.750, -0.250)"));
+    assert!(model.meshes[0].region_note().is_empty());
+    // Where the piece was read, it stands for the whole mesh: in what is
+    // shown and measured the whole gives way inside the shape of `only`.
+    let gives_way = |model: &Model| {
+        let Some(barro_sdf::Node::Blend { a, b, .. }) = &model.reference else {
+            panic!("two references");
+        };
+        [a, b]
+            .iter()
+            .any(|side| matches!(&***side, barro_sdf::Node::Carve { k, .. } if *k == 0.0))
+    };
+    assert!(gives_way(&model));
+    // Another mesh, or the same one put another way, is left whole.
+    let (other, _) = build(
+        "
+body = mesh(\"ball.stl\", height: 2)
+zone = sphere(at: body.local(1, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, turn: 90, only: zone)
+",
+    );
+    assert!(!gives_way(&other.unwrap()));
+
+    // Put somewhere, the reader is told where.
+    let (_, asked) = build(
+        "
+zone = sphere(at: (3, 0, 0), r: 0.25)
+hand = mesh(\"ball.stl\", height: 2, at: (2, 0, 0), only: zone)
+",
+    );
+    assert_eq!(
+        asked[0].only.unwrap().at,
+        Some(barro_sdf::Vec3::new(2.0, 0.0, 0.0))
+    );
+
+    // What is not a shape, and what the reader refuses, say where.
+    let (wrong, asked) = build("hand = mesh(\"ball.stl\", only: 3)");
+    let errors = wrong.unwrap_err();
+    assert!(asked.is_empty());
+    assert!(
+        errors[0].message.contains("expected a shape"),
+        "{}",
+        errors[0].message
+    );
+    assert_eq!(errors[0].part.as_deref(), Some("hand"));
+}

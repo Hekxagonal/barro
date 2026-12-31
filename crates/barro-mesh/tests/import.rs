@@ -540,3 +540,112 @@ fn a_hole_is_closed_with_a_true_distance() {
         assert!(steps > 3000, "{steps}");
     }
 }
+
+#[test]
+fn a_box_of_a_mesh_is_read_in_finer_cells_where_the_whole_is() {
+    use barro_mesh::import::Region;
+    use barro_mesh::library::Library;
+
+    let (_, mesh) = ball(0.8);
+    let (bytes, _) = encode_scaled(&mesh, Format::Stl, 25.0).unwrap();
+    let soup = read(&bytes, "stl").unwrap();
+    // A ball of radius 1 on the ground: its middle is at (0, 1, 0).
+    let whole = Placement {
+        height: Some(2.0),
+        up: Vec3::Z,
+        ..Placement::default()
+    };
+    let only = |low: Vec3, high: Vec3, at: Option<Vec3>| Placement {
+        only: Some(Region { low, high, at }),
+        ..whole
+    };
+    let all = to_field(&soup, whole).unwrap();
+    let top = only(Vec3::new(-0.5, 1.5, -0.5), Vec3::new(0.5, 2.3, 0.5), None);
+    let piece = to_field(&soup, top).unwrap();
+
+    // The size is the one of the whole mesh, and the box is cut to it.
+    assert_eq!(piece.size, all.size);
+    let [low, high] = piece.region.unwrap();
+    assert_eq!(low, [-0.5, 1.5, -0.5]);
+    assert!((high[1] - 2.0).abs() < 1e-4 && high[0] == 0.5, "{high:?}");
+    assert_eq!(all.region, None);
+    // The cells are spent on the box: its longest side is 1 of the 2.
+    let (cell, coarse) = (piece.field.cell(), all.field.cell());
+    assert!((cell - 1.0 / 128.0).abs() < 1e-3 * cell, "{cell}");
+    assert!((coarse / cell - 2.0).abs() < 1e-3);
+    assert!((piece.field.reach() - 0.125).abs() < 2.0 * cell);
+    assert!(piece.field.margin() < cell, "its faces cut the mesh");
+
+    // In the box it is the whole mesh, in the same place, only finer.
+    let middle = Vec3A::new(0.0, 0.75, 0.0);
+    let mut worst = 0.0f32;
+    for p in scattered(20_000, Vec3::new(0.5, 0.25, 0.5)) {
+        let p = p + middle;
+        let exact = p.length() - 1.0;
+        if exact.abs() < 0.1 {
+            worst = worst.max((piece.field.eval(p) - exact).abs());
+        }
+        assert_eq!(piece.field.eval(p) < 0.0, exact < 0.0, "at {p}");
+    }
+    // As near as the facets of the file let it be.
+    assert!(worst < 0.1 * cell, "{worst}");
+    // Past the box the ball goes on for an eighth of it, inside as it is,
+    // and then ends flat: the middle of the ball is outside the piece.
+    assert!(piece.field.eval(Vec3A::new(0.0, 0.45, 0.0)) < 0.0);
+    assert!(piece.field.eval(Vec3A::new(0.0, 0.2, 0.0)) > 0.0);
+    assert!(all.field.eval(Vec3A::new(0.0, 0.2, 0.0)) < 0.0);
+
+    // Put elsewhere, the box is told where the mesh is.
+    let at = Vec3::new(3.0, 0.0, 0.0);
+    let moved = to_field(
+        &soup,
+        only(
+            Vec3::new(2.5, 0.5, -0.5),
+            Vec3::new(3.5, 1.3, 0.5),
+            Some(at),
+        ),
+    )
+    .unwrap();
+    assert_eq!(moved.field.cell(), cell);
+    assert_eq!(moved.field.origin(), piece.field.origin());
+
+    // What cannot be read says what to fix.
+    let flat = to_field(&soup, only(Vec3::ONE, Vec3::new(2.0, 1.0, 2.0), None)).unwrap_err();
+    assert!(flat.contains("has no size"), "{flat}");
+    let away = to_field(&soup, only(Vec3::splat(5.0), Vec3::splat(6.0), None)).unwrap_err();
+    assert!(
+        away.contains("misses the mesh") && away.contains("(-1.000, 0.000, -1.000)"),
+        "{away}"
+    );
+    let deep = Vec3::new(0.0, 1.0, 0.0);
+    let inside = to_field(
+        &soup,
+        only(deep - Vec3::splat(0.05), deep + Vec3::splat(0.05), None),
+    )
+    .unwrap_err();
+    assert!(
+        inside.contains("has no surface of the mesh in it"),
+        "{inside}"
+    );
+
+    // The same file, whole and in part, is two fields the reader keeps.
+    let dir = std::env::temp_dir().join(format!("barro-region-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ball.stl"), &bytes).unwrap();
+    let library = Library::new(&dir);
+    let (a, b) = (
+        library.load("ball.stl", whole).unwrap(),
+        library.load("ball.stl", top).unwrap(),
+    );
+    assert_ne!(a.field.id(), b.field.id());
+    assert_eq!((a.region, a.size), (None, b.size));
+    assert_eq!(b.region, piece.region);
+    assert!(b.notes.is_empty(), "{:?}", b.notes);
+    assert!(std::sync::Arc::ptr_eq(
+        &b.field,
+        &library.load("ball.stl", top).unwrap().field
+    ));
+    assert_eq!(library.kept().len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -661,6 +661,18 @@ impl Program {
         &self.fields
     }
 
+    /// Every grid the program reads, with where it is put: the field reads
+    /// the point less that.
+    pub fn grids(&self) -> Vec<(&Arc<Field>, Vec3A)> {
+        self.ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Grid { field, at, .. } => Some((&self.fields[*field as usize], *at)),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn mix(&self, p: Vec3A, values: &[Vec3A]) -> Vec3A {
         self.run(
             p,

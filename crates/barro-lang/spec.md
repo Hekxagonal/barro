@@ -216,7 +216,18 @@ The file is named between quotes, by its whole path; a short name is looked for 
 
 `mm` is how tall the thing the mesh shows really is, in millimetres: `mesh("body.glb", height: 1.7, mm: 1700)` is a person of 1.7 m, made 1.7 tall here. The scene then has a real size: `inspect` and `export` take their millimetres from it and need no height, so a shirt made on that body comes out the size of the body, whatever its own height, and a gap of 0.3 mm is 0.0003 units there. Two meshes that give `mm` have to agree on the size of a unit, and a height given to `inspect` or `export` as well has to be the one this makes: both are errors that say the numbers.
 
-A mesh is kept on a grid of `detail` cells along its longest side: 128 when left out, 32 to 256. Nothing thinner than a cell is kept, so fingers and thin edges of a whole body round off: for a small piece with fine detail, read only that piece, or raise `detail`. Each mesh takes a few seconds the first time.
+A mesh is kept on a grid of `detail` cells along its longest side: 128 when left out, 32 to 256. Nothing thinner than a cell is kept, so fingers and thin edges of a whole body round off. Each mesh takes a few seconds the first time.
+
+`only` reads just the box around a shape of the scene, and spends the cells there: fingers come out apart where the whole body gave a mitten.
+
+```
+body = mesh("body.glb", height: 1.7)                           # the whole of it, to point at
+zone = sphere(at: body.local(0.95, 0.02, 0), r: 0.12)          # around the hand
+hand = mesh("body.glb", height: 1.7, only: zone, detail: 256)  # the same file, the hand alone, in fine cells
+glove = carve(keep(offset(hand, by: 0.004), inside: zone), offset(hand, by: 0.001), k: 0)
+```
+
+The piece is where it is in the whole mesh and at the same size: give it the same `height`, `mm`, `up`, `turn` and `at` as the whole, which still mean the whole mesh. Read the same way, the piece stands for the whole in and just around the shape of `only`: there the views show the fine surface and `inspect` measures against it. Inside the box everything is as on the whole mesh, only finer: distances, the inside, `offset`, `keep`, `carve`, `on:`, `inspect`. Past the box the piece is not the mesh: it goes on a little, an eighth of the box, and ends flat, so an arm is a stump with a lid. Build only inside the box, cutting with the same shape (`keep(..., inside: zone)`), keep `offset` under a tenth of the box, and take anchors from the whole mesh: `hand.top`, `hand.local` and `hand.surface` are those of the stump. A box with nothing of the surface in it is an error.
 
 `offset(shape, by: 0.04)` moves the surface out by that much; a negative number moves it in. It works on any shape, and what comes from a mesh becomes a part of the model, in clay. A mesh can be moved by about a tenth of its longest side at most. `keep(shape, inside: zone)` leaves only what of `shape` is inside `zone`. A piece that fits is the three together, as `shirt` above: the mesh moved out by the thickness of the piece plus the gap, kept where the piece is, and with the mesh moved out by the gap carved from it (`k: 0` keeps the cut clean). The gap is what the piece needs to go on: 0.2 to 0.4 mm for a printed part, so give it in units from the scale `inspect` reports.
 

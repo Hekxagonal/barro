@@ -16,7 +16,7 @@ pub use ast::{
 };
 pub use build::{build, build_with, Model, OPERATIONS};
 pub use diag::{Diagnostic, Severity};
-pub use mesh::{LoadedMesh, MeshInfo, Meshes, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
+pub use mesh::{LoadedMesh, MeshInfo, Meshes, Only, Placing, DEFAULT_DETAIL, DETAIL, MOST_MESHES};
 pub use parser::{parse, Parsed};
 
 /// The language reference, short enough to hand to an agent.
