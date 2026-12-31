@@ -211,12 +211,21 @@ function geometryOf(buffer) {
   const curvature = new Uint8Array(buffer, offset, vertices * 4);
   offset += vertices * 4;
   const index = new Uint32Array(buffer, offset, indices);
+  offset += indices * 4;
+  // Only a model built on a mesh that was read has this: the clay, and the
+  // grey of that mesh.
+  const clay = buffer.byteLength >= offset + vertices * 4 && vertices > 0 ? new Uint8Array(buffer, offset, vertices * 4) : null;
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.userData = { parts: linear(parts, vertices), curvature: linear(curvature, vertices), empty: indices === 0 };
-  geometry.setAttribute('color', geometry.userData[mode() === 'curvature' ? 'curvature' : 'parts']);
+  geometry.userData = {
+    parts: linear(parts, vertices),
+    curvature: linear(curvature, vertices),
+    clay: clay && linear(clay, vertices),
+    empty: indices === 0,
+  };
+  geometry.setAttribute('color', colorsOf(geometry.userData, mode()));
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();
@@ -225,16 +234,22 @@ function geometryOf(buffer) {
 
 const mode = () => $('opt-mode').value;
 
+// The colours of a mesh in a mode: in clay, only one built on a mesh that
+// was read has any.
+const colorsOf = (data, m) => (m === 'curvature' ? data.curvature : m === 'parts' ? data.parts : (data.clay ?? data.parts));
+
 function applyMode() {
   const m = mode();
   const flat = m === 'silhouette';
   model.material = other.material = flat ? inkMaterial : material;
-  material.vertexColors = m === 'parts' || m === 'curvature';
+  // The clay has colours of its own when a mesh that was read is in it.
+  const greyed = !flat && m === 'clay' && Boolean(model.geometry.userData.clay);
+  material.vertexColors = m === 'parts' || m === 'curvature' || greyed;
   material.color.copy(material.vertexColors ? new THREE.Color(0xffffff) : CLAY);
   material.needsUpdate = true;
   for (const mesh of [model, other]) {
     const data = mesh.geometry.userData;
-    if (data.parts) mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : data.parts);
+    if (data.parts) mesh.geometry.setAttribute('color', colorsOf(data, m));
   }
   viewport.classList.toggle('light', flat);
   grid.visible = axes.visible = !flat;

@@ -9,21 +9,29 @@
 
 mod aabb;
 mod extent;
+mod field;
 mod fillet;
 mod grid;
 mod ops;
 mod program;
 
+use std::sync::Arc;
+
 pub use aabb::Aabb;
+pub use field::Field;
 pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
 pub use ops::{ellipsoid, join, noise, smax, smin, sphere};
-pub use program::{Bytecode, Program, Sample, MAX_DEPTH, MAX_WARPS};
+pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
 /// part that created it, so the surface can be coloured and inspected by part.
 pub type PartId = u16;
+
+/// The part of a mesh made elsewhere, whatever its name in the scene: a
+/// reference to build on, drawn in a colour of its own.
+pub const REFERENCE: PartId = PartId::MAX;
 
 /// How a [`Node::Warp`] moves the shape. Every warp works along an axis that
 /// starts at the base of the shape and is `len` long.
@@ -127,6 +135,13 @@ pub enum Node {
         triangles: Vec<[(Vec3, f32); 3]>,
         part: PartId,
     },
+    /// A surface kept as distances on a grid: a mesh made elsewhere. The
+    /// field is where it was sampled; `at` moves it from there.
+    Grid {
+        field: Arc<Field>,
+        at: Vec3,
+        part: PartId,
+    },
     /// Smooth union. `k` is the fillet radius in model units; `k == 0` is a
     /// hard union, and a negative one turns the fillet into the shapes, a
     /// groove between the two. `soft` says where it is; when it changes from
@@ -143,6 +158,15 @@ pub enum Node {
     FlatBase { a: Box<Node>, y: f32 },
     /// A shell of `a`: what is deeper than `wall` under the surface is removed.
     Hollow { a: Box<Node>, wall: f32 },
+    /// `a` with its surface `by` further out, or further in when negative.
+    /// With `paint`, all of it becomes that part.
+    Offset {
+        a: Box<Node>,
+        by: f32,
+        paint: Option<PartId>,
+    },
+    /// What of `a` is inside `b`.
+    Keep { a: Box<Node>, b: Box<Node> },
     /// `a` deformed along an axis. `axis` and `side` are unit vectors at a
     /// right angle; `origin` is the base of the axis.
     Warp {
@@ -435,6 +459,11 @@ impl Node {
         Node::Shell { triangles, part }
     }
 
+    /// The surface of `field`, moved by `at`.
+    pub fn grid(field: Arc<Field>, at: Vec3, part: PartId) -> Self {
+        Node::Grid { field, at, part }
+    }
+
     pub fn blend(a: Node, b: Node, k: f32) -> Self {
         Node::Blend {
             a: Box::new(a),
@@ -475,6 +504,21 @@ impl Node {
             a: Box::new(a),
             b: Box::new(b),
             k,
+        }
+    }
+
+    pub fn offset(a: Node, by: f32, paint: Option<PartId>) -> Self {
+        Node::Offset {
+            a: Box::new(a),
+            by,
+            paint,
+        }
+    }
+
+    pub fn keep(a: Node, b: Node) -> Self {
+        Node::Keep {
+            a: Box::new(a),
+            b: Box::new(b),
         }
     }
 
@@ -571,6 +615,36 @@ impl Node {
         }
     }
 
+    /// The grids this shape is made of, each with where it is: the meshes
+    /// that are its material. A surface moved off a mesh by `Offset` is a
+    /// new shape around it, and what a shape is cut by or kept in only
+    /// bounds it, so neither counts.
+    pub fn made_of(&self) -> Vec<(&Arc<Field>, Vec3)> {
+        let mut grids = Vec::new();
+        let mut pending = vec![self];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Grid { field, at, .. } => grids.push((field, *at)),
+                Node::Blend { a, b, .. } => pending.extend([&**a, &**b]),
+                Node::Carve { a, .. }
+                | Node::Keep { a, .. }
+                | Node::FlatBase { a, .. }
+                | Node::Hollow { a, .. }
+                | Node::Warp { a, .. }
+                | Node::MirrorX { a }
+                | Node::Brush { a, .. }
+                | Node::Noise { a, .. } => pending.push(a),
+                Node::Offset { .. }
+                | Node::Sphere { .. }
+                | Node::Ellipsoid { .. }
+                | Node::Capsule { .. }
+                | Node::Sweep { .. }
+                | Node::Shell { .. } => {}
+            }
+        }
+        grids
+    }
+
     pub fn bounds(&self) -> Aabb {
         let ball = |c: Vec3, r: f32| Aabb::from_center_half(c, Vec3::splat(r));
         match self {
@@ -588,6 +662,10 @@ impl Node {
                 .map(|(p, r)| ball(*p, *r))
                 .reduce(|a, b| a.union(&b))
                 .unwrap_or(Aabb::new(Vec3::ZERO, Vec3::ZERO)),
+            Node::Grid { field, at, .. } => {
+                let solid = field.solid();
+                Aabb::new(solid.min + *at, solid.max + *at)
+            }
             // The fillet of a smooth union bulges at most k/6 beyond the hard
             // union; a groove only takes off.
             Node::Blend { a, b, k, soft } => {
@@ -600,6 +678,13 @@ impl Node {
                 a.bounds().union(&b.bounds()).expanded(widest / 6.0)
             }
             Node::Carve { a, .. } | Node::Hollow { a, .. } => a.bounds(),
+            Node::Offset { a, by, .. } => a.bounds().expanded(by.max(0.0)),
+            Node::Keep { a, b } => {
+                let (a, b) = (a.bounds(), b.bounds());
+                let (min, max) = (a.min.max(b.min), a.max.min(b.max));
+                // Apart, nothing is left: a point of `a` stands for it.
+                Aabb::new(min.min(max), max)
+            }
             Node::FlatBase { a, y } => {
                 let mut bounds = a.bounds();
                 bounds.min.y = bounds.min.y.max(*y).min(bounds.max.y);
@@ -743,11 +828,15 @@ impl Node {
             Node::Carve { a, b, k } => Node::carve(a.mirrored_x(), b.mirrored_x(), *k),
             Node::FlatBase { a, y } => Node::flat_base(a.mirrored_x(), *y),
             Node::Hollow { a, wall } => Node::hollow(a.mirrored_x(), *wall),
+            Node::Offset { a, by, paint } => Node::offset(a.mirrored_x(), *by, *paint),
+            Node::Keep { a, b } => Node::keep(a.mirrored_x(), b.mirrored_x()),
             Node::MirrorX { a } => (**a).clone(),
-            // A deformation is reflected as a whole.
-            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } => Node::MirrorX {
-                a: Box::new(self.clone()),
-            },
+            // A deformation is reflected as a whole, and so is a grid.
+            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } | Node::Grid { .. } => {
+                Node::MirrorX {
+                    a: Box::new(self.clone()),
+                }
+            }
         }
     }
 
@@ -775,8 +864,10 @@ impl Node {
     /// Deformations nested inside each other. Must not exceed [`MAX_WARPS`].
     pub fn warps(&self) -> usize {
         match self {
-            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } => a.warps().max(b.warps()),
-            Node::FlatBase { a, .. } | Node::Hollow { a, .. } => a.warps(),
+            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } | Node::Keep { a, b } => {
+                a.warps().max(b.warps())
+            }
+            Node::FlatBase { a, .. } | Node::Hollow { a, .. } | Node::Offset { a, .. } => a.warps(),
             Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
                 .warps()
                 .max(within.as_ref().map_or(0, |mask| mask.shape.warps())),
@@ -797,9 +888,10 @@ impl Node {
                     da.max(db)
                 }
             }
-            Node::Carve { a, b, .. } => a.depth().max(b.depth() + 1),
+            Node::Carve { a, b, .. } | Node::Keep { a, b } => a.depth().max(b.depth() + 1),
             Node::FlatBase { a, .. }
             | Node::Hollow { a, .. }
+            | Node::Offset { a, .. }
             | Node::Warp { a, .. }
             | Node::MirrorX { a } => a.depth(),
             // The mask is measured while the shape waits on the stack.

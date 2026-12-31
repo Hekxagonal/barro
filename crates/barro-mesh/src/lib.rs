@@ -9,6 +9,8 @@
 
 mod decimate;
 pub mod export;
+pub mod import;
+pub mod library;
 
 pub use decimate::decimate;
 

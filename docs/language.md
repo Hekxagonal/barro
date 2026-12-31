@@ -268,6 +268,33 @@ all   = blend(torso, head, nose, knob, k: 0.05)
 | `up` `down` `left` `right` `front` `back` | The six directions, to add to a point: `head.top + up * 0.2`. |
 | `p.x` `p.y` `p.z` | One coordinate of a point. |
 
+## A model made elsewhere
+
+`mesh` reads a model from a file (a body, a scan, a part something has to fit) to build on or to sculpt. Left as it is, it is a reference: parts are laid on it, cut against it and measured against it; it is drawn in grey, it is not the model and it is not exported unless that is asked for. Worked on (`figure = inflate(body, ...)`, a `blend` with it, `carve(body, ...)`, `keep(body, inside: ...)`, `mirror_x`, a deformation, a brush, `hollow`, `flat_base`), it is clay: a part of the model like any other, drawn once and exported. What `offset` makes around it, what is cut by it and what is laid on it leave it a reference. This scene is not built by the test, as it needs a file:
+
+```
+body  = mesh("body.stl", height: 1.7)
+chest = ellipsoid(at: body.local(0, 0.3, 0), size[0.5, 0.25, 0.5])
+shirt = carve(keep(offset(body, by: 0.04), inside: chest), offset(body, by: 0.005), k: 0)
+```
+
+| Parameter | In | Means |
+| --- | --- | --- |
+| the file | `mesh` | Between quotes, first and without a name: an STL, an OBJ or a GLB of at most 200 MB and 5 million triangles. A whole path, or a path from the folder of the scene (for the MCP server, its output folder). A scene reads 4 meshes at most. |
+| `height` | `mesh` | How tall the mesh is made, in the units of the scene. Left out, its longest side is 2. |
+| `up` | `mesh` | The direction of the file that is up. Left out, Z for an STL and Y for an OBJ or a GLB. |
+| `turn` | `mesh` | Degrees it is turned about the way up; 0 when left out. |
+| `at` | `mesh` | Where its centre goes. Left out, it stands on the ground (y = 0) with its middle on the Y axis. |
+| `detail` | `mesh` | Cells along its longest side of the grid it is kept on: a whole number from 32 to 256, 128 when left out. Nothing thinner than a cell is kept. A grid has 8 million samples at most; a mesh that would need more gets larger cells, and a warning says so. |
+| `by` | `offset` | How far the surface moves out; negative moves it in. It can also be the second value, without a name. What comes from a mesh can be moved by about a tenth of its longest side, and becomes a part of the model. |
+| `inside` | `keep` | The shape that what is kept has to be in: `keep(a, inside: b)` is what of `a` is inside `b`. |
+
+The mesh has the anchors of any part (`body.top`, `body.local(u, v, w)`, `body.surface(u, v, w)`) and can be the `on` of a `sweep` or a `lock`. The inside of a mesh with holes, or made of shells that overlap, is where most of the mesh is around a point, whichever way its triangles face: each hole is closed with a smooth cap where the inside ends, distances near it are measured to that cap, and a warning says when a mesh is not closed. A shell that faces in inside one that faces out is a hollow in it.
+
+What is kept of the file is its surface on that grid, and nothing else: no detail under a cell, and none of its triangles, UVs, materials or rig. A mesh that was sculpted here and exported again is a new mesh of that surface. In a GLB, triangles, strips and fans are read, with the place each node gives them; points and lines are left out, and Draco, meshopt and sparse accessors are refused with a message that says so. The file is read again only when it changes, and a warning says when it did.
+
+`inspect` measures the model against the mesh: `fit` in its answer has how deep the model goes into it (`intrusion`), the smallest gap between them (`clearance`), where, and how fine both numbers are (`precision`, what the mesh loses on its grid). Going in by more than that precision is something to fix.
+
 ## Looking, measuring and exporting
 
 Not part of the language: these belong to the tools of the MCP server (and to `barro run`, as `--focus`, `--part`, `--height`).
@@ -277,3 +304,5 @@ Not part of the language: these belong to the tools of the MCP server (and to `b
 | `focus` | `view` | The name of a part to look at closely. The whole model is drawn, with the four views centred on that part and about twice its size. For a brush, they go to where its strokes are. |
 | `part` | `view`, `inspect` | Shows or measures that part alone, without the rest of the model. |
 | `height_mm` | the `inspect` and `export` tools of the MCP server | The real height of the model, in millimetres. Everything else is scaled with it, and the thin wall check needs it. |
+| `mesh` | `view` (`--no-mesh` of `barro run`) | `false` leaves the meshes read with `mesh` out of the picture; they are drawn in grey otherwise. |
+| `with_mesh` | `export` (`--with-mesh` of `barro run`) | `true` writes the meshes read with `mesh` in the file too, as one object with the model and as they are kept on their grids; `height_mm` is then the height of both together. |

@@ -535,3 +535,166 @@ fn a_fragment_the_mesh_broke_off_is_not_a_loose_piece() {
         );
     }
 }
+
+#[test]
+fn a_piece_is_measured_against_the_mesh_it_was_built_on() {
+    use barro_inspect::{inspect_against, Against};
+    use barro_sdf::{sample_grid, Field, Vec3A, REFERENCE};
+
+    // The mesh that was read: a ball of radius 1, on a grid.
+    let (cell, side) = (1.0 / 24.0, 73usize);
+    let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
+    let exact = Program::compile(&ball(0.0, 0.0, 0.0, 1.0, 0));
+    let values = sample_grid(&exact, origin, cell, [side; 3], f32::INFINITY);
+    let field = std::sync::Arc::new(Field::new(origin.into(), cell, [side as u32; 3], values));
+    let body = Node::grid(field, Vec3::ZERO, REFERENCE);
+    let reference = Program::compile(&body);
+    let against = ["body".to_string()];
+    let measure = |node: &Node, height_mm| {
+        let options = Options {
+            height_mm,
+            print: false,
+            ..Options::default()
+        };
+        let against = Against {
+            program: &reference,
+            names: &against,
+        };
+        inspect_against(
+            &Program::compile(node),
+            &names(),
+            &[],
+            options,
+            Some(against),
+        )
+        .expect("the model has a surface")
+    };
+
+    // A cap around the top of it, with a gap of 0.05 left.
+    let cap = Node::carve(
+        Node::keep(
+            Node::offset(body.clone(), 0.2, Some(1)),
+            Node::ellipsoid(Vec3::new(0.0, 0.9, 0.0), Vec3::new(1.5, 0.6, 1.5), 2),
+        ),
+        Node::offset(body.clone(), 0.05, Some(1)),
+        0.0,
+    );
+    let report = measure(&cap, None);
+    let fit = report
+        .fit
+        .as_ref()
+        .expect("there is a mesh to measure against");
+    assert_eq!(fit.against, ["body"]);
+    assert_eq!(fit.intrusion, 0.0);
+    assert!((fit.clearance - 0.05).abs() < 0.004, "{fit:?}");
+    assert!(
+        fit.precision > 0.5 * cell && fit.precision < cell,
+        "{fit:?}"
+    );
+    assert_eq!(fit.part.as_deref(), Some("arm"));
+    assert!(fit.clearance_mm.is_none());
+    assert!(report.issues.is_empty(), "{:#?}", report.issues);
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("does not go into `body`")),
+        "{:#?}",
+        report.notes
+    );
+    // With a height, the gap is in millimetres.
+    let report = measure(&cap, Some(30.0));
+    let fit = report.fit.as_ref().unwrap();
+    let scale = report.mm_per_unit.unwrap();
+    assert!((fit.clearance_mm.unwrap() - 0.05 * scale).abs() < 0.004 * scale);
+
+    // A horn stuck into it goes in by what is under the surface.
+    let horn = ball(0.0, 1.0, 0.0, 0.3, 2);
+    let report = measure(&horn, None);
+    let fit = report.fit.as_ref().unwrap();
+    assert!(
+        (fit.intrusion - 0.3).abs() < 0.01 && fit.clearance == 0.0,
+        "{fit:?}"
+    );
+    assert!((fit.at[1] - 0.7).abs() < 0.02, "the deepest place: {fit:?}");
+    assert!(
+        report.issues[0].starts_with("the model goes 0.")
+            && report.issues[0].contains("into `body`")
+            && report.issues[0].contains("in `fin`")
+            && report.issues[0].contains("offset(body, by: 0.01)"),
+        "{:#?}",
+        report.issues
+    );
+
+    // Without a mesh, nothing is said about one.
+    assert!(
+        inspect(&Program::compile(&horn), &names(), &[], Options::default())
+            .unwrap()
+            .fit
+            .is_none()
+    );
+}
+
+#[test]
+fn a_piece_at_the_hole_of_an_open_mesh_is_measured_to_where_the_mesh_ends() {
+    use barro_inspect::{inspect_against, Against};
+    use barro_mesh::import::{to_field, Placement, Soup};
+
+    // A box two units to a side without its bottom, open at y = -1: a body
+    // cut at the neck, a scan with no base.
+    let positions = (0..8)
+        .map(|i| [i & 1, i >> 1 & 1, i >> 2].map(|bit| bit as f32 - 0.5))
+        .collect();
+    let quads = [
+        [2, 6, 7, 3],
+        [1, 3, 7, 5],
+        [0, 4, 6, 2],
+        [4, 5, 7, 6],
+        [0, 2, 3, 1],
+    ];
+    let indices = quads
+        .iter()
+        .flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d])
+        .collect();
+    let placement = Placement {
+        detail: 64,
+        ..Placement::default()
+    };
+    let imported = to_field(&Soup { positions, indices }, placement).unwrap();
+    let cell = imported.field.cell();
+    let mesh = Node::grid(
+        std::sync::Arc::new(imported.field),
+        Vec3::ZERO,
+        barro_sdf::REFERENCE,
+    );
+    let reference = Program::compile(&mesh);
+    let against = ["body".to_string()];
+    let fit = |piece: Node| {
+        let options = Options {
+            print: false,
+            ..Options::default()
+        };
+        let against = Against {
+            program: &reference,
+            names: &against,
+        };
+        inspect_against(
+            &Program::compile(&piece),
+            &names(),
+            &[],
+            options,
+            Some(against),
+        )
+        .expect("the piece has a surface")
+        .fit
+        .expect("there is a mesh to measure against")
+    };
+    // A plug that goes 0.05 through the hole, far from every wall: that is
+    // how deep it is in, not the distance to the nearest triangle.
+    let plug = fit(ball(0.0, -1.25, 0.0, 0.3, 1));
+    assert!((plug.intrusion - 0.05).abs() < cell, "{plug:?}");
+    // And one that stops 0.1 short of it.
+    let short = fit(ball(0.0, -1.4, 0.0, 0.3, 1));
+    assert_eq!(short.intrusion, 0.0, "{short:?}");
+    assert!((short.clearance - 0.1).abs() < cell, "{short:?}");
+}
