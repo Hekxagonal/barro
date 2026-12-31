@@ -12,8 +12,17 @@ use barro_sdf::Field;
 
 use crate::import::{read, to_field, Placement, MOST_BYTES};
 
-/// Fields kept at once: the oldest goes when another comes.
+/// Fields kept at once: the one asked for longest ago goes when another
+/// comes.
 const KEPT: usize = 8;
+
+/// Bytes of samples kept at once, as long as the last [`ALWAYS`] asked for
+/// stay: a scene that reads large meshes is not read again at every change,
+/// and eight of them are not held at 32 MB each.
+const KEPT_BYTES: usize = 96 * 1024 * 1024;
+
+/// Fields that are kept whatever they weigh: the most meshes of one scene.
+const ALWAYS: usize = 4;
 
 /// A mesh that was read, as a field, and what is worth telling about it.
 #[derive(Clone, Debug)]
@@ -93,9 +102,13 @@ impl Library {
 
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let same = |k: &Kept| k.path == path && k.placement == placement;
-        if let Some(found) = kept.iter().find(|k| same(k)) {
-            if found.modified == modified && found.loaded.bytes == about.len() {
-                return Ok(found.loaded.clone());
+        if let Some(found) = kept.iter().position(&same) {
+            if kept[found].modified == modified && kept[found].loaded.bytes == about.len() {
+                // The last one asked for is the last to go.
+                let found = kept.remove(found);
+                let loaded = found.loaded.clone();
+                kept.push(found);
+                return Ok(loaded);
             }
         }
         let before = kept
@@ -141,9 +154,6 @@ impl Library {
             notes,
         };
         kept.retain(|k| !same(k));
-        if kept.len() >= KEPT {
-            kept.remove(0);
-        }
         kept.push(Kept {
             path,
             placement,
@@ -159,12 +169,28 @@ impl Library {
                 ..loaded.clone()
             },
         });
+        // The ones asked for longest ago are the first of the list.
+        let weight = |kept: &[Kept]| -> usize {
+            kept.iter()
+                .map(|k| std::mem::size_of_val(k.loaded.field.values()))
+                .sum()
+        };
+        while kept.len() > KEPT || (kept.len() > ALWAYS && weight(&kept) > KEPT_BYTES) {
+            kept.remove(0);
+        }
         Ok(loaded)
     }
 
     /// The folder the names are read from.
     pub fn base(&self) -> &Path {
         &self.base
+    }
+
+    /// The files whose fields are kept now, from the one asked for longest
+    /// ago to the last one.
+    pub fn kept(&self) -> Vec<PathBuf> {
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        kept.iter().map(|k| k.path.clone()).collect()
     }
 }
 

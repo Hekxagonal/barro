@@ -746,6 +746,54 @@ fn an_agent_can_build_on_a_mesh_made_elsewhere() {
     );
     assert!(std::fs::metadata(dir.join("both.stl")).unwrap().len() > alone);
 
+    // A mesh that says its real size gives the millimetres: the body is
+    // 1700 mm for its 1.7, so a unit is a metre and no height is asked for.
+    let sized = "body = mesh(\"body.stl\", height: 1.7, mm: 1700)";
+    let (error, text, _) = client.call("eval", json!({"script": sized}));
+    assert!(!error && text.contains("1 unit is 1000"), "{text}");
+    let (error, text, _) = client.call("inspect", json!({}));
+    assert!(
+        !error && text.contains("the millimetres come from `body`"),
+        "{text}"
+    );
+    let report: Value = serde_json::from_str(text.lines().last().unwrap()).expect("ends in JSON");
+    assert_eq!(report["mm_per_unit"], 1000.0, "{text}");
+    let tall = report["size_mm"][1].as_f64().unwrap();
+    assert!(
+        report["fit"]["intrusion_mm"].as_f64().unwrap() > 150.0,
+        "{text}"
+    );
+    let (error, text, _) = client.call("export", json!({"format": "stl", "name": "sized"}));
+    assert!(!error && dir.join("sized.stl").is_file(), "{text}");
+    // The file is as tall as was measured, less what its grid loses.
+    let written: f64 = text
+        .split(" mm (width")
+        .next()
+        .and_then(|before| before.rsplit(' ').next()?.parse().ok())
+        .expect("a height");
+    assert!((written - tall).abs() < 0.005 * tall, "{text}");
+    // A height given as well that is the same is fine; another is refused.
+    let (error, text, _) = client.call(
+        "inspect",
+        json!({"height_mm": (tall * 10.0).round() / 10.0}),
+    );
+    assert!(!error, "{text}");
+    for tool in ["inspect", "export"] {
+        let (error, text, _) = client.call(tool, json!({"format": "stl", "height_mm": 40}));
+        assert!(
+            error && text.contains("`height_mm` is 40") && text.contains("leave `height_mm` out"),
+            "{text}"
+        );
+    }
+    // Without a mesh that says it, the height is still needed.
+    let (error, text, _) = client.call(
+        "eval",
+        json!({"script": "body = mesh(\"body.stl\", height: 1.7)"}),
+    );
+    assert!(!error, "{text}");
+    let (error, text, _) = client.call("export", json!({"format": "stl"}));
+    assert!(error && text.contains("`height_mm` is missing"), "{text}");
+
     let (error, text, _) = client.call("eval", json!({"script": "arm = mesh(\"arm.stl\")"}));
     assert!(
         error && text.contains("there is no file `arm.stl`"),

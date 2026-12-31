@@ -224,7 +224,7 @@ struct ReferenceParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 struct InspectParams {
-    /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check.
+    /// Height the piece will be printed at, in millimetres. Needed for sizes in mm and for the thin wall check, unless a mesh of the scene gives its real size with `mm`.
     #[serde(default)]
     height_mm: Option<f32>,
     /// Measure only this part instead of the whole model.
@@ -252,8 +252,9 @@ struct HistoryParams {
 struct ExportParams {
     /// File format: "stl" or "3mf" for printing (millimetres, Z up, sitting on the bed), "glb" or "obj" for other 3D programs (Y up).
     format: String,
-    /// Height of the piece in millimetres. Width and depth follow.
-    height_mm: f32,
+    /// Height of the piece in millimetres. Width and depth follow. Leave it out when a mesh of the scene gives its real size with `mm`: the size comes from it.
+    #[serde(default)]
+    height_mm: Option<f32>,
     /// File name without extension. Default: the name of the model.
     #[serde(default)]
     name: Option<String>,
@@ -454,6 +455,11 @@ fn describe_revision(revision: &Revision) -> String {
         } else {
             "The model is made of it: it is clay, a part like any other, and is exported as it is kept here, without the detail under a cell and without the triangles, UVs or rig of the file".to_string()
         };
+        if let Some(scale) = mesh.mm_per_unit {
+            out += &format!(
+                ". It gives its real size (`mm`): 1 unit is {scale:.4} mm, so `inspect` and `export` need no `height_mm`"
+            );
+        }
     }
     for warning in &revision.warnings {
         out += "\n";
@@ -607,6 +613,16 @@ fn measure(
     let program = revision
         .program_of(part)
         .map_err(|diagnostic| describe(&diagnostic))?;
+    if let Some(conflict) = options
+        .height_mm
+        .and_then(|given| revision.other_height(&program, given, "`height_mm`"))
+    {
+        return Err(conflict);
+    }
+    let options = barro_inspect::Options {
+        mm_per_unit: revision.mm_per_unit,
+        ..options
+    };
     let parts: Vec<PartBox> = revision
         .parts
         .iter()
@@ -833,7 +849,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the place and size of every part. Give `height_mm` to get millimetres and the thin wall check. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
+        description = "Measures the model and checks it for printing: size, volume, pieces that do not touch, thinnest wall, places that would print in mid-air, parts that need supports, whether it stands on the bed, symmetry and the place and size of every part. Give `height_mm` to get millimetres and the thin wall check; a scene whose mesh gives its real size (`mm`) needs none. `issues` lists what to fix; empty means ready to export. `notes` are for the person who prints, not defects. A scene with `target display` is not checked for printing.",
         annotations(read_only_hint = true)
     )]
     async fn inspect(&self, Parameters(params): Parameters<InspectParams>) -> CallToolResult {
@@ -876,7 +892,12 @@ impl Barro {
             for note in &report.notes {
                 out += &format!("\nnote: {note}");
             }
-            if params.height_mm.is_none() && report.print_checks {
+            if let Some(mesh) = revision.meshes.iter().find(|m| m.mm_per_unit.is_some()) {
+                out += &format!(
+                    "\nnote: the millimetres come from `{}`, which gives its real size with `mm`",
+                    mesh.part
+                );
+            } else if params.height_mm.is_none() && report.print_checks {
                 out += "\nnote: without `height_mm` sizes are in model units and thin walls are not checked";
             }
             let json = serde_json::to_string(&report).unwrap_or_default();
@@ -905,7 +926,7 @@ impl Barro {
     }
 
     #[tool(
-        description = "Writes the model as a mesh file, scaled to the given height in millimetres, and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
+        description = "Writes the model as a mesh file, scaled to the given height in millimetres (or to the real size a mesh of the scene gives with `mm`), and reports where it is, its size and whether it is watertight. \"stl\" and \"3mf\" are ready for a slicer. Run `inspect` first."
     )]
     async fn export(&self, Parameters(params): Parameters<ExportParams>) -> CallToolResult {
         let input = json!(params);
@@ -919,12 +940,21 @@ impl Barro {
                 params.format
             ));
         };
-        if !(params.height_mm.is_finite() && params.height_mm > 0.0 && params.height_mm <= 2000.0) {
-            return failure(format!(
-                "error: `height_mm` must be between 0 and 2000, got {}\n  fix: give the height of the printed piece, such as 80",
-                params.height_mm
-            ));
-        }
+        let height_mm = match (params.height_mm, revision.mm_per_unit) {
+            (Some(height), _) if !(height.is_finite() && height > 0.0 && height <= 2000.0) => {
+                return failure(format!(
+                    "error: `height_mm` must be between 0 and 2000, got {height}\n  fix: give the height of the printed piece, such as 80"
+                ));
+            }
+            (Some(height), _) => height,
+            // The size comes from the mesh: see `mm_per_unit` below.
+            (None, Some(_)) => 0.0,
+            (None, None) => {
+                return failure(
+                    "error: `height_mm` is missing\n  fix: give the height of the printed piece, such as 80; only a scene with a mesh that gives its real size, with `mm`, needs none",
+                );
+            }
+        };
         let name = params
             .name
             .clone()
@@ -936,7 +966,8 @@ impl Barro {
             .join(format!("{}.{}", safe_name(&name), format.extension()));
         let options = ExportOptions {
             format,
-            height_mm: params.height_mm,
+            height_mm,
+            mm_per_unit: revision.mm_per_unit,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
             cell_mm: None,
             max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
@@ -954,6 +985,12 @@ impl Barro {
                 Ok(program) => program,
                 Err(diagnostic) => return failure(describe(&diagnostic)),
             };
+            if let Some(conflict) = params
+                .height_mm
+                .and_then(|given| revision.other_height(&program, given, "`height_mm`"))
+            {
+                return failure(conflict);
+            }
             match export(&program, &path, options) {
                 Ok(report) => {
                     let mut out = format!(
@@ -1521,13 +1558,17 @@ impl Barro {
                     "error: there is no earlier revision to compare with\n  fix: give `revision` and `against`",
                 );
             }
+            // An old revision on a mesh reads its file again: see
+            // `Engine::restored`.
             let pair = state
                 .engine
-                .revision(old_id)
-                .and_then(|old| Ok((old.clone(), state.engine.revision(new_id)?.clone())));
+                .restored(old_id)
+                .and_then(|old| Ok((old, state.engine.restored(new_id)?)));
             match pair {
                 Ok(pair) => pair,
-                Err(diagnostic) => return failure(describe(&diagnostic)),
+                Err(errors) => {
+                    return failure(errors.iter().map(describe).collect::<Vec<_>>().join("\n"))
+                }
             }
         };
         let mut out = format!(

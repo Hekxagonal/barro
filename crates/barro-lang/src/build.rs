@@ -36,6 +36,9 @@ pub struct Model {
     pub reference: Option<Node>,
     /// The meshes the scene read.
     pub meshes: Vec<MeshInfo>,
+    /// Millimetres for each unit, when a mesh of the scene says its real
+    /// size: the size of the model then follows from it.
+    pub mm_per_unit: Option<f32>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -308,8 +311,44 @@ pub fn build_with(
             None => shown,
         });
     }
-    drop(clay);
     let mut warnings = std::mem::take(&mut builder.warnings);
+    // A mesh that was worked on and is only built on after that is in
+    // nothing that is shown: what is drawn is the mesh as it was read.
+    let unseen: Vec<usize> = (0..definitions.len())
+        .filter(|&i| match &nodes[i] {
+            Some(node) if builder.used[i] && !matches!(node, Node::Grid { .. }) => node
+                .made_of()
+                .iter()
+                .any(|(field, at)| !clay.iter().any(|(f, a)| Arc::ptr_eq(f, field) && a == at)),
+            _ => false,
+        })
+        .collect();
+    for &i in &unseen {
+        let name = &definitions[i].name;
+        // Only the last of a chain of them is named.
+        if unseen
+            .iter()
+            .any(|&other| other != i && definitions[other].uses(&name.node))
+        {
+            continue;
+        }
+        let join = match roots.first() {
+            Some(root) => format!("`blend({}, {root}, k: 0)`", name.node),
+            None => format!("`blend({}, piece, k: 0)`", name.node),
+        };
+        warnings.push(
+            Diagnostic::warning(format!(
+                "`{}` is a mesh that was worked on, and the model is only built on it: it is not in the model, and the mesh is shown as it was read",
+                name.node
+            ))
+            .help(format!(
+                "to see and export it with the piece, join them at the end: {join}"
+            ))
+            .part(name.node.clone())
+            .at(&definitions[i].source, name.span.clone()),
+        );
+    }
+    drop(clay);
     if roots.len() > 1 {
         warnings.push(
             Diagnostic::warning(format!(
@@ -327,6 +366,7 @@ pub fn build_with(
         root,
         references,
         reference,
+        mm_per_unit: builder.loaded.iter().find_map(|m| m.mm_per_unit),
         meshes: std::mem::take(&mut builder.loaded),
         warnings,
     })
@@ -1228,13 +1268,13 @@ impl<'a> Builder<'a> {
     fn mesh(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         const EXAMPLE: &str = "mesh(\"body.stl\", height: 1.7)";
         let (height, up, turn) = (args.take("height"), args.take("up"), args.take("turn"));
-        let detail = args.take("detail");
+        let (detail, mm) = (args.take("detail"), args.take("mm"));
         // Without `at` it stands on the ground: see below.
         let at = match args.take("at") {
             Some(value) => self.point(value, def).map(Some),
             None => Some(None),
         };
-        self.finish(args, &["height", "up", "turn", "at", "detail"], def);
+        self.finish(args, &["height", "up", "turn", "at", "detail", "mm"], def);
         let file = match args.positional.as_slice() {
             [Spanned {
                 node: Expr::Text(file),
@@ -1291,7 +1331,13 @@ impl<'a> Builder<'a> {
             },
             None => Some(DEFAULT_DETAIL),
         };
-        let ((file, span), at, height, up) = (file?, at?, height?, up?);
+        let mm = match mm {
+            Some(value) => self
+                .positive_number(value, "the `mm` of the mesh, its real height,", def)
+                .map(|mm| Some((mm, &value.span))),
+            None => Some(None),
+        };
+        let ((file, span), at, height, up, mm) = (file?, at?, height?, up?, mm?);
         let placing = Placing {
             height,
             up,
@@ -1327,8 +1373,33 @@ impl<'a> Builder<'a> {
             self.warn(def, span, Diagnostic::warning(note.clone()));
         }
         let name = self.definitions[def].name.node.clone();
+        // What it measures in the scene and what it really measures give
+        // the size of everything else.
+        let mm_per_unit = mm.map(|(mm, _)| mm / loaded.info.size[1]);
+        if let (Some(scale), Some((_, span))) = (mm_per_unit, mm) {
+            let other = self
+                .loaded
+                .iter()
+                .find_map(|m| Some((m.part.clone(), m.mm_per_unit?)))
+                .filter(|(_, other)| (scale / other - 1.0).abs() > 1e-3);
+            if let Some((other, theirs)) = other {
+                self.error(
+                    def,
+                    span,
+                    Diagnostic::error(format!(
+                        "`{name}` makes a unit {scale:.4} mm and `{other}` makes it {theirs:.4} mm: a scene has one size"
+                    ))
+                    .help(format!(
+                        "give `mm` in one of them only, or make this one `mm: {:.4}`, which is its height at the size of `{other}`",
+                        theirs * loaded.info.size[1]
+                    )),
+                );
+                return None;
+            }
+        }
         self.loaded.push(MeshInfo {
             part: name,
+            mm_per_unit,
             ..loaded.info
         });
         // A figure made elsewhere stands on the ground, in the middle,

@@ -371,3 +371,171 @@ fn a_mesh_is_shown_with_the_model_and_is_not_the_model() {
     let errors = Engine::new().eval("body = mesh(\"body.stl\")").unwrap_err();
     assert!(errors[0].message.contains("no file can be read here"));
 }
+
+/// Reads any file as a ball in a grid of many megabytes, as a mesh at a
+/// high `detail` is; the file can be changed or taken away.
+#[derive(Default)]
+struct Heavy {
+    gone: std::sync::atomic::AtomicBool,
+    changed: std::sync::atomic::AtomicBool,
+}
+
+impl barro_core::Meshes for Heavy {
+    fn load(
+        &self,
+        file: &str,
+        placing: &barro_core::Placing,
+    ) -> Result<barro_core::LoadedMesh, String> {
+        use barro_sdf::{Field, Vec3};
+        use std::sync::atomic::Ordering;
+        if self.gone.load(Ordering::Relaxed) {
+            return Err(format!("there is no file `{file}`"));
+        }
+        let radius = 0.5 * placing.height.unwrap_or(2.0);
+        // 161 samples a side: 16.7 MB.
+        let side = 161usize;
+        let cell = 2.5 * radius / (side - 1) as f32;
+        let origin = Vec3::splat(-0.5 * (side - 1) as f32 * cell);
+        let mut values = Vec::with_capacity(side * side * side);
+        for z in 0..side {
+            for y in 0..side {
+                for x in 0..side {
+                    let p = origin + Vec3::new(x as f32, y as f32, z as f32) * cell;
+                    values.push(p.length() - radius);
+                }
+            }
+        }
+        let hash = if self.changed.load(Ordering::Relaxed) {
+            "89abcdef"
+        } else {
+            "01234567"
+        };
+        Ok(barro_core::LoadedMesh::new(
+            std::sync::Arc::new(Field::new(origin, cell, [side as u32; 3], values)),
+            file.to_string(),
+            84,
+            hash.to_string(),
+            12,
+            1000.0,
+            Vec3::Z,
+            [2.0 * radius; 3],
+            Vec::new(),
+        ))
+    }
+}
+
+#[test]
+fn old_revisions_let_go_of_their_grids_and_are_built_again_when_asked_for() {
+    use std::sync::atomic::Ordering;
+    let files = std::sync::Arc::new(Heavy::default());
+    let mut engine = Engine::with_meshes(files.clone());
+    engine.eval("ball = sphere(r: 0.5)").unwrap();
+    // Seven placements of one mesh: seven grids of 16.7 MB.
+    for height in 1..=7 {
+        engine
+            .eval(&format!(
+                "body = mesh(\"body.stl\", height: {height})\nhat = sphere(at: body.top, r: 0.2)\nball = blend(hat, sphere(at: body.left, r: 0.2), k: 0)"
+            ))
+            .unwrap();
+    }
+    let grids = |id: u32| engine.revision(id).unwrap().fields().len();
+    let unloaded: Vec<bool> = engine.revisions().iter().map(|r| r.unloaded).collect();
+    // The newest and the four before it fit in the 64 MB the old ones may
+    // hold; the two before those let go. One that never read a mesh holds
+    // nothing and stays as it was.
+    assert_eq!(
+        unloaded,
+        [false, true, true, false, false, false, false, false]
+    );
+    assert_eq!(
+        (grids(1), grids(2), grids(3), grids(4), grids(8)),
+        (0, 0, 0, 1, 1)
+    );
+    assert!(engine.revision(1).unwrap().program.is_some());
+    let old = engine.revision(2).unwrap().clone();
+    assert!(old.program.is_none() && old.shown.is_none() && old.nodes.is_empty());
+    // What tells of it stays: its scene, its parts, the mesh it read.
+    assert!(old.scene.contains("height: 1)") && old.roots == ["ball"]);
+    assert_eq!(old.meshes[0].part, "body");
+    assert_eq!(
+        barro_core::affordable(engine.revisions().iter().rev().map(|r| &**r)),
+        [true; 8]
+    );
+
+    // Asked for, it is built again as it was, and nothing of the engine
+    // changes.
+    let again = engine.restored(2).unwrap();
+    assert_eq!((again.id, again.unloaded), (2, false));
+    let top = Vec3A::new(0.0, 1.0, 0.0);
+    assert!(
+        again.program.as_ref().unwrap().eval(top) < 0.0,
+        "the hat is on a body 1 tall"
+    );
+    assert!(again.shown_of(None).unwrap().has_field());
+    assert_eq!(again.nodes.len(), again.parts.len());
+    assert_eq!(engine.revisions().len(), 8);
+    assert!(engine.revision(2).unwrap().unloaded);
+    // One that kept its shapes is given as it is.
+    assert!(std::sync::Arc::ptr_eq(
+        &engine.restored(5).unwrap(),
+        engine.revision(5).unwrap()
+    ));
+
+    // Going back builds on the file as it is now, and says so when it is
+    // not the file of then.
+    files.changed.store(true, Ordering::Relaxed);
+    let errors = engine.restored(2).unwrap_err();
+    assert!(
+        errors[0]
+            .message
+            .contains("revision 2 cannot be shown as it was")
+            && errors[0].message.contains("`body.stl`")
+            && errors[0].message.contains("changed since"),
+        "{}",
+        errors[0].message
+    );
+    assert!(
+        errors[0].help.as_deref().unwrap().contains("revert"),
+        "{:?}",
+        errors[0].help
+    );
+    let back = engine.revert(2).unwrap();
+    assert_eq!(back.id, 9);
+    assert!(
+        back.warnings
+            .iter()
+            .any(|w| w.message.contains("`body.stl` changed since revision 2")),
+        "{:#?}",
+        back.warnings
+    );
+    assert!(!back.unloaded && back.program.is_some());
+    files.changed.store(false, Ordering::Relaxed);
+    assert!(engine.revert(3).unwrap().warnings.is_empty());
+
+    // With the file gone the scene stays as it is, and the error says what
+    // to do.
+    files.gone.store(true, Ordering::Relaxed);
+    for errors in [
+        engine.restored(2).unwrap_err(),
+        engine.revert(2).unwrap_err(),
+    ] {
+        assert!(
+            errors[0]
+                .message
+                .contains("revision 2 cannot be built again: it reads `body.stl`"),
+            "{}",
+            errors[0].message
+        );
+        assert!(errors[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("put the file back"));
+        assert!(
+            errors[1].message.contains("there is no file `body.stl`"),
+            "{}",
+            errors[1].message
+        );
+    }
+    assert_eq!(engine.current().unwrap().id, 10);
+}

@@ -2249,3 +2249,109 @@ figure = inflate(body, at: body.local(0, 0.3, 1), r: 0.4, by: 0.1)",
     assert_eq!(model.roots, ["figure"]);
     assert_eq!(model.references, ["stand"]);
 }
+
+#[test]
+fn a_mesh_that_says_its_real_size_gives_the_scene_its_millimetres() {
+    // A ball 1.7 tall that is really 1700 mm: a unit is a metre.
+    let m = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhat = sphere(at: body.top, r: 0.2)",
+    )
+    .unwrap();
+    assert!((m.mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    assert!((m.meshes[0].mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    // Without it nothing is known, and the height is asked for as before.
+    let plain = with_meshes("body = mesh(\"ball.stl\", height: 1.7)").unwrap();
+    assert_eq!(
+        (plain.mm_per_unit, plain.meshes[0].mm_per_unit),
+        (None, None)
+    );
+
+    // Two meshes at the same size agree, said by one or by both.
+    let two = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhead = mesh(\"head.stl\", height: 0.25, mm: 250, at: (2, 1, 0))\nprop = mesh(\"prop.stl\", height: 0.5, at: (-2, 1, 0))",
+    )
+    .unwrap();
+    assert!((two.mm_per_unit.unwrap() - 1000.0).abs() < 0.01);
+    // Two that do not are an error that says both sizes and a way out.
+    let errors = with_meshes(
+        "body = mesh(\"ball.stl\", height: 1.7, mm: 1700)\nhead = mesh(\"head.stl\", height: 0.25, mm: 300, at: (2, 1, 0))",
+    )
+    .expect_err("two sizes");
+    let error = &errors[0];
+    assert!(
+        error.message.contains("`head` makes a unit 1200")
+            && error.message.contains("`body` makes it 1000")
+            && error.message.contains("a scene has one size"),
+        "{}",
+        error.message
+    );
+    assert!(
+        error.help.as_deref().unwrap().contains("mm: 250"),
+        "{:?}",
+        error.help
+    );
+    assert_eq!(error.part.as_deref(), Some("head"));
+
+    let errors = with_meshes("body = mesh(\"ball.stl\", mm: 0)").expect_err("no size");
+    assert!(
+        errors[0].message.contains("greater than zero"),
+        "{}",
+        errors[0].message
+    );
+}
+
+#[test]
+fn a_mesh_worked_on_and_only_built_on_is_said_to_be_unseen() {
+    let said = |source: &str| -> Vec<Diagnostic> {
+        let model = with_meshes(source).unwrap();
+        model
+            .warnings
+            .into_iter()
+            .filter(|w| w.message.contains("worked on"))
+            .collect()
+    };
+    let base = "body = mesh(\"ball.stl\", height: 1, detail: 64)\nfigure = inflate(body, at: body.surface(0, 0, 1), r: 0.2, by: 0.05)\n";
+    // The shirt is cut from a shell of the figure, and the figure is in
+    // nothing: what is drawn is the body as it was read.
+    let warnings = said(&format!("{base}shirt = offset(figure, by: 0.02)"));
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    let warning = &warnings[0];
+    assert!(
+        warning
+            .message
+            .contains("`figure` is a mesh that was worked on"),
+        "{}",
+        warning.message
+    );
+    assert!(
+        warning
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("`blend(figure, shirt, k: 0)`"),
+        "{:?}",
+        warning.help
+    );
+    assert_eq!(warning.part.as_deref(), Some("figure"));
+    // Of a chain of them, the last is the one to join.
+    let chain = said(&format!(
+        "{base}fuller = inflate(figure, at: body.surface(0, 0, -1), r: 0.2, by: 0.05)\nshirt = offset(fuller, by: 0.02)"
+    ));
+    assert_eq!(chain.len(), 1, "{chain:#?}");
+    assert!(
+        chain[0].message.contains("`fuller`"),
+        "{}",
+        chain[0].message
+    );
+    // Joined, it is seen; and a mesh left as it was read is a reference,
+    // which is drawn anyway.
+    assert!(said(&format!(
+        "{base}shirt = offset(figure, by: 0.02)\nall = blend(figure, shirt, k: 0)"
+    ))
+    .is_empty());
+    assert!(said(
+        "body = mesh(\"ball.stl\", height: 1, detail: 64)\nshirt = offset(body, by: 0.02)"
+    )
+    .is_empty());
+    assert!(said(base).is_empty());
+}

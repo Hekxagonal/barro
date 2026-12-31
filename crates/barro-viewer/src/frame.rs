@@ -19,17 +19,24 @@
 //! ```text
 //! "BSDF"  u32 revision  u32 instructions  u32 records
 //! f32 box min[3]  f32 box max[3]
-//! f32 step scale  f32 moved  f32 slack  f32 min scale  f32 blocks  f32 0
+//! f32 step scale  f32 moved  f32 slack  f32 min scale  f32 blocks  f32 grids
 //! f32 instructions[16 * instructions]     see `barro_sdf::Program::bytecode`
 //! f32 records[12 * records]               cones, segments of strokes, points of fillets
-//! u32 samples[512 * blocks]               of the meshes that were read: `Field::packed`
+//! u32 grids[4 * grids]                    of the meshes that were read
 //! ```
+//!
+//! A grid is named and not sent: the low and the high half of its id, the
+//! blocks of 512 words its samples take, and a word to spare. The page asks
+//! for the samples of an id it does not have, [`encode_grid`], and keeps
+//! them: a mesh is the same from one revision to the next, and its samples
+//! are megabytes. In the storage of the shader they follow each other in
+//! the order of this list.
 //!
 //! A mesh frame of a model built on a mesh that was read has one more block
 //! at its end, `u8 clay[4 * vertices]`: the clay, and the grey of that mesh.
 
 use barro_mesh::Mesh;
-use barro_sdf::{Program, FIELD_BLOCK};
+use barro_sdf::{Field, Program, FIELD_BLOCK};
 
 pub const MAGIC: &[u8; 4] = b"BARR";
 pub const SDF_MAGIC: &[u8; 4] = b"BSDF";
@@ -47,12 +54,9 @@ pub fn encode_sdf(revision: u32, program: Option<&Program>) -> Vec<u8> {
         header[8] = code.slack;
         header[9] = code.min_scale;
     }
-    let samples: Vec<u32> = code
-        .fields
-        .iter()
-        .flat_map(|field| field.packed(FIELD_BLOCK))
-        .collect();
-    header[10] = (samples.len() / (FIELD_BLOCK / 2)) as f32;
+    let blocks = |field: &Field| field.values().len().div_ceil(FIELD_BLOCK) as u32;
+    header[10] = code.fields.iter().map(|f| blocks(f)).sum::<u32>() as f32;
+    header[11] = code.fields.len() as f32;
     let mut out = Vec::with_capacity(64 + (code.ops.len() + code.cones.len()) * 4);
     out.extend_from_slice(SDF_MAGIC);
     out.extend_from_slice(&revision.to_le_bytes());
@@ -61,7 +65,25 @@ pub fn encode_sdf(revision: u32, program: Option<&Program>) -> Vec<u8> {
     for value in header.iter().chain(&code.ops).chain(&code.cones) {
         out.extend_from_slice(&value.to_le_bytes());
     }
-    for word in &samples {
+    for field in &code.fields {
+        let id = field.id();
+        for word in [id as u32, (id >> 32) as u32, blocks(field), 0] {
+            out.extend_from_slice(&word.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// The name of a grid in the address its samples are asked for at.
+pub fn grid_name(field: &Field) -> String {
+    format!("{:016x}", field.id())
+}
+
+/// The samples of a grid, as the shader reads them: `Field::packed`.
+pub fn encode_grid(field: &Field) -> Vec<u8> {
+    let words = field.packed(FIELD_BLOCK);
+    let mut out = Vec::with_capacity(words.len() * 4);
+    for word in &words {
         out.extend_from_slice(&word.to_le_bytes());
     }
     out
@@ -99,11 +121,11 @@ mod tests {
     use super::*;
     use crate::palette;
     use barro_mesh::MeshOptions;
-    use barro_sdf::{sample_grid, Field, Node, Vec3, Vec3A, REFERENCE};
+    use barro_sdf::{sample_grid, Node, Vec3, Vec3A, REFERENCE};
     use std::sync::Arc;
 
     #[test]
-    fn a_mesh_that_was_read_travels_as_its_samples_and_is_grey_in_clay() {
+    fn a_mesh_that_was_read_is_named_in_the_frame_and_is_grey_in_clay() {
         let ball = Program::compile(&Node::sphere(Vec3::ZERO, 0.5, 0));
         let (cell, side) = (1.0 / 16.0, 25usize);
         let origin = Vec3A::splat(-0.5 * (side - 1) as f32 * cell);
@@ -119,11 +141,31 @@ mod tests {
         let frame = encode_sdf(7, Some(&program));
         let blocks = (side * side * side).div_ceil(FIELD_BLOCK);
         let before = 64 + code.ops.len() * 4 + code.cones.len() * 4;
-        assert_eq!(frame.len(), before + blocks * FIELD_BLOCK * 2);
+        // The frame names the grid and does not carry it: a second program
+        // on the same mesh costs sixteen bytes more, not megabytes.
+        assert_eq!(frame.len(), before + 16);
         let number = |at: usize| f32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
         assert_eq!(number(16 + 4 * 10), blocks as f32);
-        // The first two samples, in the two halves of the first word.
-        let word = u32::from_le_bytes(frame[before..before + 4].try_into().unwrap());
+        assert_eq!(number(16 + 4 * 11), 1.0);
+        let word = |at: usize| u32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+        let id = u64::from(word(before)) | u64::from(word(before + 4)) << 32;
+        assert_eq!(id, field.id());
+        assert_eq!(grid_name(&field), format!("{id:016x}"));
+        assert_eq!(word(before + 8), blocks as u32);
+        // The same mesh somewhere else is the same grid, and another mesh
+        // is another.
+        let moved = Program::compile(&Node::grid(field.clone(), Vec3::X, REFERENCE));
+        let again = encode_sdf(8, Some(&moved));
+        assert_eq!(again[again.len() - 16..], frame[before..]);
+        let other = sample_grid(&ball, origin, cell * 1.5, [side; 3], f32::INFINITY);
+        let other = Field::new(origin.into(), cell * 1.5, [side as u32; 3], other);
+        assert_ne!(other.id(), field.id());
+
+        // Its samples are asked for apart: the first two, in the two halves
+        // of the first word.
+        let samples = encode_grid(&field);
+        assert_eq!(samples.len(), blocks * FIELD_BLOCK * 2);
+        let word = u32::from_le_bytes(samples[..4].try_into().unwrap());
         let (least, step) = field.packing();
         for (i, sample) in field.values()[..2].iter().enumerate() {
             let read = least + ((word >> (16 * i)) & 0xffff) as f32 * step;

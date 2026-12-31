@@ -287,6 +287,34 @@ fn a_library_reads_a_file_once_and_says_when_it_changed() {
     let settled = library.load("ball.stl", placement).unwrap();
     assert!(settled.notes.is_empty(), "{:?}", settled.notes);
 
+    // Eight fields are kept, and the one asked for longest ago goes first:
+    // not the one read first.
+    let library = Library::new(&dir);
+    let at = |detail: u32| Placement {
+        detail,
+        ..placement
+    };
+    let first = library.load("ball.stl", at(32)).unwrap();
+    let second = library.load("ball.stl", at(33)).unwrap();
+    for detail in 34..40 {
+        library.load("ball.stl", at(detail)).unwrap();
+    }
+    assert_eq!(library.kept().len(), 8);
+    let again = library.load("ball.stl", at(32)).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.field, &again.field));
+    library.load("ball.stl", at(40)).unwrap();
+    assert_eq!(library.kept().len(), 8);
+    let again = library.load("ball.stl", at(32)).unwrap();
+    assert!(
+        std::sync::Arc::ptr_eq(&first.field, &again.field),
+        "used last, kept"
+    );
+    let again = library.load("ball.stl", at(33)).unwrap();
+    assert!(
+        !std::sync::Arc::ptr_eq(&second.field, &again.field),
+        "used longest ago, read again"
+    );
+
     let missing = library.load("nothing.stl", placement).unwrap_err();
     assert!(
         missing.contains("there is no file `nothing.stl`"),

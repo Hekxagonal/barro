@@ -48,6 +48,9 @@ pub struct MeshInfo {
     pub cell: f32,
     /// Width, height and depth in the scene.
     pub size: [f32; 3],
+    /// Millimetres for each unit of the scene, when the mesh says how tall
+    /// the thing it shows really is: its `mm`.
+    pub mm_per_unit: Option<f32>,
 }
 
 impl MeshInfo {
@@ -100,6 +103,7 @@ impl LoadedMesh {
                 up,
                 cell: field.cell(),
                 size,
+                mm_per_unit: None,
             },
             field,
             notes,

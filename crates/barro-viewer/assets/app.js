@@ -311,7 +311,10 @@ function setMesh(rev, geometry) {
 
 function showExact(rev, program) {
   const info = describe(program);
-  gpu.setProgram(program);
+  // The samples of a mesh that was read may still be on their way: the
+  // picture is drawn when they are here.
+  const set = gpu.setProgram(program);
+  if (set instanceof Promise) set.then((ready) => ready && rev === (shown ?? live) && draw());
   exact = !info.empty;
   other.visible = false;
   // The mesh, when it is already here, shows until the exact picture is done.

@@ -266,7 +266,7 @@ async function load(card) {
   card.radius = sphere.radius;
   const exact = gpu && (await createRenderer(card.exactCanvas, gpu));
   if (exact) {
-    exact.setProgram(program);
+    await exact.setProgram(program);
     card.exact = exact;
   } else if (!(await meshScene(card))) {
     hint.textContent = 'Could not draw this model.';

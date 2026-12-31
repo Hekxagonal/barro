@@ -71,13 +71,13 @@ struct Run {
     /// Writes a PNG with the model from the front, the right, the back and the left in one row: a reference sheet of it
     #[arg(long, value_name = "PNG")]
     turnaround: Option<PathBuf>,
-    /// Prints the measures and the print checks as JSON; with --height, in millimetres
+    /// Prints the measures and the print checks as JSON; in millimetres with --height, or when a mesh of the scene gives its real size with `mm`
     #[arg(long)]
     inspect: bool,
     /// Writes the mesh; the extension picks the format: .stl, .3mf, .glb or .obj
-    #[arg(long, value_name = "FILE", requires = "height")]
+    #[arg(long, value_name = "FILE")]
     export: Option<PathBuf>,
-    /// Height of the piece, in millimetres
+    /// Height of the piece, in millimetres; not needed when a mesh of the scene gives its real size with `mm`
     #[arg(long, value_name = "MM")]
     height: Option<f32>,
     /// Grid cells along the longest side of the exported mesh
@@ -452,8 +452,15 @@ fn evaluate(engine: &mut Engine, run: &Run) -> bool {
             if run.inspect {
                 done &= print_inspect(&revision, run);
             }
-            if let (Some(path), Some(height)) = (&run.export, run.height) {
-                done &= write_mesh(&revision, run, path, height);
+            if let Some(path) = &run.export {
+                done &= match (run.height, revision.mm_per_unit) {
+                    (None, None) => {
+                        eprintln!("error: --export needs --height, the height of the piece in millimetres: no mesh of the scene gives its real size with `mm`");
+                        false
+                    }
+                    // With a mesh that gives its size the height is not read.
+                    (height, _) => write_mesh(&revision, run, path, height.unwrap_or(0.0)),
+                };
             }
             done
         }
@@ -506,6 +513,9 @@ fn summary(revision: &Revision) -> String {
                 "the model is made of it"
             }
         );
+        if let Some(scale) = mesh.mm_per_unit {
+            out += &format!("; 1 unit is {scale:.4} mm, so --height is not needed");
+        }
     }
     out
 }
@@ -581,8 +591,16 @@ fn print_inspect(revision: &Revision, run: &Run) -> bool {
             })
         })
         .collect();
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&program, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let options = barro_inspect::Options {
         height_mm: run.height,
+        mm_per_unit: revision.mm_per_unit,
         print: revision.target == barro_core::Target::Print,
         ..barro_inspect::Options::default()
     };
@@ -873,6 +891,7 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
     let options = ExportOptions {
         format,
         height_mm,
+        mm_per_unit: revision.mm_per_unit,
         resolution: run.resolution.clamp(16, 1024),
         cell_mm: run.cell,
         max_triangles: (run.triangles > 0).then_some(run.triangles),
@@ -892,6 +911,13 @@ fn write_mesh(revision: &Revision, run: &Run, path: &Path, height_mm: f32) -> bo
             return false;
         }
     };
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&program, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let started = Instant::now();
     match export(&program, path, options) {
         Ok(report) => {
@@ -956,6 +982,13 @@ fn write_parts(revision: &Revision, run: &Run, path: &Path, options: ExportOptio
         Ok(program) => program,
         Err(diagnostic) => return complain(&diagnostic),
     };
+    if let Some(conflict) = run
+        .height
+        .and_then(|given| revision.other_height(&whole, given, "--height"))
+    {
+        eprintln!("{conflict}");
+        return false;
+    }
     let names: Vec<&str> = match &run.part {
         Some(part) => vec![part.as_str()],
         None => revision.roots.iter().map(String::as_str).collect(),

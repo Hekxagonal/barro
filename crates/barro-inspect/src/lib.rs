@@ -54,6 +54,9 @@ pub struct Options {
     /// Height the piece will have, in millimetres. Turns every measure into
     /// millimetres and enables the print checks that need a real size.
     pub height_mm: Option<f32>,
+    /// Millimetres per model unit, when the scene knows its real size: it
+    /// is used instead of `height_mm`.
+    pub mm_per_unit: Option<f32>,
     /// Walls thinner than this are reported.
     pub min_wall_mm: f32,
     /// Grid cells along the longest side of the model. Details smaller than
@@ -69,6 +72,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             height_mm: None,
+            mm_per_unit: None,
             min_wall_mm: DEFAULT_MIN_WALL_MM,
             resolution: 160,
             print: true,
@@ -386,9 +390,12 @@ pub fn inspect_against(
         .extent()
         .map_or(size, |extent| Vec3A::from(extent.size()));
     let mm_per_unit = options
-        .height_mm
-        .filter(|h| h.is_finite() && *h > 0.0 && measured.y > 0.0)
-        .map(|h| h / measured.y);
+        .mm_per_unit
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .or(options
+            .height_mm
+            .filter(|h| h.is_finite() && *h > 0.0 && measured.y > 0.0)
+            .map(|h| h / measured.y));
 
     let solids = solids(&mesh, &positions);
     let total_volume: f64 = solids.iter().map(|s| s.volume).sum();
