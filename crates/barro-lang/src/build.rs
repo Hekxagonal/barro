@@ -1218,6 +1218,18 @@ impl<'a> Builder<'a> {
             }
         });
         let keep: Option<spline::Keep> = keep.as_ref().map(|keep| keep as spline::Keep);
+        // A lock or a band lies flat on the shape: its width follows the
+        // surface. A ringlet keeps its strands along the line it goes around.
+        let ground = lying
+            .as_ref()
+            .filter(|_| coil.as_ref().is_none_or(|coil| coil.flat))
+            .map(|(field, _, fine)| {
+                move |at: Vec3| -> (f32, Vec3) {
+                    let p = Vec3A::from(at);
+                    (field.eval(p), field.normal(p, *fine).into())
+                }
+            });
+        let ground: Option<spline::Ground> = ground.as_ref().map(|ground| ground as spline::Ground);
         if let (Some(side), Some(towards)) = (coil.as_ref().and_then(|c| c.towards), towards) {
             if !spline::crosses(&points, side) {
                 self.error(
@@ -1268,11 +1280,13 @@ impl<'a> Builder<'a> {
                         coil: Option<&spline::Coil>,
                         ribbon: Option<&spline::Ribbon>| match ribbon {
                 Some(ribbon) if ribbon.band => {
-                    let (middle, face) = spline::band(points, radii, coil, ribbon, keep, lanes);
+                    let (middle, face) =
+                        spline::band(points, radii, coil, ribbon, keep, ground, lanes);
                     (middle, Vec::new(), face)
                 }
                 Some(ribbon) => {
-                    let (middle, strands) = spline::ribbon(points, radii, coil, ribbon, keep);
+                    let (middle, strands) =
+                        spline::ribbon(points, radii, coil, ribbon, keep, ground);
                     (middle, strands, Vec::new())
                 }
                 None => {
@@ -1392,7 +1406,8 @@ impl<'a> Builder<'a> {
             return Some(Shape { node, frame });
         }
         if let Some(ribbon) = ribbon.as_ref().filter(|ribbon| ribbon.band) {
-            let (middle, face) = spline::band(&points, &radii, coil.as_ref(), ribbon, keep, lanes);
+            let (middle, face) =
+                spline::band(&points, &radii, coil.as_ref(), ribbon, keep, ground, lanes);
             let all: Vec<(Vec3, f32)> = face.iter().flatten().copied().collect();
             let node = Node::shell(face, part);
             let mut frame = Frame::of_chain(&node, all);
@@ -1400,7 +1415,8 @@ impl<'a> Builder<'a> {
             return Some(Shape { node, frame });
         }
         if let Some(ribbon) = &ribbon {
-            let (middle, strands) = spline::ribbon(&points, &radii, coil.as_ref(), ribbon, keep);
+            let (middle, strands) =
+                spline::ribbon(&points, &radii, coil.as_ref(), ribbon, keep, ground);
             let all: Vec<(Vec3, f32)> = strands.iter().flatten().copied().collect();
             let node = Node::strands(strands, part);
             let mut frame = Frame::of_chain(&node, all);

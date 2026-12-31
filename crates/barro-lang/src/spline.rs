@@ -41,6 +41,10 @@ pub fn sample(points: &[Vec3], radii: &[f32]) -> Vec<(Vec3, f32)> {
 /// be: out of a shape the tube lies on.
 pub type Keep<'a> = &'a dyn Fn(Vec3, f32) -> Vec3;
 
+/// The shape a ribbon lies on, at a point: how far out of it the point is,
+/// and the way out.
+pub type Ground<'a> = &'a dyn Fn(Vec3) -> (f32, Vec3);
+
 /// Length of the curve through `points`.
 pub fn length(points: &[Vec3]) -> f32 {
     let line = sample(points, &[1.0]);
@@ -103,15 +107,17 @@ pub const MOST_STRANDS: usize = 24;
 /// The strands lie across the curve they follow, so the ribbon keeps its
 /// width where the curve turns. A wave has them in its own plane, a coil
 /// along the line it goes around, as a ringlet, and a plain curve towards
-/// the side asked for.
+/// the side asked for. On a `ground` they lie along its surface instead.
 pub fn ribbon(
     points: &[Vec3],
     radii: &[f32],
     coil: Option<&Coil>,
     ribbon: &Ribbon,
     keep: Option<Keep>,
+    ground: Option<Ground>,
 ) -> (Chain, Vec<Chain>) {
     let (fine, across) = stepped(points, radii, coil);
+    let across = settled(&fine, across, ribbon, keep, ground);
     let least = least(points, radii);
     let strand = |share: f32| {
         cones(
@@ -130,6 +136,90 @@ pub fn ribbon(
         })
         .collect();
     (strand(0.0), strands)
+}
+
+/// The directions `across` a ribbon, laid flat on the `ground` it lies on.
+///
+/// Where the middle of the ribbon is on the ground, its width goes along the
+/// surface, across the line, whichever way the line turns on its way. Where
+/// it is clear of the ground it keeps the lie it had where it left, carried
+/// along the line without turning about it, as hair hangs from a head. A
+/// ribbon that never comes near the ground lies as it was given.
+fn settled(
+    fine: &[(Vec3, f32)],
+    across: Vec<Vec3>,
+    ribbon: &Ribbon,
+    keep: Option<Keep>,
+    ground: Option<Ground>,
+) -> Vec<Vec3> {
+    let Some(ground) = ground else {
+        return across;
+    };
+    let last = fine.len() - 1;
+    let heading =
+        |i: usize| (fine[(i + 1).min(last)].0 - fine[i.saturating_sub(1)].0).normalize_or_zero();
+    let flat: Vec<(Vec3, f32)> = fine
+        .iter()
+        .enumerate()
+        .map(|(i, (point, radius))| {
+            let along = heading(i);
+            let middle = keep.map_or(*point, |keep| keep(*point, *radius));
+            let (away, out) = ground(middle);
+            let wide = radius_at(&ribbon.width, i as f32 / last as f32).max(*radius);
+            let near = 2.0 * radius;
+            let weight = 1.0 - ((away - near) / wide.max(1e-6)).clamp(0.0, 1.0);
+            let weight = weight * weight * (3.0 - 2.0 * weight);
+            match out.cross(along).try_normalize() {
+                Some(side) => (side, weight),
+                // The line stands on the surface there: no side is flat.
+                None => (Vec3::ZERO, 0.0),
+            }
+        })
+        .collect();
+    // One hand for the whole ribbon, the one nearer to how it was given.
+    let agree: f32 = flat
+        .iter()
+        .zip(&across)
+        .map(|((side, weight), given)| weight * side.dot(*given))
+        .sum();
+    let hand = if agree < 0.0 { -1.0 } else { 1.0 };
+    let carry = |side: Vec3, i: usize| {
+        let along = heading(i);
+        (side - along * side.dot(along))
+            .try_normalize()
+            .unwrap_or(side)
+    };
+    let mut sides: Vec<Option<Vec3>> = Vec::with_capacity(flat.len());
+    let mut before: Option<Vec3> = None;
+    for (i, (side, weight)) in flat.iter().enumerate() {
+        let now = match before {
+            None if *weight == 0.0 => None,
+            None => Some(*side * hand),
+            Some(before) => {
+                let carried = carry(before, i);
+                Some(
+                    carried
+                        .lerp(*side * hand, *weight)
+                        .try_normalize()
+                        .unwrap_or(carried),
+                )
+            }
+        };
+        before = now.or(before);
+        sides.push(now);
+    }
+    // The start of a line that comes down to the ground later.
+    let Some(first) = sides.iter().position(Option::is_some) else {
+        return across;
+    };
+    for i in (0..first).rev() {
+        sides[i] = sides[i + 1].map(|side| carry(side, i));
+    }
+    sides
+        .into_iter()
+        .zip(across)
+        .map(|(side, given)| side.unwrap_or(given))
+        .collect()
 }
 
 /// The line of a ribbon that is `share` of its width (-0.5 to 0.5) to the
@@ -175,9 +265,11 @@ pub fn band(
     coil: Option<&Coil>,
     ribbon: &Ribbon,
     keep: Option<Keep>,
+    ground: Option<Ground>,
     lanes: usize,
 ) -> (Chain, Vec<Triangle>) {
     let (fine, across) = stepped(points, radii, coil);
+    let across = settled(&fine, across, ribbon, keep, ground);
     let lines: Vec<Chain> = (0..=lanes)
         .map(|k| beside(&fine, &across, ribbon, keep, k as f32 / lanes as f32 - 0.5))
         .collect();

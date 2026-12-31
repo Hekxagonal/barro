@@ -597,6 +597,77 @@ fn a_lock_is_strands_side_by_side_on_one_line() {
 }
 
 #[test]
+fn a_lock_on_a_shape_keeps_its_width_on_the_surface() {
+    // Hair from a parting: the line leaves the top sideways and then falls,
+    // so no one side is across it and along the surface all the way.
+    let source = |towards: &str| {
+        format!(
+            "ball = sphere(at: (0, 0, 0), r: 1)\n\
+             hair = lock(spline[(0, 1, 0), (0.75, 0.7, 0), (1.05, 0, 0), (1.1, -2, 0)], strands: 5, width: 0.3, radius: 0.03{towards}, on: ball)"
+        )
+    };
+    let strands = |source: &str| {
+        let m = model(source);
+        let found = m.nodes.iter().flatten().find_map(|node| match node {
+            barro_sdf::Node::Sweep {
+                points, strands, ..
+            } if !strands.is_empty() => {
+                // `strands` holds where each strand after the first starts.
+                let mut cuts = vec![0];
+                cuts.extend(strands.iter().map(|s| *s as usize));
+                cuts.push(points.len());
+                Some(
+                    cuts.windows(2)
+                        .map(|w| points[w[0]..w[1]].to_vec())
+                        .collect::<Vec<_>>(),
+                )
+            }
+            _ => None,
+        });
+        found.expect("a lock")
+    };
+    for towards in ["", ", towards: up", ", towards: front", ", towards: back"] {
+        let chains = strands(&source(towards));
+        assert_eq!(chains.len(), 5);
+        // Over the ball every strand is on it, half sunk, or where the line
+        // itself is: none stands off by the width, as one on its edge would.
+        let (mut least, mut most, mut seen) = (f32::MAX, 0.0f32, 0);
+        for (p, _) in chains.iter().flatten().filter(|(p, _)| p.y > 0.2) {
+            least = least.min(p.length());
+            most = most.max(p.length());
+            seen += 1;
+        }
+        assert!(seen > 40, "{towards}: {seen}");
+        assert!(
+            least > 1.015 - 5e-3 && most < 1.05,
+            "{towards}: {least} to {most}"
+        );
+        // The ribbon is still as wide: its edges are apart across the line.
+        let edge = |chain: &Vec<(barro_sdf::Vec3, f32)>| {
+            let at = chain
+                .iter()
+                .min_by(|a, b| (a.0.y - 0.7).abs().total_cmp(&(b.0.y - 0.7).abs()));
+            at.expect("a strand").0
+        };
+        let apart = (edge(&chains[0]) - edge(&chains[4])).length();
+        assert!(apart > 0.24 && apart < 0.36, "{towards}: {apart}");
+    }
+    // Below the ball it hangs as it left it, flat against the side, whatever
+    // `towards` says; a lock that never comes near the ball lies as told.
+    let side = |source: &str| {
+        let chains = strands(source);
+        let end = |chain: &Vec<(barro_sdf::Vec3, f32)>| chain[chain.len() - 1].0;
+        (end(&chains[4]) - end(&chains[0])).normalize()
+    };
+    for towards in ["", ", towards: right", ", towards: front"] {
+        let side = side(&source(towards));
+        assert!(side.z.abs() > 0.95, "{towards}: {side:?}");
+    }
+    let far = "ball = sphere(at: (0, 0, 0), r: 1)\nhair = lock(spline[(3, 1, 0), (3, -1, 0)], strands: 5, width: 0.3, radius: 0.03, towards: right, on: ball)";
+    assert!(side(far).x.abs() > 0.95, "{:?}", side(far));
+}
+
+#[test]
 fn a_line_lies_on_a_shape_it_is_told_to() {
     let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
     let chain = |source: &str| {
