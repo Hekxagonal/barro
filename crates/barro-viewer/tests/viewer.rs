@@ -17,7 +17,9 @@ const OPTIONS: ViewerOptions = ViewerOptions {
     resolution: 32,
 };
 
-/// What a page receives until `done` says it has seen enough.
+/// What a page receives until `done` says it has seen enough. As the page
+/// does, it drops by `seq` what it gets twice: a message sent while it
+/// connects is also in the log it is given.
 async fn listen(
     port: u16,
     mut done: impl FnMut(&[Value], &[Vec<u8>]) -> bool,
@@ -25,7 +27,8 @@ async fn listen(
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws"))
         .await
         .unwrap();
-    let (mut texts, mut frames) = (Vec::new(), Vec::new());
+    let (mut texts, mut frames) = (Vec::<Value>::new(), Vec::new());
+    let mut last = 0;
     while !done(&texts, &frames) {
         let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
             .await
@@ -33,7 +36,15 @@ async fn listen(
             .unwrap()
             .unwrap();
         match message {
-            Message::Text(text) => texts.push(serde_json::from_str(text.as_str()).unwrap()),
+            Message::Text(text) => {
+                let text: Value = serde_json::from_str(text.as_str()).unwrap();
+                match text["seq"].as_u64() {
+                    Some(seq) if seq <= last => continue,
+                    Some(seq) => last = seq,
+                    None => {}
+                }
+                texts.push(text);
+            }
             // The frames of the model as a program have their own test.
             Message::Binary(frame) if frame.starts_with(b"BARR") => frames.push(frame.to_vec()),
             _ => {}
@@ -58,7 +69,12 @@ async fn page_that_connects_late_gets_the_log_and_the_mesh() {
     // Let the mesh be built with no page connected.
     tokio::time::sleep(Duration::from_millis(500)).await;
 
-    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
+    // The measures come when they are taken, after the mesh: a page waits
+    // for them as long as it takes.
+    let (texts, frames) = listen(viewer.addr.port(), |texts, frames| {
+        !frames.is_empty() && types(texts).contains(&"inspect")
+    })
+    .await;
     assert_eq!(
         types(&texts),
         ["hello", "eval_started", "revision", "mesh", "inspect"]
@@ -91,17 +107,23 @@ async fn connected_page_follows_evals_and_errors() {
     let mut engine = Engine::new();
     let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
     let port = viewer.addr.port();
-    let page = tokio::spawn(listen(port, |texts, frames| {
+    // The page says how many revisions it has the measures of. A revision
+    // that arrives while another is measured takes its place, so each eval
+    // waits for the measures of the one before, however long they take.
+    let (seen, mut measured) = tokio::sync::watch::channel(0);
+    let page = tokio::spawn(listen(port, move |texts, frames| {
+        let inspects = types(texts).iter().filter(|t| **t == "inspect").count();
+        seen.send_replace(inspects);
         frames.len() == 2 && types(texts).contains(&"error")
     }));
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     engine.eval(SCENE).unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    measured.wait_for(|inspects| *inspects == 1).await.unwrap();
     engine
         .eval("b = sphere(at: (0.45, 0.1, 0), r: 0.9)")
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    measured.wait_for(|inspects| *inspects == 2).await.unwrap();
     engine.eval("c = blend(both, nope)").unwrap_err();
 
     let (texts, frames) = page.await.unwrap();
@@ -156,12 +178,12 @@ async fn only_the_newest_revision_is_meshed_after_a_burst() {
             .unwrap();
     }
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    let (texts, frames) = listen(viewer.addr.port(), |_, frames| !frames.is_empty()).await;
-    assert_eq!(
-        u32_at(&frames[0], 4),
-        30,
-        "the page ends on the last revision"
-    );
+    // The page ends on the last revision. One that connects while that
+    // mesh is still being built is given an earlier one first.
+    let (texts, _) = listen(viewer.addr.port(), |_, frames| {
+        frames.last().is_some_and(|frame| u32_at(frame, 4) == 30)
+    })
+    .await;
     let meshes = types(&texts).iter().filter(|t| **t == "mesh").count();
     assert!(
         meshes < 30,
