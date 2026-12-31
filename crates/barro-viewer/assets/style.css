@@ -278,6 +278,23 @@ main {
 .viewport.light { background: #f6f5f2; }
 .viewport.light .axes { color: #55504a; }
 
+.coarse {
+  position: absolute;
+  left: 50%;
+  top: 96px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(46em, 90%);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
 .caption {
   position: absolute;
   left: 50%;

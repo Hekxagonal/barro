@@ -12,6 +12,7 @@ barro-mesh.workspace = true
 barro-render.workspace = true
 barro-sdf.workspace = true
 axum.workspace = true
+rayon.workspace = true
 rust-embed.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["sync", "rt", "net", "macros", "time"] }

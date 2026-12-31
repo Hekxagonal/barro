@@ -511,6 +511,49 @@ impl barro_core::Meshes for Balls {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_thin_wall_gets_a_finer_mesh_and_one_too_thin_for_it_is_said() {
+    let mut engine = Engine::new();
+    let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();
+    let port = viewer.addr.port();
+    // The mesh message of each scene, in turn: one at a time, so that none
+    // is skipped.
+    let mut meshed = async |scene: &str| -> Value {
+        let rev = engine.eval(scene).unwrap().id;
+        let of_rev = |m: &Value| m["type"] == "mesh" && m["rev"] == rev;
+        let (texts, _) = listen(port, |texts, _| texts.iter().any(of_rev)).await;
+        texts.into_iter().find(of_rev).unwrap()
+    };
+    let cell = |m: &Value| m["cell"].as_f64().unwrap();
+
+    // A ball is meshed as asked: 32 cells along it.
+    let ball = meshed("a = sphere(r: 0.5)").await;
+    assert!((cell(&ball) - 1.0 / 32.0).abs() < 1e-6, "{ball}");
+    assert!(ball["coarse"].is_null(), "{ball}");
+
+    // A shell 0.04 thick is 1.3 of those cells, which comes out with holes:
+    // it is meshed again with three cells in its wall, and nothing is said.
+    let shell = meshed("a = carve(sphere(r: 0.5), sphere(r: 0.46), k: 0)").await;
+    assert!(
+        cell(&shell) < 0.04 / 2.9 && cell(&shell) > 0.04 / 3.3,
+        "{shell}"
+    );
+    assert!(shell["coarse"].is_null(), "{shell}");
+    assert!(
+        shell["triangles"].as_u64() > ball["triangles"].as_u64().map(|n| 6 * n),
+        "{shell}"
+    );
+
+    // One 0.01 thick would need six times the cells for its holes to go,
+    // which is more than a preview gets: it is meshed as asked, and the page
+    // is told the wall and the cell.
+    let film = meshed("a = carve(sphere(r: 0.5), sphere(r: 0.49), k: 0)").await;
+    assert!((cell(&film) - 1.0 / 32.0).abs() < 1e-6, "{film}");
+    let wall = film["coarse"]["wall"].as_f64().expect("a wall");
+    assert!(wall > 0.005 && wall < 0.016, "{film}");
+    assert_eq!(film["coarse"]["cell"], film["cell"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_samples_of_a_mesh_are_asked_for_apart_and_once() {
     let mut engine = Engine::with_meshes(Arc::new(Balls));
     let viewer = start(engine.subscribe(), OPTIONS).await.unwrap();

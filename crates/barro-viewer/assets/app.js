@@ -309,6 +309,21 @@ function setMesh(rev, geometry) {
   meshRev = rev;
 }
 
+// The walls a mesh is too coarse for, by revision: the engine says so with
+// the mesh. The page says it while the mesh is what is looked at, so that a
+// hole in a thin wall is not taken for one of the model.
+const coarseOf = new Map();
+const short = (n) => Number(n.toPrecision(2)).toString();
+
+function showCoarse() {
+  const coarse = coarseOf.get(shown ?? live);
+  const note = $('coarse');
+  note.hidden = !coarse || exact || model.geometry.userData.empty !== false;
+  if (note.hidden) return;
+  const truth = gpu && !gpu.lost ? 'Surface: Exact shows the model as it is.' : 'The pictures of `view` and an export show the model as it is.';
+  note.textContent = `This mesh is coarser than the model: walls about ${short(coarse.wall)} thick, in cells of ${short(coarse.cell)}, may show with holes or not at all. ${truth}`;
+}
+
 function showExact(rev, program) {
   const info = describe(program);
   // The samples of a mesh that was read may still be on their way: the
@@ -330,6 +345,7 @@ function showExact(rev, program) {
   }
   applyMode();
   showLegend(rev);
+  showCoarse();
   showChecks(rev);
   showTimeline();
   if (!info.empty && (!framed || show.layout !== '')) frame();
@@ -358,6 +374,7 @@ async function show() {
     return;
   }
   setMesh(rev, geometry);
+  showCoarse();
   const empty = geometry.userData.empty;
   model.visible = !empty;
   $('hint').hidden = !empty;
@@ -603,7 +620,9 @@ function onMessage(m) {
       $('stat-tris').textContent = nf.format(m.triangles);
       $('stat-mesh').textContent = ms(m.mesh_ms);
       legends.set(m.rev, m.parts);
+      if (m.coarse) coarseOf.set(m.rev, m.coarse);
       if (m.rev === (shown ?? live)) showLegend(m.rev);
+      showCoarse();
       break;
     }
     case 'grading':

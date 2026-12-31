@@ -77,7 +77,7 @@ A fillet too wide for its parts swells them into one mass; the answer says so wh
 The page draws the model in one of two ways, picked by "Surface" in the toolbar:
 
 - **Exact**, where the browser has WebGPU: the engine sends the program of the distance field (a few kilobytes) and a WGSL shader walks one ray per pixel through it. The true surface is on screen as soon as the eval ends. While you turn, move or zoom the model, the mesh takes its place, and the exact surface comes back when the camera stops.
-- **Mesh**: the triangles, sent a moment later. It is what a browser without WebGPU shows, and what the wireframe and the side by side comparison use.
+- **Mesh**: the triangles, sent a moment later. It is what a browser without WebGPU shows, and what the wireframe and the side by side comparison use. A model with walls that are thin for its size gets a finer mesh, and when its walls are too thin even for that, the page says that the mesh is coarser than the model.
 
 The shader takes a few seconds to compile when the page first loads; the mesh shows until then.
 

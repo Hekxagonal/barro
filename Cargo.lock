@@ -298,6 +298,7 @@ dependencies = [
  "barro-sdf",
  "futures-util",
  "naga",
+ "rayon",
  "rust-embed",
  "serde_json",
  "tokio",

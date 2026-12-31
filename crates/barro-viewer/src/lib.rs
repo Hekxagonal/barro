@@ -29,7 +29,8 @@ use axum::routing::{get, post};
 use axum::Router;
 use barro_core::{Event, Revision};
 use barro_mesh::MeshOptions;
-use barro_sdf::{Field, Program};
+use barro_sdf::{Field, Program, Vec3A};
+use rayon::prelude::*;
 use rust_embed::RustEmbed;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -243,20 +244,139 @@ async fn pump(
 }
 
 /// The preview mesh of a revision and its frame, stamped with `id`. Heavy.
-fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mesh, Vec<u8>) {
+fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (Shown, Vec<u8>) {
     // What is looked at: the model, with the meshes it is built on.
-    let (mesh, colors, curvature, clay) = match &revision.shown {
+    let (shown, colors, curvature, clay) = match &revision.shown {
         Some(program) => {
-            let mesh = shown_mesh(revision, resolution);
-            let colors = palette::vertex_colors(program, &mesh);
-            let curvature = palette::curvature_colors(program, &mesh);
-            let clay = palette::clay_colors(program, &mesh);
-            (mesh, colors, curvature, clay)
+            let shown = shown_mesh(revision, resolution);
+            let colors = palette::vertex_colors(program, &shown.mesh);
+            let curvature = palette::curvature_colors(program, &shown.mesh);
+            let clay = palette::clay_colors(program, &shown.mesh);
+            (shown, colors, curvature, clay)
         }
         None => Default::default(),
     };
-    let frame = frame::encode(id, &mesh, &colors, &curvature, &clay);
-    (mesh, frame)
+    let frame = frame::encode(id, &shown.mesh, &colors, &curvature, &clay);
+    (shown, frame)
+}
+
+/// What a page is given to draw of a revision as triangles.
+#[derive(Default)]
+struct Shown {
+    mesh: barro_mesh::Mesh,
+    /// The side of a cell of the grid the model was meshed on.
+    cell: f32,
+    coarse: Option<Coarse>,
+}
+
+/// A model with walls the preview is too coarse for: it may show them with
+/// holes, or not at all.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Coarse {
+    /// How thin the walls are, in model units.
+    pub(crate) wall: f32,
+    /// The side of a cell of the preview.
+    pub(crate) cell: f32,
+}
+
+/// A wall under this many cells of the grid it is meshed on comes out with
+/// holes: both its sides cross the same cells. Measured on a glove 3 mm
+/// thick, which had 45 holes at 1.7 cells and none from 2.5.
+const HOLED: f32 = 2.0;
+/// The cells a thin wall is given when the model is meshed again for it.
+const WALL_CELLS: f32 = 3.0;
+/// How much finer than asked a preview gets for its thin walls, at most.
+const FINEST: f32 = 3.0;
+/// The triangles a preview made finer may have, by what the first one had.
+const MOST_TRIANGLES: f32 = 500_000.0;
+/// And how long it may take, by how long the first one took.
+const LONGEST_MS: f64 = 1500.0;
+
+/// The mesh of the model itself for a page, the side of its cells, and
+/// whether its walls are too thin for it.
+///
+/// A fixed number of cells along the model loses a wall that is thin for
+/// its size, such as a glove a few millimetres thick: the model is meshed
+/// as asked, its walls are measured on that mesh, and when they are under
+/// two cells it is meshed again with three cells in them. A model without
+/// thin walls, which is nearly every one, is meshed once as before. The
+/// second mesh is held to a number of triangles and to a time a page can
+/// wait for. When that does not give the walls even two cells, a finer mesh
+/// would cost more and still have the holes: the first one is kept and the
+/// page is told what it is too coarse for.
+fn model_mesh(program: &Program, resolution: u32) -> (barro_mesh::Mesh, f32, Option<Coarse>) {
+    let resolution = resolution.clamp(4, barro_mesh::MAX_RESOLUTION);
+    let longest = program.bounds().size().max_element();
+    let cell = longest / resolution as f32;
+    let started = Instant::now();
+    let first = barro_mesh::extract(program, MeshOptions::new(resolution));
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    let wall = match thin_wall(program, &first, cell) {
+        Some(wall) if wall < HOLED * cell => wall,
+        _ => return (first, cell, None),
+    };
+    // Triangles grow with the square of the cells along a side, and the time
+    // with a little more than that. Of a wall under a cell the first mesh
+    // has only the share that a sample fell in.
+    let whole = first.triangle_count() as f32 * (cell / wall).max(1.0);
+    let room = [
+        FINEST,
+        (MOST_TRIANGLES / whole).sqrt(),
+        (LONGEST_MS / took.max(1.0)).powf(0.4) as f32,
+        barro_mesh::MAX_RESOLUTION as f32 / resolution as f32,
+    ];
+    let room = room.into_iter().fold(f32::INFINITY, f32::min);
+    if room * wall < HOLED * cell {
+        return (first, cell, Some(Coarse { wall, cell }));
+    }
+    let finer = (WALL_CELLS * cell / wall).min(room);
+    let cells = (resolution as f32 * finer).ceil() as u32;
+    let mesh = barro_mesh::extract(program, MeshOptions::new(cells));
+    (mesh, longest / cells as f32, None)
+}
+
+/// How thin the walls of a model are: the thickness that a fiftieth of its
+/// surface is under, so that the tip of a horn or the edge of a blade, thin
+/// at one place only, does not count as a wall. Measured from a sample of
+/// the vertices of `mesh`, by how far a ray going straight in travels before
+/// it comes out; it stops where a wall is no longer thin for this mesh.
+/// `None` when there is nothing to measure.
+fn thin_wall(program: &Program, mesh: &barro_mesh::Mesh, cell: f32) -> Option<f32> {
+    const RAYS: usize = 6000;
+    let stride = (mesh.positions.len() / RAYS).max(1);
+    let mut walls: Vec<f32> = (0..mesh.positions.len())
+        .into_par_iter()
+        .step_by(stride)
+        .map(|i| {
+            let inward = -Vec3A::from(mesh.normals[i]);
+            // Where both sides of a wall cross one cell, its vertex is in
+            // the middle of the wall: back onto the surface first.
+            let from = Vec3A::from(mesh.positions[i]);
+            let off = program.eval(from);
+            let from = from + inward * off.clamp(-cell, cell);
+            // Start a little inside, so that the ray does not leave at once.
+            let mut t = 0.3 * cell;
+            let mut before = None;
+            while t < HOLED * cell {
+                let d = program.eval(from + inward * t);
+                if d >= 0.0 {
+                    // Out again: where between the last two looks.
+                    if let Some((at, inside)) = before {
+                        t = at + (t - at) * inside / (inside - d);
+                    }
+                    break;
+                }
+                before = Some((t, d));
+                t += (-d).clamp(0.15 * cell, cell);
+            }
+            t
+        })
+        .collect();
+    if walls.is_empty() {
+        return None;
+    }
+    let at = walls.len() / 50;
+    Some(*walls.select_nth_unstable_by(at, f32::total_cmp).1)
 }
 
 /// The model and the meshes it is built on, each on a grid of its own and
@@ -265,10 +385,10 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (barro_mesh::Mes
 /// than a cell of the body, and the two surfaces come out as one with holes.
 /// Apart, the piece gets cells of its own size and the mesh the cells it
 /// was read on.
-fn shown_mesh(revision: &Revision, resolution: u32) -> barro_mesh::Mesh {
-    let mut mesh = match &revision.program {
-        Some(program) => barro_mesh::extract(program, MeshOptions::new(resolution)),
-        None => barro_mesh::Mesh::default(),
+fn shown_mesh(revision: &Revision, resolution: u32) -> Shown {
+    let (mut mesh, cell, coarse) = match &revision.program {
+        Some(program) => model_mesh(program, resolution),
+        None => Default::default(),
     };
     if let Some(reference) = &revision.reference {
         let read = reference_mesh(reference, resolution);
@@ -278,7 +398,7 @@ fn shown_mesh(revision: &Revision, resolution: u32) -> barro_mesh::Mesh {
         mesh.parts.extend(&read.parts);
         mesh.indices.extend(read.indices.iter().map(|i| first + i));
     }
-    mesh
+    Shown { mesh, cell, coarse }
 }
 
 /// The preview of the meshes a scene read. They are the same from one
@@ -318,7 +438,8 @@ fn reference_mesh(reference: &Program, resolution: u32) -> Arc<barro_mesh::Mesh>
 /// Meshes one revision. Heavy: call it off the async threads.
 fn build(revision: &Revision, resolution: u32) -> Built {
     let started = Instant::now();
-    let (mesh, frame) = mesh_frame(revision, revision.id, resolution);
+    let (shown, frame) = mesh_frame(revision, revision.id, resolution);
+    let mesh = &shown.mesh;
     let mut used: Vec<u16> = mesh.parts.clone();
     used.sort_unstable();
     used.dedup();
@@ -336,6 +457,9 @@ fn build(revision: &Revision, resolution: u32) -> Built {
         "vertices": mesh.positions.len(),
         "bytes": frame.len(),
         "parts": parts,
+        "cell": shown.cell,
+        // The walls the mesh is too coarse for, when it is.
+        "coarse": shown.coarse.map(|c| json!({ "wall": c.wall, "cell": c.cell })),
         "mesh_ms": started.elapsed().as_secs_f64() * 1000.0,
     });
 
