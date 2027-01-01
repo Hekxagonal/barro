@@ -169,6 +169,7 @@ pub async fn start(
         .route("/inspect/{revision}", get(old_inspect))
         .route("/grade/sheet", get(grading::sheet))
         .route("/grade/sdf/{sheet}/{model}", get(grading::sdf))
+        .route("/grade/alone/{sheet}/{model}", get(grading::alone))
         .route("/grade/mesh/{sheet}/{model}", get(grading::mesh))
         .route("/grade/answer", post(grading::answer))
         .fallback(asset)
@@ -256,7 +257,7 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (Shown, Vec<u8>)
         }
         None => Default::default(),
     };
-    let frame = frame::encode(id, &shown.mesh, &colors, &curvature, &clay);
+    let frame = frame::encode(id, &shown.mesh, &colors, &curvature, &clay, shown.own);
     (shown, frame)
 }
 
@@ -264,6 +265,9 @@ fn mesh_frame(revision: &Revision, id: u32, resolution: u32) -> (Shown, Vec<u8>)
 #[derive(Default)]
 struct Shown {
     mesh: barro_mesh::Mesh,
+    /// How many of the indices are of the model itself. The rest, after
+    /// them, are of the meshes it is built on.
+    own: u32,
     /// The side of a cell of the grid the model was meshed on.
     cell: f32,
     coarse: Option<Coarse>,
@@ -390,6 +394,7 @@ fn shown_mesh(revision: &Revision, resolution: u32) -> Shown {
         Some(program) => model_mesh(program, resolution),
         None => Default::default(),
     };
+    let own = mesh.indices.len() as u32;
     if let Some(reference) = &revision.reference {
         let read = reference_mesh(reference, resolution);
         let first = mesh.positions.len() as u32;
@@ -398,7 +403,12 @@ fn shown_mesh(revision: &Revision, resolution: u32) -> Shown {
         mesh.parts.extend(&read.parts);
         mesh.indices.extend(read.indices.iter().map(|i| first + i));
     }
-    Shown { mesh, cell, coarse }
+    Shown {
+        mesh,
+        own,
+        cell,
+        coarse,
+    }
 }
 
 /// The preview of the meshes a scene read. They are the same from one

@@ -6,6 +6,11 @@
 // Each model is drawn like in the viewer: exactly, from the program of its
 // distance field on the GPU (sdf.js), or as its mesh where there is no WebGPU
 // and while the camera moves, when the rays are more than a GPU can follow.
+//
+// A model built on a mesh that was read (a shirt on a body) is drawn with
+// that mesh, in grey, and looked at from where the model itself is. The
+// person can leave the mesh out; that is only a way of looking, and nothing
+// of it is sent.
 
 import * as THREE from 'three';
 import { OrbitControls } from '/vendor/OrbitControls.js';
@@ -22,6 +27,8 @@ function el(tag, className, text) {
 
 const mode = () => $('opt-mode').value;
 const surface = () => $('opt-surface').value;
+// Whether the meshes the models are built on are drawn with them.
+const reference = () => $('opt-reference').checked;
 
 let sheet = null; // what /grade/sheet answered
 let cards = [];
@@ -73,12 +80,23 @@ function geometryOf(buffer) {
   offset += vertices * 4;
   const curvature = new Uint8Array(buffer, offset, vertices * 4);
   offset += vertices * 4;
+  const index = new Uint32Array(buffer, offset, indices);
+  offset += indices * 4;
+  // Only a model built on a mesh that was read has these: the clay with the
+  // grey of that mesh, and how many of the indices are of the model itself.
+  const built = vertices > 0 && buffer.byteLength >= offset + vertices * 4 + 4;
+  const clay = built ? new Uint8Array(buffer, offset, vertices * 4) : null;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geometry.userData = { parts: linear(parts, vertices), curvature: linear(curvature, vertices) };
+  geometry.userData = {
+    parts: linear(parts, vertices),
+    curvature: linear(curvature, vertices),
+    clay: clay && linear(clay, vertices),
+    own: built ? view.getUint32(offset + vertices * 4, true) : indices,
+  };
   geometry.setAttribute('color', geometry.userData.parts);
-  geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(buffer, offset, indices), 1));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
   return geometry;
 }
 
@@ -203,13 +221,38 @@ function dress(card) {
   const m = mode();
   card.view.classList.toggle('light', m === 'silhouette');
   if (!card.mesh) return;
-  const colored = m === 'parts' || m === 'curvature';
+  const data = card.mesh.geometry.userData;
+  // In clay, the mesh a model is built on is grey: the clay then has
+  // colours of its own. Left out, what is drawn is all clay.
+  const greyed = m === 'clay' && Boolean(data.clay) && reference();
+  const colored = m === 'parts' || m === 'curvature' || greyed;
   card.mesh.material = m === 'silhouette' ? card.ink : card.material;
   card.material.vertexColors = colored;
   card.material.color.copy(colored ? new THREE.Color(0xffffff) : CLAY);
   card.material.needsUpdate = true;
-  const data = card.mesh.geometry.userData;
-  card.mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : data.parts);
+  card.mesh.geometry.setAttribute('color', m === 'curvature' ? data.curvature : m === 'parts' ? data.parts : (data.clay ?? data.parts));
+  // The triangles of the model come first, those of the mesh after them.
+  card.mesh.geometry.setDrawRange(0, reference() ? Infinity : data.own);
+}
+
+// Gives the exact picture of a card the model with the mesh it is built on,
+// or the model alone when the person left the mesh out.
+async function showProgram(card) {
+  if (!card.exact) return;
+  const turn = (card.turn = (card.turn ?? 0) + 1);
+  let program = card.whole;
+  if (!reference() && sheet.models[card.index].reference) {
+    card.alone ??= fetch(`/grade/alone/${sheet.sheet}/${card.index}`)
+      .then((response) => (response.ok ? response.arrayBuffer() : null))
+      .catch(() => null);
+    const alone = await card.alone;
+    if (alone && isProgram(alone)) program = alone;
+    else card.alone = null; // it can be asked for again
+  }
+  if (turn !== card.turn || card.program === program) return;
+  card.program = program;
+  // The samples of a mesh may still be on their way.
+  await card.exact.setProgram(program);
 }
 
 function applyMode() {
@@ -260,14 +303,18 @@ async function load(card) {
     hint.textContent = 'This model has no shape.';
     return;
   }
-  const box = new THREE.Box3(new THREE.Vector3(...info.min), new THREE.Vector3(...info.max));
+  // A model built on a mesh is looked at where the model is: a glove on a
+  // whole body would otherwise be a speck.
+  const [low, high] = sheet.models[card.index].box ?? [info.min, info.max];
+  const box = new THREE.Box3(new THREE.Vector3(...low), new THREE.Vector3(...high));
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   card.center = sphere.center;
   card.radius = sphere.radius;
   const exact = gpu && (await createRenderer(card.exactCanvas, gpu));
   if (exact) {
-    await exact.setProgram(program);
     card.exact = exact;
+    card.whole = program;
+    await showProgram(card);
   } else if (!(await meshScene(card))) {
     hint.textContent = 'Could not draw this model.';
     return;
@@ -378,6 +425,7 @@ function build() {
   $('scale-high').textContent = sheet.scale[1];
   $('nothing').hidden = true;
   $('about').hidden = $('send').hidden = $('options').hidden = false;
+  $('reference').hidden = !sheet.models.some((model) => model.reference);
 
   const described = sheet.criteria.filter((c) => c.description);
   $('criteria').replaceChildren(...described.flatMap((c) => [el('dt', null, c.name), el('dd', null, c.description)]));
@@ -454,6 +502,10 @@ $('opt-mode').addEventListener('change', applyMode);
 // The mesh of a model is only asked for when it is wanted.
 $('opt-surface').addEventListener('change', async () => {
   if (surface() === 'mesh') await Promise.all(cards.filter((c) => c.radius && !c.scene).map(meshScene));
+  applyMode();
+});
+$('opt-reference').addEventListener('change', async () => {
+  await Promise.all(cards.map(showProgram));
   applyMode();
 });
 $('btn-reset').addEventListener('click', () => {

@@ -279,10 +279,10 @@ struct GradedModel {
     /// What the model is a version of, such as "mouse". Models of the same group share a row of the page, under that heading, and a name only has to be new within its group.
     #[serde(default)]
     group: Option<String>,
-    /// A scene file in the Barro language (`.barro`). A relative path is looked for in the output folder first.
+    /// A scene file in the Barro language (`.barro`). A relative path is looked for in the output folder first. A `mesh(...)` in it is read from the folder of the scene.
     #[serde(default)]
     file: Option<String>,
-    /// The scene itself, instead of `file`.
+    /// The scene itself, instead of `file`. A `mesh(...)` in it is read from the output folder.
     #[serde(default)]
     script: Option<String>,
 }
@@ -1215,6 +1215,11 @@ impl Barro {
             });
         }
         let mut candidates: Vec<Candidate> = Vec::new();
+        // A scene in a file reads its meshes from the folder it is in, as
+        // the command line does; one given as a script has no folder, and
+        // reads them from the output folder, as `eval` does. Scenes of one
+        // folder share what they read.
+        let mut folders: Vec<(PathBuf, Arc<dyn Meshes>)> = Vec::new();
         for model in models {
             let name = model.name.trim().to_string();
             let group = model.group.map(|g| g.trim().to_string());
@@ -1225,16 +1230,34 @@ impl Barro {
                     "error: every model needs a name of its own in its group, got `{name}` empty or twice\n  fix: rename it, the grades come back under that name"
                 ));
             }
-            let script = match (model.file, model.script) {
-                (Some(file), None) => self.read_scene(&name, &file)?,
-                (None, Some(script)) => script,
+            let (script, meshes) = match (model.file, model.script) {
+                (Some(file), None) => {
+                    let (script, path) = self.read_scene(&name, &file)?;
+                    let folder = match path.parent() {
+                        Some(folder) if !folder.as_os_str().is_empty() => folder.to_path_buf(),
+                        _ => PathBuf::from("."),
+                    };
+                    let known = folders.iter().find(|(known, _)| *known == folder);
+                    let meshes = match known {
+                        Some((_, meshes)) => meshes.clone(),
+                        None if folder == *self.out_dir => self.meshes.clone(),
+                        None => {
+                            let meshes: Arc<dyn Meshes> =
+                                Arc::new(Files(Library::new(folder.clone())));
+                            folders.push((folder, meshes.clone()));
+                            meshes
+                        }
+                    };
+                    (script, meshes)
+                }
+                (None, Some(script)) => (script, self.meshes.clone()),
                 _ => {
                     return Err(format!(
                         "error: model `{name}` needs either `file` or `script`\n  fix: give the path of its `.barro` scene in `file`"
                     ))
                 }
             };
-            let revision = Engine::with_meshes(self.meshes.clone())
+            let revision = Engine::with_meshes(meshes)
                 .load(&script)
                 .map_err(|errors| {
                     let mut lines = vec![format!("error: model `{name}` does not build")];
@@ -1261,9 +1284,9 @@ impl Barro {
         })
     }
 
-    /// The scene in `file`: in the output folder when the path is relative
-    /// and it is there, else where the path says.
-    fn read_scene(&self, model: &str, file: &str) -> Result<String, String> {
+    /// The scene in `file` and where it was read from: in the output folder
+    /// when the path is relative and it is there, else where the path says.
+    fn read_scene(&self, model: &str, file: &str) -> Result<(String, PathBuf), String> {
         let inside = self.out_dir.join(file);
         let path = if Path::new(file).is_relative() && inside.is_file() {
             inside
@@ -1284,12 +1307,13 @@ impl Barro {
             }
             _ => {}
         }
-        std::fs::read_to_string(&path).map_err(|e| {
-            format!(
+        match std::fs::read_to_string(&path) {
+            Ok(script) => Ok((script, path)),
+            Err(e) => Err(format!(
                 "error: could not read the file of model `{model}`, {}: {e}\n{fix}",
                 path.display()
-            )
-        })
+            )),
+        }
     }
 
     /// The picture in `file`: in the output folder when the path is relative

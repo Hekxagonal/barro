@@ -5,6 +5,11 @@
 //! and the grades wanted for each. The page `/grade` draws them and sends the
 //! grades back, which [`Viewer::answer`] waits for. It is the only thing a
 //! page can send: the scene itself stays read-only.
+//!
+//! A model built on a mesh that was read is drawn with that mesh, in grey,
+//! as the viewer draws it: a shirt cannot be judged without the body under
+//! it. The page can leave the mesh out, which changes nothing of what it
+//! sends back.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -194,11 +199,22 @@ pub(crate) async fn sheet(State(shared): State<Arc<Shared>>) -> Response {
             "name": c.name,
             "description": c.description,
         })).collect::<Vec<_>>(),
-        "models": open.sheet.models.iter().map(|m| json!({
-            "name": m.name,
-            "group": m.group,
-            "parts": m.revision.parts.len(),
-        })).collect::<Vec<_>>(),
+        "models": open.sheet.models.iter().map(|m| {
+            let mut model = json!({
+                "name": m.name,
+                "group": m.group,
+                "parts": m.revision.parts.len(),
+            });
+            // A model drawn with the meshes its scene read says so, and
+            // where it is itself: the page looks at the model, not at the
+            // whole of what is around it.
+            if let (Some(_), Some(program)) = (&m.revision.reference, &m.revision.program) {
+                let bounds = program.bounds();
+                model["reference"] = json!(true);
+                model["box"] = json!([bounds.min.to_array(), bounds.max.to_array()]);
+            }
+            model
+        }).collect::<Vec<_>>(),
         "answer": answer.as_deref().map(answer_json),
     });
     no_cache("application/json", body.to_string())
@@ -213,7 +229,22 @@ fn candidate(shared: &Shared, id: u32, index: usize) -> Option<(Arc<Open>, Arc<R
     Some((open, revision))
 }
 
+/// A model as a program, with the meshes its scene read.
 pub(crate) async fn sdf(
+    State(shared): State<Arc<Shared>>,
+    Path((id, index)): Path<(u32, usize)>,
+) -> Response {
+    match candidate(&shared, id, index) {
+        Some((_, revision)) => no_cache(
+            "application/octet-stream",
+            frame::encode_sdf(index as u32, revision.shown.as_deref()),
+        ),
+        None => (StatusCode::NOT_FOUND, REPLACED).into_response(),
+    }
+}
+
+/// The same without those meshes, for a page that leaves them out.
+pub(crate) async fn alone(
     State(shared): State<Arc<Shared>>,
     Path((id, index)): Path<(u32, usize)>,
 ) -> Response {

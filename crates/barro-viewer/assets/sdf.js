@@ -34,6 +34,38 @@ function gridOf(id, wanted) {
   return grid;
 }
 
+// The samples of a set of grids on the GPU, by the ids of the grids. The
+// canvases of a page share them: twelve shirts on one body are one copy of
+// the body, kept while a canvas draws from it.
+function holdSamples(gpu, key, parts) {
+  gpu.samples ??= new Map();
+  let set = gpu.samples.get(key);
+  if (!set) {
+    const words = parts.reduce((sum, part) => sum + part.length, 0);
+    // A storage buffer cannot be empty.
+    const buffer = gpu.device.createBuffer({
+      size: Math.max(words * 4, 64),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    let at = 0;
+    for (const part of parts) {
+      gpu.device.queue.writeBuffer(buffer, at * 4, part);
+      at += part.length;
+    }
+    set = { buffer, users: 0 };
+    gpu.samples.set(key, set);
+  }
+  set.users++;
+  return set.buffer;
+}
+
+function dropSamples(gpu, key) {
+  const set = gpu.samples.get(key);
+  if (!set || --set.users > 0) return;
+  set.buffer.destroy();
+  gpu.samples.delete(key);
+}
+
 export const isProgram = (buffer) => buffer.byteLength >= 64 && new DataView(buffer).getUint32(0, true) === MAGIC;
 
 // What a frame says without a GPU: the revision, whether there is anything
@@ -128,8 +160,8 @@ export async function createRenderer(canvas, shared) {
 
   // The samples on the GPU, and the grids they are of: a program on the same
   // meshes as the one before uses them as they are.
-  let samples = storage(new Uint32Array(0));
   let sampled = '';
+  let samples = holdSamples(gpu, sampled, []);
 
   let target = null; // the picture being made, copied to the canvas when whole
   let current = 0; // the last picture asked for: an older one gives up
@@ -238,18 +270,9 @@ export async function createRenderer(canvas, shared) {
       return Promise.all(ids.map((id) => gridOf(id, ids)))
         .then((parts) => {
           if (turn !== asked || gpu.lost) return false;
-          const words = parts.reduce((sum, part) => sum + part.length, 0);
           if (parts.some((part, i) => part.length !== table[i * 4 + 2] * 512)) throw new Error('a grid is not the size its program says');
-          const all = device.createBuffer({
-            size: Math.max(words * 4, 64),
-            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-          });
-          let at = 0;
-          for (const part of parts) {
-            device.queue.writeBuffer(all, at * 4, part);
-            at += part.length;
-          }
-          samples.destroy();
+          const all = holdSamples(gpu, ids.join(), parts);
+          dropSamples(gpu, sampled);
           samples = all;
           sampled = ids.join();
           return set();

@@ -433,6 +433,158 @@ fn an_agent_can_ask_the_user_to_grade_models() {
     assert!(log.contains(r#""tool":"grade""#), "{log}");
 }
 
+/// What a page gets from an address of the viewer: the status line and the
+/// bytes after the headers.
+fn fetch(port: u16, path: &str) -> (String, Vec<u8>) {
+    use std::io::Read;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let status = String::from_utf8_lossy(&answer[..end]);
+    let status = status.lines().next().unwrap_or_default().to_string();
+    (status, answer[end + 4..].to_vec())
+}
+
+#[test]
+fn the_grading_page_gets_the_mesh_a_model_was_built_on() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-grade-mesh-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start_with(&dir, &["--viewer", "--port", "0"]);
+
+    // A body made elsewhere, in the output folder, and a copy of it under
+    // another name beside a scene in a folder of its own.
+    let body = "torso = ellipsoid(size[0.4, 0.7, 0.3])\nhead = sphere(at: torso.top, r: 0.3)\nbody = blend(torso, head, k: 0.1)";
+    let (error, text, _) = client.call("eval", json!({"script": body}));
+    assert!(!error, "{text}");
+    let (error, text, _) = client.call("export", json!({"format": "stl", "height_mm": 170}));
+    assert!(!error && dir.join("body.stl").is_file(), "{text}");
+    let kit = dir.join("kit");
+    std::fs::create_dir_all(&kit).unwrap();
+    std::fs::copy(dir.join("body.stl"), kit.join("torso.stl")).unwrap();
+    let hat = |file: &str| {
+        format!("body = mesh(\"{file}\", height: 1.7)\nhat = sphere(at: body.top, r: 0.2)")
+    };
+    std::fs::write(kit.join("hat.barro"), hat("torso.stl")).unwrap();
+    let grades = json!([{"name": "fit"}]);
+
+    // A scene given as a script has no folder of its own: its meshes are
+    // read from the output folder, where `torso.stl` is not.
+    let (error, text, _) = client.call(
+        "grade",
+        json!({"models": [{"name": "lost", "script": hat("torso.stl")}], "grades": grades}),
+    );
+    assert!(
+        error
+            && text.contains("model `lost` does not build")
+            && text.contains("there is no file `torso.stl`"),
+        "{text}"
+    );
+
+    // A scene in a file reads them from the folder it is in.
+    let (error, text, _) = client.call(
+        "grade",
+        json!({
+            "models": [
+                {"name": "from a file", "file": kit.join("hat.barro")},
+                {"name": "from a script", "script": hat("body.stl")},
+                {"name": "plain", "script": "ball = sphere(r: 0.5)"}
+            ],
+            "grades": grades
+        }),
+    );
+    assert!(
+        !error && text.starts_with("3 models are to grade at http://localhost:"),
+        "{text}"
+    );
+    let port: u16 = text
+        .split("http://localhost:")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|port| port.parse().ok())
+        .expect("the address of the page");
+
+    // The sheet says which models are drawn with a mesh, and where the
+    // model itself is: the hat, not the body under it.
+    let (status, sheet) = fetch(port, "/grade/sheet");
+    assert!(status.contains("200"), "{status}");
+    let sheet: Value = serde_json::from_slice(&sheet).unwrap();
+    for model in 0..2 {
+        let model = &sheet["models"][model];
+        assert_eq!(model["reference"], true, "{model}");
+        let (low, high) = (&model["box"][0], &model["box"][1]);
+        let tall = high[1].as_f64().unwrap() - low[1].as_f64().unwrap();
+        assert!((tall - 0.4).abs() < 1e-3, "{model}");
+        assert!(low[1].as_f64().unwrap() > 1.4, "{model}");
+    }
+    let plain = sheet["models"][2].as_object().unwrap();
+    assert!(!plain.contains_key("reference") && !plain.contains_key("box"));
+
+    // The program of such a model names the grid of its mesh, whose samples
+    // the page asks for apart, once; without the mesh it names none.
+    let word = |frame: &[u8], at: usize| u32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+    let number = |frame: &[u8], at: usize| f32::from_bits(word(frame, at));
+    let mut names = Vec::new();
+    for model in 0..2 {
+        let (status, whole) = fetch(port, &format!("/grade/sdf/1/{model}"));
+        assert!(
+            status.contains("200") && whole.starts_with(b"BSDF"),
+            "{status}"
+        );
+        assert_eq!(number(&whole, 16 + 4 * 11), 1.0);
+        // The box of what is drawn starts at the feet of the body.
+        assert!(number(&whole, 16 + 4).abs() < 0.02);
+        let table = 64 + word(&whole, 8) as usize * 64 + word(&whole, 12) as usize * 48;
+        names.push(format!(
+            "{:08x}{:08x}",
+            word(&whole, table + 4),
+            word(&whole, table)
+        ));
+        let (status, alone) = fetch(port, &format!("/grade/alone/1/{model}"));
+        assert!(
+            status.contains("200") && alone.starts_with(b"BSDF"),
+            "{status}"
+        );
+        assert_eq!(number(&alone, 16 + 4 * 11), 0.0);
+        assert!(number(&alone, 16 + 4) > 1.4);
+
+        // The mesh for a page without a GPU has both, the triangles of the
+        // model first, and says how many of them there are.
+        let (status, mesh) = fetch(port, &format!("/grade/mesh/1/{model}"));
+        assert!(
+            status.contains("200") && mesh.starts_with(b"BARR"),
+            "{status}"
+        );
+        let (vertices, indices) = (word(&mesh, 8) as usize, word(&mesh, 12) as usize);
+        assert_eq!(mesh.len(), 16 + vertices * 36 + indices * 4 + 4);
+        let own = word(&mesh, mesh.len() - 4) as usize;
+        assert!(
+            own > 300 && own.is_multiple_of(3) && indices - own > 300,
+            "{own} of {indices}"
+        );
+    }
+    // The same file under two names is the same samples.
+    assert_eq!(names[0], names[1]);
+    let (status, samples) = fetch(port, &format!("/grid/{}", names[0]));
+    assert!(status.contains("200") && samples.len() > 10_000, "{status}");
+
+    // A model that reads no mesh is sent as it always was.
+    let (_, whole) = fetch(port, "/grade/sdf/1/2");
+    let (_, alone) = fetch(port, "/grade/alone/1/2");
+    assert_eq!(whole, alone);
+    let (_, mesh) = fetch(port, "/grade/mesh/1/2");
+    let (vertices, indices) = (word(&mesh, 8) as usize, word(&mesh, 12) as usize);
+    assert_eq!(mesh.len(), 16 + vertices * 32 + indices * 4);
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A sheet of a figure with a head and a snout: front, right side and back,
 /// grey on white.
 fn write_sheet(path: &std::path::Path) {

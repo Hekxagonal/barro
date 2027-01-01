@@ -32,8 +32,10 @@
 //! are megabytes. In the storage of the shader they follow each other in
 //! the order of this list.
 //!
-//! A mesh frame of a model built on a mesh that was read has one more block
-//! at its end, `u8 clay[4 * vertices]`: the clay, and the grey of that mesh.
+//! A mesh frame of a model built on a mesh that was read has two more blocks
+//! at its end: `u8 clay[4 * vertices]`, the clay and the grey of that mesh,
+//! and `u32 own`, how many of the indices are of the model itself. The ones
+//! after them are of the meshes it is built on, which a page can leave out.
 
 use barro_mesh::Mesh;
 use barro_sdf::{Field, Program, FIELD_BLOCK};
@@ -90,8 +92,16 @@ pub fn encode_grid(field: &Field) -> Vec<u8> {
 }
 
 /// `colors` and `curvature` hold four bytes per vertex of `mesh`, and so
-/// does `clay` when it is not empty.
-pub fn encode(revision: u32, mesh: &Mesh, colors: &[u8], curvature: &[u8], clay: &[u8]) -> Vec<u8> {
+/// does `clay` when it is not empty. `own` is how many of the indices are of
+/// the model itself, and is only said in a frame with `clay`.
+pub fn encode(
+    revision: u32,
+    mesh: &Mesh,
+    colors: &[u8],
+    curvature: &[u8],
+    clay: &[u8],
+    own: u32,
+) -> Vec<u8> {
     debug_assert_eq!(colors.len(), mesh.positions.len() * 4);
     debug_assert_eq!(curvature.len(), mesh.positions.len() * 4);
     let vertices = mesh.positions.len();
@@ -113,6 +123,9 @@ pub fn encode(revision: u32, mesh: &Mesh, colors: &[u8], curvature: &[u8], clay:
         out.extend_from_slice(&i.to_le_bytes());
     }
     out.extend_from_slice(clay);
+    if !clay.is_empty() {
+        out.extend_from_slice(&own.to_le_bytes());
+    }
     out
 }
 
@@ -192,10 +205,20 @@ mod tests {
         assert!(grey > 100 && warm > 100);
         let alone = barro_mesh::extract(&ball, MeshOptions::new(24));
         assert!(palette::clay_colors(&ball, &alone).is_empty());
-        let framed = encode(1, &mesh, &clay, &clay, &clay);
+        let own = mesh.indices.len() as u32 - 3;
+        let framed = encode(1, &mesh, &clay, &clay, &clay, own);
         assert_eq!(
             framed.len(),
-            16 + mesh.positions.len() * 36 + mesh.indices.len() * 4
+            16 + mesh.positions.len() * 36 + mesh.indices.len() * 4 + 4
+        );
+        // After the clay, how many of the indices are of the model itself;
+        // a frame without clay ends as it always did.
+        assert_eq!(framed[framed.len() - 4..], own.to_le_bytes());
+        let colors = palette::vertex_colors(&ball, &alone);
+        let plain = encode(1, &alone, &colors, &colors, &[], 0);
+        assert_eq!(
+            plain.len(),
+            16 + alone.positions.len() * 32 + alone.indices.len() * 4
         );
     }
 }
