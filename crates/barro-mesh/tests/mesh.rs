@@ -879,12 +879,123 @@ mod in_place {
         let error = export_in_place(&pieces, &whole, &path, too_small).unwrap_err();
         let message = error.to_string();
         assert!(
-            message.contains("`low`") && message.contains("use a cell of at least"),
+            message.contains("`low`") && message.contains("The smallest cell for it is about 0.0"),
             "{message}"
         );
         assert!(export(&whole, &path, too_small).is_err());
         std::fs::remove_dir_all(&folder).ok();
     }
+}
+
+/// A loose lock of hair 1 long and 0.01 thick, three strands that narrow.
+fn long_thin_lock() -> Program {
+    let strand = |dx: f32| {
+        Node::sweep(
+            vec![
+                (Vec3::new(dx, 1.0, 0.0), 0.005),
+                (Vec3::new(dx + 0.02, 0.6, 0.01), 0.005),
+                (Vec3::new(dx - 0.01, 0.3, 0.0), 0.004),
+                (Vec3::new(dx, 0.0, 0.0), 0.002),
+            ],
+            0,
+        )
+    };
+    Program::compile(&Node::blend(
+        Node::blend(strand(-0.008), strand(0.0), 0.004),
+        strand(0.008),
+        0.004,
+    ))
+}
+
+#[test]
+fn a_grid_kept_in_blocks_gives_the_mesh_of_the_whole_grid() {
+    let sorted = |mesh: &barro_mesh::Mesh| {
+        let mut triangles: Vec<[[u32; 3]; 3]> = mesh
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let mut corners =
+                    [0, 1, 2].map(|i| mesh.positions[t[i] as usize].map(f32::to_bits));
+                // The same triangle whatever corner it starts at.
+                let first = (0..3).min_by_key(|i| corners[*i]).unwrap();
+                corners.rotate_left(first);
+                corners
+            })
+            .collect();
+        triangles.sort();
+        triangles
+    };
+    for (program, resolution) in [
+        (two_spheres(0.3), 70),
+        (long_thin_lock(), 400),
+        // Two sheets that touch: the grid is changed before it is meshed.
+        (
+            Program::compile(&Node::blend(
+                Node::sphere(Vec3::new(-0.5, 0.0, 0.0), 0.5, 0),
+                Node::sphere(Vec3::new(0.51, 0.0, 0.0), 0.5, 1),
+                0.0,
+            )),
+            37,
+        ),
+    ] {
+        for sharp in [false, true] {
+            let options = MeshOptions { resolution, sharp };
+            let shift = Vec3::new(0.37, 0.19, 0.71);
+            let whole = barro_mesh::extract_shifted(&program, options, shift);
+            let blocks = barro_mesh::extract_in_blocks(&program, options, shift);
+            assert!(whole.triangle_count() > 1000);
+            assert_eq!(whole.positions.len(), blocks.positions.len());
+            assert!(sorted(&whole) == sorted(&blocks), "{resolution} {sharp}");
+            assert_eq!(whole.edge_defects(), blocks.edge_defects());
+        }
+    }
+}
+
+#[test]
+fn a_long_thin_part_is_exported_with_a_small_cell() {
+    use barro_mesh::export::{export, ExportOptions, Format};
+    let lock = long_thin_lock();
+    let folder = std::env::temp_dir().join(format!("barro-long-lock-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("lock.stl");
+    // 750 mm long, as the lock of the issue: 0.4 mm was refused, with 1875
+    // cells along it, and 0.25 mm takes 3000.
+    let options = |cell_mm: f32| ExportOptions {
+        format: Format::Stl,
+        height_mm: 750.0,
+        mm_per_unit: None,
+        resolution: 200,
+        cell_mm: Some(cell_mm),
+        max_triangles: None,
+    };
+    let coarse = export(&lock, &path, options(0.75)).unwrap();
+    let fine = export(&lock, &path, options(0.25)).unwrap();
+    assert!(fine.watertight, "{fine:?}");
+    assert_eq!(fine.pieces, 1, "{fine:?}");
+    // Triangles follow the surface: 9 times as many for a cell 3 times
+    // smaller, where the box has 27 times the cells.
+    let ratio = fine.triangles as f32 / coarse.triangles as f32;
+    assert!((7.5..10.5).contains(&ratio), "{ratio}");
+    assert!((fine.size_mm[2] - 750.0).abs() < 0.5, "{fine:?}");
+
+    // The limit that stays is about the surface: a cell this small is too
+    // much for the lock, and the refusal says which cell is not.
+    let error = export(&lock, &path, options(0.05)).unwrap_err().to_string();
+    assert!(
+        error.contains("too small for the model")
+            && error.contains("The smallest cell for it is about 0."),
+        "{error}"
+    );
+    let named: f32 = error
+        .split("is about ")
+        .nth(1)
+        .and_then(|rest| rest.split(" mm").next())
+        .and_then(|cell| cell.parse().ok())
+        .unwrap_or_else(|| panic!("{error}"));
+    assert!((0.05..0.15).contains(&named), "{error}");
+    // And the cell it names is one that works.
+    assert!(export(&lock, &path, options(named)).is_ok(), "{named}");
+    std::fs::remove_dir_all(&folder).ok();
 }
 
 #[test]

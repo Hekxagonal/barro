@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use barro_sdf::Program;
 
-use crate::{extract_shifted, Mesh, MeshOptions, MAX_RESOLUTION};
+use crate::{try_extract_shifted, Mesh, MeshOptions, TooFine, MAX_CELLS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -61,9 +61,10 @@ pub struct ExportOptions {
     /// Grid cells along the longest side of the model.
     pub resolution: u32,
     /// Side of a grid cell in millimetres, instead of `resolution`: the same
-    /// detail for a piece of any size. The grid never has more than
-    /// [`MAX_RESOLUTION`] cells along a side: a cell too small for the piece
-    /// is refused.
+    /// detail for a piece of any size. What a grid costs follows the surface
+    /// of the piece, so a long thin one can have up to [`MAX_CELLS`] cells
+    /// along its length; a cell too small for the piece is refused, with the
+    /// smallest one that it can have.
     pub cell_mm: Option<f32>,
     /// Most triangles the file may have. A mesh with more is thinned where
     /// the surface is flat; `None` keeps every triangle of the grid.
@@ -119,7 +120,11 @@ struct Built {
 
 /// Meshes `program` with sharp vertices at `resolution` cells, and thins the
 /// mesh to `max_triangles` when it has more.
-fn build(program: &Program, resolution: u32, max_triangles: Option<usize>) -> Built {
+fn build(
+    program: &Program,
+    resolution: u32,
+    max_triangles: Option<usize>,
+) -> Result<Built, TooFine> {
     // A pinched edge depends on where the grid falls on the model: other
     // placements are tried, and the cleanest mesh is kept.
     const SHIFTS: [[f32; 3]; 8] = [
@@ -138,7 +143,7 @@ fn build(program: &Program, resolution: u32, max_triangles: Option<usize>) -> Bu
     };
     let mut best: Option<(Mesh, (usize, usize))> = None;
     for shift in SHIFTS {
-        let mesh = extract_shifted(program, mesh_options, shift.into());
+        let mesh = try_extract_shifted(program, mesh_options, shift.into())?;
         let defects = mesh.edge_defects();
         if best.as_ref().is_none_or(|(_, kept)| defects < *kept) {
             best = Some((mesh, defects));
@@ -162,12 +167,40 @@ fn build(program: &Program, resolution: u32, max_triangles: Option<usize>) -> Bu
             (mesh, (open_edges, pinched_edges)) = (thin, defects);
         }
     }
-    Built {
+    Ok(Built {
         mesh,
         thinned_from,
         open_edges,
         pinched_edges,
-    }
+    })
+}
+
+/// [`build`] for `what`, with a grid its surface does not fit in said in
+/// millimetres.
+fn build_piece(
+    program: &Program,
+    resolution: u32,
+    options: &ExportOptions,
+    mm_per_unit: f32,
+    what: &str,
+) -> io::Result<Built> {
+    build(program, resolution, options.max_triangles).map_err(|fits| {
+        let longest_mm = program.bounds().size().max_element() * mm_per_unit;
+        let asked = longest_mm / resolution as f32;
+        let smallest = smallest_cell(longest_mm, fits.cells);
+        invalid(&format!(
+            "a cell of {asked:.3} mm is too small for {what}: the surface is too large for that many cells. The smallest cell for it is about {smallest} mm; for a smaller one, export it in parts, each on a grid of its own"
+        ))
+    })
+}
+
+/// The side of a cell, in millimetres, when `cells` of them go along
+/// `longest_mm`, rounded up to two digits that mean something.
+fn smallest_cell(longest_mm: f32, cells: u32) -> String {
+    let cell = longest_mm / cells.max(1) as f32;
+    let digits = (1 - cell.log10().floor() as i32).clamp(0, 6);
+    let unit = 10f32.powi(digits);
+    format!("{:.*}", digits as usize, (cell * unit).ceil() / unit)
 }
 
 impl Built {
@@ -225,10 +258,10 @@ fn cells(
     }
     let longest_mm = program.bounds().size().max_element() * mm_per_unit;
     let cells = (longest_mm / cell_mm).ceil();
-    if cells > MAX_RESOLUTION as f32 {
+    if cells > MAX_CELLS as f32 {
         return Err(invalid(&format!(
-            "a cell of {cell_mm} mm asks for {cells} cells along the longest side of {what}, and the most is {MAX_RESOLUTION}: use a cell of at least {:.3} mm",
-            longest_mm / MAX_RESOLUTION as f32 + 0.0005
+            "a cell of {cell_mm} mm asks for {cells} cells along the longest side of {what}, and the most is {MAX_CELLS}: use a cell of at least {} mm",
+            smallest_cell(longest_mm, MAX_CELLS)
         )));
     }
     // A piece of a few cells is still meshed with enough of them to close.
@@ -240,7 +273,7 @@ fn cells(
 pub fn export(program: &Program, path: &Path, options: ExportOptions) -> io::Result<Report> {
     let (mm_per_unit, _) = scale(program, &options)?;
     let resolution = cells(program, &options, mm_per_unit, "the model")?;
-    let built = build(program, resolution, options.max_triangles);
+    let built = build_piece(program, resolution, &options, mm_per_unit, "the model")?;
     let (bytes, _) = encode_scaled(&built.mesh, options.format, mm_per_unit)?;
     std::fs::write(path, &bytes)?;
     Ok(built.report(mm_per_unit, bytes.len() as u64))
@@ -290,7 +323,7 @@ pub fn export_in_place(
     for piece in pieces {
         let what = format!("`{}`", piece.name);
         let resolution = cells(piece.program, &options, mm_per_unit, &what)?;
-        let part = build(piece.program, resolution, options.max_triangles);
+        let part = build_piece(piece.program, resolution, &options, mm_per_unit, &what)?;
         if part.mesh.is_empty() {
             return Err(invalid(&format!("{what} has no surface to export")));
         }
