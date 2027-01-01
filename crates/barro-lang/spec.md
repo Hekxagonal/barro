@@ -229,6 +229,18 @@ glove = carve(keep(offset(hand, by: 0.004), inside: zone), offset(hand, by: 0.00
 
 The piece is where it is in the whole mesh and at the same size: give it the same `height`, `mm`, `up`, `turn` and `at` as the whole, which still mean the whole mesh. Read the same way, the piece stands for the whole in and just around the shape of `only`: there the views show the fine surface and `inspect` measures against it. Inside the box everything is as on the whole mesh, only finer: distances, the inside, `offset`, `keep`, `carve`, `on:`, `inspect`. Past the box the piece is not the mesh: it goes on a little, an eighth of the box, and ends flat, so an arm is a stump with a lid. Build only inside the box, cutting with the same shape (`keep(..., inside: zone)`), keep `offset` under a tenth of the box, and take anchors from the whole mesh: `hand.top`, `hand.local` and `hand.surface` are those of the stump. A box with nothing of the surface in it is an error.
 
+Hair, fur or a mane on a head that was read is not laid on the mesh. A line laid on a real head follows everything on it: it climbs over the ears as lumps and goes into the eye sockets. Fit a smooth shape to the head, a little larger than it, lay the locks on that shape and cut the whole by the mesh:
+
+```
+body  = mesh("body.glb", height: 1.7)
+skull = ellipsoid(at: body.local(0, 0.87, -0.15), size[0.125, 0.13, 0.135])   # fitted to the head in the views, a little larger
+face  = ellipsoid(at: body.local(0, 0.77, 0.75), size[0.1, 0.135, 0.125])     # what the hair leaves open
+locks = lock(spline[skull.top, skull.local(0, 0.5, -1.1), skull.local(0, -0.6, -1.2), skull.local(0, -1.5, -1)], width[0.02, 0.06, 0.06, 0.02], on: skull, copies: 16, around: skull.center, spread: 300, vary: 0.3)
+hair  = carve(blend(carve(skull, face, k: 0.02), locks, k: 0.015), offset(body, by: -0.004), k: 0)
+```
+
+The smooth shape is also the cap under the locks, so no scalp shows between them, and the mesh moved in a little (`by: -0.004`) is carved from the hair, so the hair sinks that much into the head and the two fuse in a print. `on:` with the mesh itself is for what hugs a surface where it is smooth: a strap, a seam, a band around an arm.
+
 `offset(shape, by: 0.04)` moves the surface out by that much; a negative number moves it in. It works on any shape, and what comes from a mesh becomes a part of the model, in clay. A mesh can be moved by about a tenth of its longest side at most. `keep(shape, inside: zone)` leaves only what of `shape` is inside `zone`. A piece that fits is the three together, as `shirt` above: the mesh moved out by the thickness of the piece plus the gap, kept where the piece is, and with the mesh moved out by the gap carved from it (`k: 0` keeps the cut clean). The gap is what the piece needs to go on: 0.2 to 0.4 mm for a printed part, so give it in units from the scale `inspect` reports.
 
 ## Anchors

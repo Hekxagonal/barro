@@ -720,6 +720,23 @@ All five exported; 18 of 18 scripts without error; 3.6 evals a session; 2.15 USD
 - The girl of the second run, the pig and the lion are in `examples/` and on the project page, the girl at its top with 40,000 triangles, since 9,000 melt her strands together; the page is built from `da1a774`, a commit of `main`: the first try was built from a commit of `dev` and failed, since GitHub deletes that branch when its pull request is merged.
 - A first try of the round started nothing: the login of the command line had run out, and every session ended with `unrecognized_model` before it reached the model. Nothing was spent.
 
+### Building on a model made elsewhere, asked for by three requests
+
+On 2027-01-01, with the engine of 0.4.0 and Opus 5.6 with the skill, into `eval-runs/mesh-opus56`: a first look, not a series yet. `eval/run.py` takes a line `request | file.stl` (or `.obj`, `.glb`), copies the file into the folder of the session and tells the agent to read it with `mesh` and build on it, with `--height` as the height of that model. The three: a bald cartoon man from words alone; a head of hair for that man, exported from the first session as an STL of 60 mm; a new head of hair for a bald girl made in another program (a GLB of 100,000 triangles, of the owner's other project and not in this repository, at 170 mm).
+
+| Request | Scripts without error | Evals | Looks | Guides read | Inspects | Exported | Minutes | Tokens written | USD |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the bald man | 4 of 4 | 4 | 9 | 2 | 3 | yes | 3.0 | 6098 | 0.60 |
+| hair for the man | 6 of 6 | 6 | 7 | 3 | 3 | yes | 6.2 | 7918 | 0.52 |
+| hair for the girl | 10 of 10 | 10 | 11 | 3 | 7 | yes | 13.5 | 11468 | 0.97 |
+
+The round cost 2.09 USD. No grades yet: the owner has the three pictures.
+
+- **Both hair sessions read the mesh, built on it and exported twice**, the hair alone and the hair with the figure (`with_mesh`), and cut the hair by the figure with `carve(..., offset(mesh, by: -d), k: 0)`, so it sinks a little into the head and the two fuse in a print. Both read the groups `meshes`, `locks` and `copies` before the first script. No script failed.
+- **The session of the girl read her head again with `only`**, on its own (a sphere around the head, `detail: 160`), and cut the hair by that finer piece.
+- **Neither laid its locks on the mesh, and that was the better choice.** Both put an ellipsoid fitted to the head where the head is, wrote `on:` with it, and cut the result by the mesh. Tried afterwards on the scene of the girl, with `on:` changed to the mesh (the whole one, and the piece read with `only`): the locks climb over the ears as lumps and the fringe goes into the eye sockets, since a line laid on a real head follows everything on it. A smooth shape fitted to the skull is the thing to lay hair on; the mesh is what it is cut by. `on:` with the mesh itself is for what hugs the surface where it is smooth: a strap, a seam, a band on a limb. Neither the guide nor the skill says this; the sessions found it alone.
+- The second session gave the mesh `height: 2` of its own choice and `mm: 60`, which is right; the third kept the 1.7 of the figure.
+
 ## Checks at the last update
 
 `cargo test --workspace`, `cargo clippy --workspace --all-targets` and `cargo fmt --all --check` pass. The viewer was last checked whole in a browser with WebGPU at `d70b632`: exact and mesh surfaces, the four view modes, orbit, wireframe and live update on save; the grading page on 2026-12-18. On the changes that made strokes into lines and that changed the profile of a sweep, only exact against mesh was compared. The row of the checks that names the parts needing supports was seen in a browser on 2026-12-23. The check of slender parts on the bed needs a height and does not show in the viewer. The checks of a scene for printing were seen in a browser on 2026-12-24 after the target line went in; a scene with `target display` was not opened in the viewer.

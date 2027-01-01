@@ -14,6 +14,11 @@ figures, `a mouse | references/mouse.png=front,right,back` (the path is taken
 from the folder of the list). The picture is copied into the folder of the
 session and the agent is told its name, not its views.
 
+A line may instead carry a model made elsewhere to build on,
+`a head of hair for the man | meshes/man.stl` (an STL, an OBJ or a GLB). It is
+copied into the folder of the session, where `mesh("man.stl")` finds it, and
+the agent is told its name and that `--height` is the height of that model.
+
 Every session is a paid model run: `--dry-run` shows the commands instead.
 Build first: `cargo build --release -p barro-mcp -p barro-cli`.
 """
@@ -39,6 +44,16 @@ PROMPT = (
 
 # What keeps a session to itself: no built-in tools, no settings files (they
 # also bring in CLAUDE.md, AGENTS.md, plugins and hooks) and no memory.
+# For a request that builds on a model made elsewhere: the height is that of the model.
+PROMPT_MESH = (
+    "Model {request} with the Barro tools. The model to build on is in {mesh}: read it with `mesh`, "
+    "build on it and do not model it again. It is {height} mm tall when printed, and what you make is printed with it. "
+    "Work as the server's instructions say, export what you made as 3MF when it is ready, "
+    "then stop and say in two lines what you made."
+)
+MESHES = (".stl", ".obj", ".glb")
+
+
 ISOLATION = ["--setting-sources", "", "--tools", "", "--strict-mcp-config"]
 ISOLATED_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
@@ -67,6 +82,11 @@ def parse(line: str, folder: pathlib.Path) -> tuple[str, pathlib.Path | None, li
     request, _, reference = (piece.strip() for piece in line.partition("|"))
     if not reference:
         return request, None, []
+    if reference.lower().endswith(MESHES):
+        path = (folder / reference).resolve()
+        if not path.is_file():
+            sys.exit(f"error: the mesh of `{request}` is not at {path}")
+        return request, path, []
     picture, _, views = reference.rpartition("=")
     if not picture or not views:
         sys.exit(f"error: `{line}` should end in picture=views, such as references/mouse.png=front,right,back")
@@ -104,10 +124,16 @@ def main() -> int:
         request, picture, views = parse(requests[i], args.requests.resolve().parent)
         folder = out / f"{i + 1:02d}-{re.sub(r'[^a-z0-9]+', '-', request.lower()).strip('-')[:40]}"
         folders.append(folder)
+        mesh = picture if picture and picture.suffix.lower() in MESHES else None
+        if mesh:
+            picture = None
+            prompt = PROMPT_MESH.format(request=request, height=args.height, mesh=mesh.name)
+        else:
+            prompt = PROMPT.format(request=request, height=args.height,
+                                   pictures=f"Pictures of it are in {picture.name}. " if picture else "")
         config = {"mcpServers": {"barro": {"command": str(server), "args": ["--out-dir", str(folder)]}}}
         command = [
-            "claude", "-p", PROMPT.format(request=request, height=args.height,
-                                          pictures=f"Pictures of it are in {picture.name}. " if picture else ""),
+            "claude", "-p", prompt,
             "--model", args.model,
             "--mcp-config", json.dumps(config),
             *ISOLATION,
@@ -129,6 +155,9 @@ def main() -> int:
             print(f"[{i + 1}] {request}: already run, skipped")
             continue
         folder.mkdir(parents=True, exist_ok=True)
+        if mesh:
+            # In the output folder of the server, where the scene of the session reads it from.
+            shutil.copy(mesh, folder / mesh.name)
         if picture:
             # In the output folder of the server, where a relative path is looked for first; the
             # true views are for the report, in a file the session has no tool to read.
