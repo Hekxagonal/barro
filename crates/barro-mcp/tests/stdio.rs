@@ -308,6 +308,104 @@ fn an_agent_can_model_look_and_export() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn an_agent_can_export_each_part_in_place_and_by_the_size_of_a_cell() {
+    let dir = std::env::temp_dir().join(format!("barro-mcp-parts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut client = Client::start(&dir);
+    let scene = "head = sphere(r: 0.5)\nhat = ellipsoid(at: (0, 0.8, 0), size[0.2, 0.1, 0.2])";
+    let (error, text, _) = client.call("eval", json!({"script": scene}));
+    assert!(!error, "{text}");
+
+    // Each shape as an object of its own, at the scale of the whole model
+    // (1.4 tall here): one file in a format that holds several.
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "glb", "height_mm": 140, "each_part": true, "cell_mm": 1}),
+    );
+    assert!(!error, "{text}");
+    assert!(dir.join("parts.glb").is_file(), "{text}");
+    assert!(
+        text.contains("part `head`: 100.0 x 100.0 x 100.0 mm"),
+        "{text}"
+    );
+    assert!(text.contains("part `hat`: 40.0 x 40.0 x 20.0 mm"), "{text}");
+    assert!(text.contains("2 parts in place, at "), "{text}");
+    // One file for each in STL.
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "stl", "height_mm": 150, "each_part": true, "name": "kit"}),
+    );
+    assert!(!error, "{text}");
+    assert!(
+        dir.join("kit-head.stl").is_file() && dir.join("kit-hat.stl").is_file(),
+        "{text}"
+    );
+    // One part where it is in the model, against the same part by itself.
+    let one = json!({"format": "stl", "height_mm": 150, "part": "hat"});
+    let (error, text, _) = client.call("export", one);
+    assert!(
+        !error && text.contains("300.0 x 300.0 x 150.0 mm"),
+        "{text}"
+    );
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "stl", "height_mm": 140, "part": "hat", "in_place": true}),
+    );
+    assert!(
+        !error
+            && text.contains("part `hat`: 40.0 x 40.0 x 20.0 mm")
+            && text.contains("1 part in place"),
+        "{text}"
+    );
+
+    // What does not go together, and a cell too small for the piece, say
+    // what to give instead.
+    for (arguments, said) in [
+        (
+            json!({"format": "stl", "height_mm": 150, "cell_mm": 1, "resolution": 100}),
+            "give one of them",
+        ),
+        (
+            json!({"format": "stl", "height_mm": 150, "each_part": true, "part": "hat"}),
+            "`part` with `in_place: true`",
+        ),
+        (
+            json!({"format": "stl", "height_mm": 150, "in_place": true}),
+            "`in_place` needs the `part`",
+        ),
+        (
+            json!({"format": "stl", "height_mm": 150, "each_part": true, "with_mesh": true}),
+            "leave `with_mesh` out",
+        ),
+        (
+            json!({"format": "stl", "height_mm": 150, "cell_mm": 0}),
+            "greater than zero",
+        ),
+        (
+            json!({"format": "stl", "height_mm": 150, "each_part": true, "cell_mm": 0.001}),
+            "`head`",
+        ),
+    ] {
+        let (error, text, _) = client.call("export", arguments);
+        assert!(error && text.contains(said), "{said}: {text}");
+    }
+    // A scene that is one shape has one part, and the answer says so.
+    let (error, text, _) = client.call("eval", json!({"script": "both = blend(head, hat)"}));
+    assert!(!error, "{text}");
+    let (error, text, _) = client.call(
+        "export",
+        json!({"format": "obj", "height_mm": 150, "each_part": true}),
+    );
+    assert!(
+        !error && text.contains("the scene is one shape, `both`"),
+        "{text}"
+    );
+
+    drop(client);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What the grading page does when the user presses the button.
 fn send_grades(port: u16, body: &Value) -> String {
     use std::io::Read;

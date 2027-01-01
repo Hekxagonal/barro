@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use barro_core::{Changes, Engine, LoadedMesh, Meshes, Placing, Revision};
 use barro_inspect::{inspect_against, Against, PartBox, Report};
 use barro_lang::Diagnostic;
-use barro_mesh::export::{export, ExportOptions, Format};
+use barro_mesh::export::{export, export_in_place, ExportOptions, Format, Piece};
 use barro_mesh::import::{usual_up, Placement, Region};
 use barro_mesh::library::Library;
 use barro_render::outline::{self, Mask, OutlineError};
@@ -258,12 +258,21 @@ struct ExportParams {
     /// File name without extension. Default: the name of the model.
     #[serde(default)]
     name: Option<String>,
-    /// Export only this part instead of the whole model.
+    /// Export only this part instead of the whole model: by itself, `height_mm` tall, unless `in_place` is true.
     #[serde(default)]
     part: Option<String>,
+    /// With `part`: write it where it is in the model and at the scale of the whole model, so `height_mm` is the height of the whole model. Default false.
+    #[serde(default)]
+    in_place: Option<bool>,
+    /// Write each shape of the scene that is not joined to another as an object of its own, in place and at the scale of the whole model: one named object for each in a "glb", "obj" or "3mf", one file for each in "stl". `resolution`, `cell_mm` and `triangles` are then for each of them. For a model printed in pieces, or hair kept apart from the head. Default false.
+    #[serde(default)]
+    each_part: Option<bool>,
     /// Mesh detail: grid cells along the longest side (32 to 512). Default 200.
     #[serde(default)]
     resolution: Option<u32>,
+    /// Side of a grid cell in millimetres, instead of `resolution`: the same detail whatever the size of the piece, such as 0.4 for every part of a kit.
+    #[serde(default)]
+    cell_mm: Option<f32>,
     /// Most triangles in the file. Beyond it the mesh is thinned where the surface is flat, keeping the shape. Default 100000; 0 keeps every triangle.
     #[serde(default)]
     triangles: Option<usize>,
@@ -469,6 +478,79 @@ fn describe_revision(revision: &Revision) -> String {
 }
 
 /// Says in a few words whether the mesh is ready to slice.
+/// Writes one part, or each shape of the scene, where it is in the model:
+/// what `--in-place` and `--each-part` of the command line do.
+fn export_parts(
+    revision: &Revision,
+    params: &ExportParams,
+    path: &Path,
+    options: ExportOptions,
+) -> Result<String, String> {
+    let whole = revision.program_of(None).map_err(|d| describe(&d))?;
+    if let Some(conflict) = params
+        .height_mm
+        .and_then(|given| revision.other_height(&whole, given, "`height_mm`"))
+    {
+        return Err(conflict);
+    }
+    let names: Vec<&str> = match &params.part {
+        Some(part) => vec![part.as_str()],
+        None => revision.roots.iter().map(String::as_str).collect(),
+    };
+    let mut programs = Vec::with_capacity(names.len());
+    for name in &names {
+        programs.push(revision.program_of(Some(name)).map_err(|d| describe(&d))?);
+    }
+    let pieces: Vec<Piece> = names
+        .iter()
+        .zip(&programs)
+        .map(|(name, program)| Piece { name, program })
+        .collect();
+    let done = export_in_place(&pieces, &whole, path, options)
+        .map_err(|e| format!("error: could not export to {}: {e}", path.display()))?;
+    let mut out = String::new();
+    for file in &done.files {
+        out += &format!("wrote {}\n", file.display());
+    }
+    let (mut open, mut pinched) = (false, false);
+    for (name, report) in &done.parts {
+        out += &format!(
+            "part `{name}`: {:.1} x {:.1} x {:.1} mm (width, depth, height), {} triangles{}, {}\n",
+            report.size_mm[0],
+            report.size_mm[1],
+            report.size_mm[2],
+            report.triangles,
+            report
+                .thinned_from
+                .map(|from| format!(" (thinned from {from})"))
+                .unwrap_or_default(),
+            closure(report)
+        );
+        open |= report.open_edges > 0;
+        pinched |= report.pinched_edges > 0;
+    }
+    out += &format!(
+        "{} in place, at {:.4} mm per unit: put together they are the model",
+        match done.parts.len() {
+            1 => "1 part".to_string(),
+            n => format!("{n} parts"),
+        },
+        done.mm_per_unit
+    );
+    if open {
+        out += "\n  fix: export again with a smaller `cell_mm` or a higher `resolution`, or thicken the thinnest parts";
+    } else if pinched {
+        out += "\n  fix: slicers usually repair this; another `resolution` usually removes it";
+    }
+    if params.each_part == Some(true) && done.parts.len() == 1 {
+        out += &format!(
+            "\nnote: the scene is one shape, `{}`: `each_part` writes the shapes that are not joined to another",
+            names[0]
+        );
+    }
+    Ok(out)
+}
+
 fn closure(report: &barro_mesh::export::Report) -> String {
     let loose = report
         .loose()
@@ -969,9 +1051,60 @@ impl Barro {
             height_mm,
             mm_per_unit: revision.mm_per_unit,
             resolution: params.resolution.unwrap_or(200).clamp(32, 512),
-            cell_mm: None,
+            cell_mm: params.cell_mm,
             max_triangles: Some(params.triangles.unwrap_or(100_000)).filter(|t| *t > 0),
         };
+        let (each_part, in_place) = (
+            params.each_part == Some(true),
+            params.in_place == Some(true),
+        );
+        // The same pairs the command line refuses.
+        let clash = if params.cell_mm.is_some() && params.resolution.is_some() {
+            Some(
+                "`cell_mm` and `resolution` both say how fine the mesh is\n  fix: give one of them",
+            )
+        } else if each_part && params.part.is_some() {
+            Some("`each_part` writes every shape of the scene, and `part` names one\n  fix: give `part` with `in_place: true` for one part in its place, or `each_part` alone for all of them")
+        } else if in_place && params.part.is_none() {
+            Some("`in_place` needs the `part` to write\n  fix: name it in `part`, or use `each_part: true` for every shape of the scene")
+        } else if params.with_mesh == Some(true) && (each_part || in_place) {
+            Some("`with_mesh` writes the model and its meshes as one object, which `each_part` and `in_place` do not\n  fix: leave `with_mesh` out")
+        } else {
+            None
+        };
+        if let Some(clash) = clash {
+            return failure(format!("error: {clash}"));
+        }
+        if each_part || in_place {
+            let name = params
+                .name
+                .clone()
+                .or_else(|| params.part.clone())
+                .unwrap_or_else(|| "parts".to_string());
+            let path = self
+                .out_dir
+                .join(format!("{}.{}", safe_name(&name), format.extension()));
+            let temporary = self.temporary;
+            let unseen = !self.was_seen(&revision);
+            return self
+                .run("export", input, move || {
+                    let mut out = match export_parts(&revision, &params, &path, options) {
+                        Ok(out) => out,
+                        Err(why) => return failure(why),
+                    };
+                    if unseen {
+                        out += &format!(
+                            "\nwarning: nobody has looked at revision {}, the one in this file\n  fix: `view` it, and export again if something has to change",
+                            revision.id
+                        );
+                    }
+                    if temporary {
+                        out += "\nnote: this is a temporary folder that the system may clean; copy the file somewhere the user keeps things, or tell them the path";
+                    }
+                    text(out)
+                })
+                .await;
+        }
         let temporary = self.temporary;
         let unseen = params.part.is_none() && !self.was_seen(&revision);
         self.run("export", input, move || {
