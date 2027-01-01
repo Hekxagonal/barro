@@ -962,6 +962,158 @@ fn copies_turn_about_an_axis_and_vary_with_a_seed() {
 }
 
 #[test]
+fn copies_start_along_a_line_and_on_its_two_sides() {
+    use barro_sdf::Vec3;
+    type Chain = Vec<(Vec3, f32)>;
+    let chains = |source: &str| -> Vec<Chain> {
+        let m = model(source);
+        let (points, strands) = m
+            .nodes
+            .iter()
+            .flatten()
+            .find_map(|node| match node {
+                barro_sdf::Node::Sweep {
+                    points, strands, ..
+                } => Some((points.clone(), strands.clone())),
+                _ => None,
+            })
+            .expect("a sweep");
+        let mut cuts: Vec<usize> = strands.iter().map(|at| *at as usize).collect();
+        cuts.insert(0, 0);
+        cuts.push(points.len());
+        cuts.windows(2)
+            .map(|w| points[w[0]..w[1]].to_vec())
+            .collect()
+    };
+    let ends = |chain: &Chain| (chain[0].0, chain[chain.len() - 1].0);
+    let close = |a: Vec3, b: Vec3| (a - b).length() < 2e-3;
+    let arm = "s = sweep(spline[(0.2, 0, 0), (1, 0.4, 0), (2, -0.3, 0.3)], radius[0.2, 0.05]";
+    let (start, end) = ends(&chains(&format!("{arm})"))[0]);
+    let reach = end - start;
+
+    // In a row: each copy is the line as written, moved to its place on the
+    // line of `along`, the first at one end and the last at the other.
+    let row = chains(&format!(
+        "{arm}, copies: 3, along[(0.2, 0, 0), (0.2, 0, 2)])"
+    ));
+    assert_eq!(row.len(), 3);
+    for (i, chain) in row.iter().enumerate() {
+        let (from, to) = ends(chain);
+        assert!(close(from, Vec3::new(0.2, 0.0, i as f32)), "{i}: {from}");
+        assert!(close(to - from, reach), "{i}: {}", to - from);
+    }
+    // The line as written need not start on it: it is moved there.
+    let moved = chains(&format!("{arm}, copies: 2, along[(5, 1, 0), (5, 1, 2)])"));
+    assert!(close(ends(&moved[1]).0, Vec3::new(5.0, 1.0, 2.0)));
+    assert!(close(ends(&moved[1]).1 - ends(&moved[1]).0, reach));
+
+    // On its two sides: every other copy is the mirror image across the
+    // plane through the line and `axis`, which is `up`.
+    let parting = chains(&format!(
+        "{arm}, copies: 4, along[(0.2, 0, 0), (0.2, 0, 3)], both_sides)"
+    ));
+    for (i, chain) in parting.iter().enumerate() {
+        let (from, to) = ends(chain);
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        assert!(close(from, Vec3::new(0.2, 0.0, i as f32)), "{i}: {from}");
+        assert!(
+            close(to - from, Vec3::new(side * reach.x, reach.y, reach.z)),
+            "{i}: {}",
+            to - from
+        );
+    }
+    // With another `axis` the sides are others: across a wall, up and down.
+    let wall = chains(&format!(
+        "{arm}, copies: 2, along[(0.2, 0, 0), (0.2, 0, 3)], axis: right, both_sides)"
+    ));
+    let (from, to) = ends(&wall[1]);
+    assert!(close(to - from, Vec3::new(reach.x, -reach.y, reach.z)));
+
+    // A line that bends takes the copies round with it, about `axis`: a
+    // fringe written in the middle of a hairline points out all along it.
+    // (The curve through these points is not a circle: its ends lean.)
+    let fringe = chains(
+        "s = sweep(spline[(0, 0, 1), (0, -0.2, 1.5)], radius: 0.05, copies: 5, along[(1, 0, 0), (0.7, 0, 0.7), (0, 0, 1), (-0.7, 0, 0.7), (-1, 0, 0)])",
+    );
+    for (i, chain) in fringe.iter().enumerate() {
+        let (from, to) = ends(chain);
+        let out = Vec3::new(from.x, 0.0, from.z).normalize();
+        let way = to - from;
+        assert!((way.y + 0.2).abs() < 1e-3, "{i}: {way}");
+        assert!(
+            Vec3::new(way.x, 0.0, way.z).normalize().dot(out) > 0.9,
+            "{i}: {way} at {from}"
+        );
+    }
+    // The one in the middle is the line as written, to a stretch of the curve.
+    assert!((ends(&fringe[2]).1 - Vec3::new(0.0, -0.2, 1.5)).length() < 0.04);
+
+    // `vary` and `seed` mean what they do about a point.
+    let varied = |seed: u32| {
+        chains(&format!(
+            "{arm}, copies: 12, along[(0.2, 0, 0), (0.2, 0, 3)], vary: 0.6, seed: {seed})"
+        ))
+    };
+    let (a, again, other) = (varied(1), varied(1), varied(2));
+    assert_eq!(a, again);
+    assert_ne!(a, other);
+    assert!(a.iter().any(|chain| {
+        let (from, to) = ends(chain);
+        (to - from).length() < 0.9 * reach.length()
+    }));
+    // A copy stays on the line, whatever its chance.
+    assert!(a
+        .iter()
+        .all(|chain| (-1e-3..=3.001).contains(&ends(chain).0.z)));
+
+    // Each copy of a lock lies on the shape, on both sides.
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let laid = chains(&format!(
+        "{ball}l = lock(spline[(0, 1.02, 0), (0.6, 0.7, 0), (1.05, -0.2, 0)], strands: 3, width[0.2, 0.05], radius: 0.03, on: ball, copies: 8, along[(0, 1, 0.5), (0, 1.02, 0), (0, 1, -0.5)], both_sides, vary: 0.5)"
+    ));
+    assert_eq!(laid.len(), 24);
+    assert!(laid.iter().flatten().all(|(p, _)| p.length() > 1.0));
+    let sides = |x: fn(f32) -> bool| laid.iter().filter(|c| x(ends(c).1.x)).count();
+    assert_eq!((sides(|x| x > 0.5), sides(|x| x < -0.5)), (12, 12));
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    let line = "along[(0.2, 0, 0), (0.2, 0, 3)]";
+    assert!(message(&format!("{arm}, {line})")).contains("`along` places the copies"));
+    assert!(message(&format!("{arm}, both_sides)")).contains("has no `copies`"));
+    assert!(
+        message(&format!("{arm}, copies: 4, around: (0, 0, 0), both_sides)"))
+            .contains("give the line with `along`")
+    );
+    assert!(
+        message(&format!("{arm}, copies: 4, {line}, around: (0, 0, 0))"))
+            .contains("keep one of the two")
+    );
+    assert!(message(&format!("{arm}, copies: 4, {line}, spread: 90)")).contains("`spread` turns"));
+    assert!(message(&format!("{arm}, copies: 4, along: (0, 0, 0))")).contains("a list of points"));
+    assert!(
+        message(&format!("{arm}, copies: 4, along[(0, 0, 0)])")).contains("at least two points")
+    );
+    assert!(
+        message(&format!("{arm}, copies: 4, along[(0, 0, 0), (0, 0, 0)])"))
+            .contains("are the same")
+    );
+    // A line that goes up needs another direction to keep.
+    let up = "along[(0.2, 0, 0), (0.2, 2, 0)]";
+    assert!(message(&format!("{arm}, copies: 4, {up})")).contains("runs along `axis`"));
+    assert_eq!(
+        chains(&format!("{arm}, copies: 4, {up}, axis: back)")).len(),
+        4
+    );
+    // The strands of all the copies are still counted.
+    let thick = "l = lock(from: (0.2, 0, 0), dir: right, len: 1, width: 0.5, strands: 24";
+    assert!(message(&format!("{thick}, copies: 20, {line})")).contains("at most 16 copies"));
+}
+
+#[test]
 fn a_sweep_with_a_width_is_a_flat_band() {
     let field = |source: &str| program(source);
     // Straight down, 0.4 wide towards the right and 0.1 thick: in it across

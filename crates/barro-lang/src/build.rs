@@ -97,7 +97,9 @@ const FLAT: &str = "flat";
 /// What a `lock` takes and a `sweep` does not.
 const LOCK: &[&str] = &["strands", "width", "twist"];
 /// What places the copies of a `sweep` or a `lock`, `copies` first.
-const FAN: [&str; 6] = ["copies", "around", "axis", "spread", "vary", "seed"];
+const FAN: [&str; 7] = [
+    "copies", "around", "axis", "spread", "vary", "seed", "along",
+];
 /// Most copies of one line.
 const MOST_COPIES: usize = 64;
 /// Most triangles of one part: the faces of every copy of a band.
@@ -1503,6 +1505,7 @@ impl<'a> Builder<'a> {
         let (on, lift) = (args.take("on"), args.take("lift"));
         let fan = FAN.map(|name| args.take(name));
         let flat = args.take_word(FLAT).then_some(&function.span);
+        let both = args.take_word(BOTH);
         // The strands of a lock are as thick as their spacing when no radius
         // is given.
         let given = args
@@ -1628,7 +1631,7 @@ impl<'a> Builder<'a> {
             }
         };
         let lying = self.lying(on, lift, def);
-        let fan = self.fan(fan, function, def);
+        let fan = self.fan(fan, both, function, def);
         let (radii, coil, lying, fan) = (radii?, coil?, lying?, fan?);
         // The line is kept out of the shape it lies on: a point that is in
         // it, or nearer than asked, goes out along the way the field grows.
@@ -1686,7 +1689,8 @@ impl<'a> Builder<'a> {
             }
             _ => radii,
         };
-        if let Some((fan, copies)) = &fan {
+        let mut fan = fan;
+        if let Some((fan, copies)) = &mut fan {
             let each = ribbon.as_ref().map_or(1, |ribbon| ribbon.strands);
             if fan.count * each > MOST_CHAINS {
                 self.error(
@@ -1723,6 +1727,10 @@ impl<'a> Builder<'a> {
                     (chain.clone(), vec![chain], Vec::new())
                 }
             };
+            let fan = &Fan {
+                row: fan.row.take().map(|row| row.written_at(points[0])),
+                ..*fan
+            };
             // The side a coil starts on, or the strands lie towards, turns
             // with each copy, so it is settled here and not on each line.
             let start = (points[1] - points[0]).normalize_or_zero();
@@ -1752,10 +1760,10 @@ impl<'a> Builder<'a> {
             // It is anchored along the line as it is written.
             let (middle, _, _) = make(&points, &radii, coil.as_ref(), ribbon.as_ref());
             let whole = fan.spread.abs() >= std::f32::consts::TAU - 1e-4;
-            let step = if whole {
-                fan.spread / fan.count as f32
-            } else {
-                fan.spread / (fan.count - 1) as f32
+            let step = match &fan.row {
+                Some(row) => row.length() / (fan.count - 1) as f32,
+                None if whole => fan.spread / fan.count as f32,
+                None => fan.spread / (fan.count - 1) as f32,
             };
             let mut chains = Vec::with_capacity(fan.count * each);
             let mut face = Vec::new();
@@ -1767,12 +1775,29 @@ impl<'a> Builder<'a> {
                 } else {
                     i as f32 - 0.5 * (fan.count - 1) as f32
                 };
+                // In a row, each copy starts at its place on the line and is
+                // the line as written moved there; about a point, it is the
+                // line as written turned.
+                let set = fan
+                    .row
+                    .as_ref()
+                    .map(|row| row.place(step * (i as f32 + 0.4 * roll(0)), i));
                 let angle = step * (place + 0.4 * roll(0));
-                let turn = |v: Vec3| turned(v, fan.axis, angle);
-                let mut line: Vec<Vec3> = points
-                    .iter()
-                    .map(|p| fan.around + turn(*p - fan.around))
-                    .collect();
+                let turn = |v: Vec3| match &set {
+                    Some((_, moved, _)) => moved(v),
+                    None => turned(v, fan.axis, angle),
+                };
+                let (to, from) = match &set {
+                    Some((at, _, _)) => (*at, points[0]),
+                    None => (fan.around, fan.around),
+                };
+                // The other side of a row is a mirror image: what winds,
+                // winds the other way.
+                let hand = match &set {
+                    Some((_, _, true)) => -1.0,
+                    _ => 1.0,
+                };
+                let mut line: Vec<Vec3> = points.iter().map(|p| to + turn(*p - from)).collect();
                 // Each leans its own way, more the farther from its start.
                 let lean = Vec3::new(roll(1), roll(2), roll(3)) * 0.12;
                 let mut walked = 0.0;
@@ -1789,12 +1814,12 @@ impl<'a> Builder<'a> {
                 let ribbon = ribbon.as_ref().map(|ribbon| spline::Ribbon {
                     strands: ribbon.strands,
                     width: ribbon.width.iter().map(|w| w * size).collect(),
-                    twist: ribbon.twist,
+                    twist: ribbon.twist * hand,
                     band: ribbon.band,
                 });
                 let swing = 1.0 + 0.4 * roll(7);
                 let coil = wound.then(|| spline::Coil {
-                    turns: (carrier.turns * share * (1.0 + 0.3 * roll(6)))
+                    turns: (carrier.turns * hand * share * (1.0 + 0.3 * roll(6)))
                         .clamp(-spline::MOST_TURNS, spline::MOST_TURNS),
                     amplitude: carrier.amplitude.iter().map(|a| a * swing).collect(),
                     flat: carrier.flat,
@@ -1995,16 +2020,31 @@ impl<'a> Builder<'a> {
     /// [`FAN`]. The outer `None` is an error; the inner one is a single line.
     fn fan(
         &mut self,
-        [copies, around, axis, spread, vary, seed]: [Option<&'a Spanned<Expr>>; 6],
+        [copies, around, axis, spread, vary, seed, along]: [Option<&'a Spanned<Expr>>; 7],
+        both: bool,
         function: &'a Spanned<String>,
         def: usize,
     ) -> Option<Option<(Fan, &'a Spanned<Expr>)>> {
         const EXAMPLE: &str =
             "lock(spline[head.front, (0, 0.2, 0.9), (0, -0.6, 0.8)], width[0.2, 0.04], on: head, copies: 9, around: head.center, spread: 240, vary: 0.5)";
+        const IN_A_ROW: &str =
+            "lock(spline[head.top, (0.6, 0.7, 0.2), (0.8, -0.4, 0.2)], width[0.12, 0.03], on: head, copies: 20, along[head.top, (0, 0.8, -0.5), (0, 0.3, -0.8)], both_sides, vary: 0.4)";
         let Some(copies) = copies else {
-            let stray = [around, axis, spread, vary, seed];
+            let stray = [around, axis, spread, vary, seed, along];
             let Some((name, value)) = FAN[1..].iter().zip(stray).find_map(|(n, v)| Some((n, v?)))
             else {
+                if both {
+                    self.error(
+                        def,
+                        &function.span,
+                        Diagnostic::error(format!(
+                            "`{BOTH}` sets the copies of a `{}` on the two sides of a line, and this one has no `copies`",
+                            function.node
+                        ))
+                        .help(format!("example: {IN_A_ROW}")),
+                    );
+                    return None;
+                }
                 return Some(None);
             };
             self.error(
@@ -2019,13 +2059,42 @@ impl<'a> Builder<'a> {
             return None;
         };
         let count = self.number(copies, def);
+        // The copies turn about a point or start along a line, not both.
+        if let (Some(_), Some(other)) = (along, around.or(spread)) {
+            let name = if around.is_some() { "around" } else { "spread" };
+            self.error(
+                def,
+                &other.span,
+                Diagnostic::error(format!(
+                    "`{name}` turns the copies about a point, and `along` sets them in a row"
+                ))
+                .help("keep one of the two: `around`, with `spread`, for a fan or a ring; `along` for a parting, a fringe or a mane"),
+            );
+            return None;
+        }
+        if both && along.is_none() {
+            self.error(
+                def,
+                &copies.span,
+                Diagnostic::error(format!(
+                    "`{BOTH}` sets the copies on the two sides of a line, and these turn about a point"
+                ))
+                .help(format!("give the line with `along`: {IN_A_ROW}")),
+            );
+            return None;
+        }
+        let row = match along {
+            Some(along) => Some(self.row(along, IN_A_ROW, def)?),
+            None => None,
+        };
         let centre = match around {
             Some(value) => self.point(value, def),
+            None if row.is_some() => Some(Vec3::ZERO),
             None => {
                 self.error(
                     def,
                     &copies.span,
-                    Diagnostic::error("`copies` needs `around`: the point the copies turn about")
+                    Diagnostic::error("`copies` needs `around`, the point the copies turn about, or `along`, the line they start on")
                         .help(format!("example: {EXAMPLE}")),
                 );
                 None
@@ -2086,6 +2155,21 @@ impl<'a> Builder<'a> {
             );
             return None;
         }
+        let row = match (row, along) {
+            (Some(line), Some(along)) => {
+                let row = Row::new(line, axis, both);
+                if row.is_none() {
+                    self.error(
+                        def,
+                        &along.span,
+                        Diagnostic::error("the line of `along` runs along `axis`, the direction the copies keep")
+                            .help("`axis` is `up` when left out, which suits a line over a head or along a back; for a line that goes up and down, give the way out of the shape: `axis: back`"),
+                    );
+                }
+                Some(row?)
+            }
+            _ => None,
+        };
         Some(Some((
             Fan {
                 count: count as usize,
@@ -2094,9 +2178,55 @@ impl<'a> Builder<'a> {
                 spread: angle.to_radians(),
                 vary: varied,
                 seed: seeded as u32,
+                row,
             },
             copies,
         )))
+    }
+
+    /// The line of `along`, as points close together.
+    fn row(&mut self, along: &'a Spanned<Expr>, example: &str, def: usize) -> Option<Vec<Vec3>> {
+        let Expr::List(items) = &along.node else {
+            self.error(
+                def,
+                &along.span,
+                Diagnostic::error("`along` is a list of points: the line the copies start on")
+                    .help(format!("example: {example}")),
+            );
+            return None;
+        };
+        let points: Vec<Option<Vec3>> = items.iter().map(|item| self.point(item, def)).collect();
+        let points = points.into_iter().collect::<Option<Vec<Vec3>>>()?;
+        if points.len() < 2 {
+            self.error(
+                def,
+                &along.span,
+                Diagnostic::error(format!(
+                    "`along` needs at least two points, got {}",
+                    points.len()
+                ))
+                .help(format!("example: {example}")),
+            );
+            return None;
+        }
+        if let Some(i) = points
+            .windows(2)
+            .position(|w| (w[1] - w[0]).length() < 1e-5)
+        {
+            self.error(
+                def,
+                &items[i + 1].span,
+                Diagnostic::error("two points in a row of `along` are the same")
+                    .help("remove one of them"),
+            );
+            return None;
+        }
+        Some(
+            spline::sample(&points, &[1.0])
+                .into_iter()
+                .map(|(p, _)| p)
+                .collect(),
+        )
     }
 
     /// `on` and `lift` of a `sweep` or a `lock`: the shape it lies on, as its
@@ -3528,6 +3658,118 @@ struct Fan {
     /// How much the copies differ, 0 to 1.
     vary: f32,
     seed: u32,
+    /// The line the copies start on, when they are set in a row and not
+    /// turned about `around`.
+    row: Option<Row>,
+}
+
+/// A line that copies start on, one after another.
+struct Row {
+    /// Points close together, and how far along the line each is.
+    line: Vec<(Vec3, f32)>,
+    /// The direction every copy keeps: a copy turns about it to follow the
+    /// line, and the two sides of the line are the two sides of the plane
+    /// through it and the line.
+    axis: Vec3,
+    /// The way the line goes, across `axis`, where the line as written
+    /// starts: the copy there is the line as written.
+    ahead: Vec3,
+    /// Whether the copies go to one side and the other in turn.
+    both: bool,
+}
+
+impl Row {
+    /// `None` when the line runs along `axis` all the way.
+    fn new(points: Vec<Vec3>, axis: Vec3, both: bool) -> Option<Self> {
+        Self::from(points, axis, both, None)
+    }
+
+    /// The same row, for a line as written that starts at `start`.
+    fn written_at(self, start: Vec3) -> Self {
+        let points = self.line.iter().map(|(p, _)| *p).collect();
+        Self::from(points, self.axis, self.both, Some(start)).expect("it was a row")
+    }
+
+    fn from(points: Vec<Vec3>, axis: Vec3, both: bool, start: Option<Vec3>) -> Option<Self> {
+        let mut walked = 0.0;
+        let mut line = Vec::with_capacity(points.len());
+        for (i, point) in points.iter().enumerate() {
+            if i > 0 {
+                walked += (*point - points[i - 1]).length();
+            }
+            line.push((*point, walked));
+        }
+        let mut row = Row {
+            line,
+            axis,
+            ahead: Vec3::ZERO,
+            both,
+        };
+        let last = row.line.len() - 2;
+        let nearest = start.map_or(0, |start| {
+            (0..=last)
+                .min_by(|a, b| {
+                    let far = |i: &usize| row.line[*i].0.distance_squared(start);
+                    far(a).total_cmp(&far(b))
+                })
+                .unwrap_or(0)
+        });
+        // The stretch there, or the closest one that does not go along `axis`.
+        row.ahead = (0..=last)
+            .filter_map(|i| Some((i, row.across(i)?)))
+            .min_by_key(|(i, _)| i.abs_diff(nearest))?
+            .1;
+        Some(row)
+    }
+
+    fn length(&self) -> f32 {
+        self.line.last().map_or(0.0, |(_, walked)| *walked)
+    }
+
+    /// The way the stretch `i` of the line goes, across `axis`; `None` where
+    /// it goes along `axis`.
+    fn across(&self, i: usize) -> Option<Vec3> {
+        let way = (self.line[i + 1].0 - self.line[i].0).normalize_or_zero();
+        let flat = way - self.axis * way.dot(self.axis);
+        (flat.length() > 0.05).then(|| flat.normalize())
+    }
+
+    /// The point `walked` along the line, and what takes the line as
+    /// written to the copy `copy` there: a turn about `axis` that follows
+    /// the line, and for every other copy of a row with two sides, the
+    /// other side of it.
+    fn place(&self, walked: f32, copy: usize) -> (Vec3, impl Fn(Vec3) -> Vec3 + '_, bool) {
+        let walked = walked.clamp(0.0, self.length());
+        let last = self.line.len() - 2;
+        let i = self
+            .line
+            .partition_point(|(_, so_far)| *so_far <= walked)
+            .saturating_sub(1)
+            .min(last);
+        let ((a, from), (b, to)) = (self.line[i], self.line[i + 1]);
+        let at = a.lerp(b, ((walked - from) / (to - from).max(1e-9)).clamp(0.0, 1.0));
+        // Where the line goes along `axis`, the copies stay as the last
+        // stretch that does not had them.
+        let ahead = (0..=i)
+            .rev()
+            .find_map(|k| self.across(k))
+            .unwrap_or(self.ahead);
+        let angle = self
+            .axis
+            .dot(self.ahead.cross(ahead))
+            .atan2(self.ahead.dot(ahead));
+        let other = self.both && copy % 2 == 1;
+        let (axis, side) = (self.axis, self.axis.cross(ahead));
+        let moved = move |v: Vec3| {
+            let v = turned(v, axis, angle);
+            if other {
+                v - side * (2.0 * side.dot(v))
+            } else {
+                v
+            }
+        };
+        (at, moved, other)
+    }
 }
 
 /// `v` turned by `angle` radians about `axis`, of length one.

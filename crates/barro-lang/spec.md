@@ -180,19 +180,23 @@ A lock is one part: its strands are joined hard, and it is cheap to have many. `
 
 ## Copies
 
-`copies`: a `sweep` or a `lock` repeated about an axis, each copy a little different, as one part: a head of hair, a mane, tentacles, petals, the legs of a spider.
+`copies`: a `sweep` or a `lock` repeated about an axis or along a line, each copy a little different, as one part: a head of hair, a parting, a fringe, a mane, tentacles, petals.
 
 ```
 head = ellipsoid(at: (0, 0, 0), size[0.7, 0.9, 0.8])
 lock(spline[head.top, (0, 0.6, -0.75), (0, -0.2, -0.9), (0, -0.9, -0.8)], width[0.14, 0.16, 0.02], turns: 3, amplitude[0, 0.06], flat, towards: right, on: head, copies: 18, around: head.center, spread: 250, vary: 0.5)  # hair down the back and the sides
 sweep(from: (0.3, 0, 0), dir: (1, -0.3, 0), len: 1.2, radius[0.12, 0.03], copies: 8, around: (0, 0, 0))  # eight arms all the way round
+lock(spline[head.top, (0.5, 0.75, 0), (0.8, 0.1, 0), (0.78, -0.7, 0)], width[0.16, 0.18, 0.05], turns: 2, amplitude[0, 0.04], flat, on: head, copies: 22, along[head.local(0, 0.93, 0.5), head.top, head.local(0, 0.8, -0.65)], both_sides, vary: 0.4)  # a parting: hair that leaves it to both sides
+lock(spline[(0, 0.78, 0.5), (0, 0.5, 0.82), (0, 0.25, 0.86)], width[0.12, 0.1, 0.03], on: head, copies: 9, along[(-0.5, 0.62, 0.35), (0, 0.78, 0.55), (0.5, 0.62, 0.35)], vary: 0.3)  # a fringe along the hairline
 ```
 
 `copies` is how many, 2 to 64, the line as written included. They turn about the axis through the point `around`; `axis` is its direction, `up` when left out (`axis: front` for a mane around a face). With no `spread` they go all the way round, the first on the line as written; `spread: 250` is a fan of that many degrees with the line as written in its middle.
 
-`vary`, 0 to 1, makes each copy its own: where it is in the fan, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
+`along[...]`, in place of `around` and `spread`, sets the copies in a row: they start on the curve through its points, evenly from its first point to its last. Each copy is the line as written, moved to its place; write the line where it starts on the curve, as the copy there. Where the curve bends the copies turn with it about `axis`, and about nothing else: a fringe written at the middle of a hairline points out of the forehead all along it, and hair over the top of a head still falls down. `both_sides` sends every other copy to the other side of the curve, as its mirror image in the plane through the curve and `axis`: a parting, the mane of a horse. A curve that runs up and down needs an `axis` across it, the way out of the shape: `axis: back` for a mane down a neck.
 
-`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line from the same crown, with a few copies in the gap the fan of the back leaves over the face. Hair that all leaves the crown needs no seam; a lock drawn down one side and mirrored meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
+`vary`, 0 to 1, makes each copy its own: where it is in the fan or the row, which way it leans, how long it is (up to a third shorter) and how thick, how far it waves and where its waves fall. Left out, the copies are the same; 0.3 is tidy, 1 is wild. `seed`, a whole number, draws the same variation again in another way.
+
+`on`, `towards` and the coil turn with each copy: a lock that lies on the head and waves along it does so all the way round. For a lock that lies flat on a shape, `towards` is a side along the surface: `right` for a line that goes down the back. The copies are one part, anchored on the line as written, and a lock has at most 384 strands in all its copies. What differs from one side to another by more than chance is another line with its own copies: a fringe is a second, shorter line, from the same crown with a few copies in the gap the fan of the back leaves over the face, or `along` the hairline. Hair that all leaves the crown needs no seam, and hair with a parting is one line `along` it with `both_sides`, whose copies leave it in turn to one side and the other; a lock drawn down one side and joined to its `mirror_x` meets its mirror head-on at the middle of the head, and a row of such pairs is a stack of arches.
 
 ## Meshes
 
