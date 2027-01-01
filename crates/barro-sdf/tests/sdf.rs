@@ -1868,3 +1868,65 @@ fn the_bytecode_gives_a_box_for_every_group_of_cones_and_triangles() {
         assert!(start.iter().zip(max).all(|(s, max)| s <= max));
     }
 }
+
+#[test]
+fn a_box_is_an_exact_distance_with_round_edges() {
+    use barro_sdf::rounded_box;
+    let (center, half) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.4, 0.5, 0.6));
+    let at = |x: f32, y: f32, z: f32| Vec3A::from(center) + Vec3A::new(x, y, z);
+    for round in [0.0, 0.1, 0.4] {
+        let program = Program::compile(&Node::rounded_box(center, half, round, 3));
+        let d = |p: Vec3A| program.eval(p);
+        // The faces are where the half-sizes put them, whatever the edges.
+        assert!(d(at(0.4, 0.0, 0.0)).abs() < 1e-6, "{round}");
+        assert!(d(at(0.0, -0.5, 0.0)).abs() < 1e-6, "{round}");
+        assert!(d(at(0.0, 0.0, 0.6)).abs() < 1e-6, "{round}");
+        assert!((d(at(1.4, 0.1, -0.2)) - 1.0).abs() < 1e-6, "{round}");
+        // Inside, the way to the nearest face.
+        assert!((d(at(0.0, 0.0, 0.0)) + 0.4).abs() < 1e-6, "{round}");
+        assert!((d(at(0.0, 0.45, 0.0)) + 0.05).abs() < 1e-6, "{round}");
+        // Off a corner, the way to the ball of its corner.
+        let inner = half - Vec3::splat(round);
+        let corner = (Vec3::new(1.0, 1.0, 1.0) - inner).length() - round;
+        assert!((d(at(1.0, 1.0, 1.0)) - corner).abs() < 1e-6, "{round}");
+        // The corner of the sharp box is cut back by the round one.
+        let tip = d(at(0.4, 0.5, 0.6));
+        assert!(
+            (tip - round * (3f32.sqrt() - 1.0)).abs() < 1e-6,
+            "{round}: {tip}"
+        );
+        // A distance: it never changes faster than the point moves.
+        assert_eq!(program.step_scale(), 1.0);
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 * 3.0 - 1.5
+        };
+        for _ in 0..500 {
+            let (a, b) = (at(next(), next(), next()), at(next(), next(), next()));
+            assert!((d(a) - d(b)).abs() <= (a - b).length() + 1e-5);
+        }
+        assert_eq!(program.sample(at(0.0, 0.0, 0.0)).part, 3);
+        let bounds = program.bounds();
+        assert!((bounds.min - (center - half)).length() < 1e-6);
+        assert!((bounds.max - (center + half)).length() < 1e-6);
+        // What the shader reads: the centre and the radius of the edges,
+        // then the half-size less that radius.
+        let code = program.bytecode();
+        assert_eq!(code.ops.len(), 16);
+        assert_eq!(&code.ops[..2], &[25.0, 3.0]);
+        assert_eq!(&code.ops[4..8], &[1.0, 2.0, 3.0, round]);
+        assert_eq!(&code.ops[8..11], &inner.to_array());
+        assert_eq!(
+            rounded_box(at(0.3, 0.7, 0.1), center.into(), inner.into(), round),
+            d(at(0.3, 0.7, 0.1))
+        );
+    }
+    // A radius larger than the thinnest side is brought down to it, and the
+    // other side of X is the same box there.
+    let pill = Node::rounded_box(center, half, 9.0, 0);
+    assert!(matches!(pill, Node::Box { round, .. } if round == 0.4));
+    let other = Program::compile(&pill.mirrored_x());
+    assert!((other.eval(Vec3A::new(-1.0, 2.0, 3.0)) + 0.4).abs() < 1e-6);
+    assert!(other.eval(Vec3A::new(1.0, 2.0, 3.0)) > 1.0);
+}

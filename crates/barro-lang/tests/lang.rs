@@ -240,6 +240,66 @@ fn the_creature_of_the_plan_builds() {
 }
 
 #[test]
+fn a_box_has_round_edges_and_the_anchors_of_any_part() {
+    let boxed = |rest: &str| {
+        let m = model(&format!("a = box(at: (1, 2, 3), size[0.5, 1, 2]{rest})"));
+        let Some(barro_sdf::Node::Box {
+            center,
+            half,
+            round,
+            ..
+        }) = m.nodes[0].clone()
+        else {
+            panic!("not a box")
+        };
+        assert_eq!(center.to_array(), [1.0, 2.0, 3.0]);
+        assert_eq!(half.to_array(), [0.5, 1.0, 2.0]);
+        round
+    };
+    // Soft when nothing is said: a fifth of the thinnest half-size.
+    assert!((boxed("") - 0.1).abs() < 1e-6);
+    assert_eq!(boxed(", round: 0.25"), 0.25);
+    assert_eq!(boxed(", round: 0"), 0.0);
+    assert_eq!(boxed(", round: 0.5"), 0.5);
+    // One number is a cube, and the centre is the origin when left out.
+    let m = model("a = box(size: 0.3)");
+    assert!(matches!(
+        m.nodes[0].clone(),
+        Some(barro_sdf::Node::Box { center, half, .. })
+            if center == barro_sdf::Vec3::ZERO && half == barro_sdf::Vec3::splat(0.3)
+    ));
+    // Its anchors are those of an ellipsoid of the same size: the faces.
+    let at = |anchor: &str| {
+        let source = format!(
+            "a = box(at: (1, 2, 3), size[0.5, 1, 2])\nprobe = sphere(at: {anchor}, r: 0.01)\nm = blend(a, probe, k: 0)"
+        );
+        let Some(barro_sdf::Node::Sphere { center, .. }) = model(&source).nodes[1].clone() else {
+            panic!("not a sphere")
+        };
+        center.to_array()
+    };
+    assert_eq!(at("a.top"), [1.0, 3.0, 3.0]);
+    assert_eq!(at("a.left"), [0.5, 2.0, 3.0]);
+    assert_eq!(at("a.front"), [1.0, 2.0, 5.0]);
+    assert_eq!(at("a.center"), [1.0, 2.0, 3.0]);
+    assert_eq!(at("a.local(1, 1, 1)"), [1.5, 3.0, 5.0]);
+
+    let message = |source: &str| {
+        let e = errors(source);
+        assert!(!e.is_empty(), "{source} should fail");
+        format!("{} {}", e[0].message, e[0].help.clone().unwrap_or_default())
+    };
+    assert!(message("a = box(at: (0, 0, 0))")
+        .contains("box(at: (0, 1, 0), size[0.4, 0.5, 0.45], round: 0.05)"));
+    assert!(message("a = box(size[0.5, 1, 2], round: 0.6)")
+        .contains("from 0 to the smallest of `size`, which is 0.5, got 0.6"));
+    assert!(message("a = box(size[0.5, 1, 2], round: -0.1)").contains("`round: 0` is a sharp box"));
+    assert!(message("a = box(size[0.5, 1])").contains("`size` has three values, found 2"));
+    assert!(message("a = box(size[0.5, 1, 0])").contains("greater than zero"));
+    assert!(message("a = box(size[0.5, 1, 2], r: 0.1)").contains("`r`"));
+}
+
+#[test]
 fn anchors_are_where_they_say() {
     let at = |anchor: &str| {
         let source = format!(
@@ -1306,7 +1366,7 @@ fn spec_examples_are_valid() {
     for (i, line) in shapes.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         script += &format!("s{i} = {line}\n");
     }
-    assert_eq!(model(&script).nodes.len(), 6);
+    assert_eq!(model(&script).nodes.len(), 7);
     // And the one-line deformations, each over a part of the kind it names.
     let block = |section: &str, nth: usize| {
         let text = barro_lang::SPEC.split(section).nth(1).unwrap();

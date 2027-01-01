@@ -412,6 +412,13 @@ fn map(start: vec3f, band: f32) -> vec4f {
         stack[top] = vec4f(part_color(h.y), grid(p, h, a, b, c));
         top++;
       }
+      case 25 {
+        // A box with round edges: b is its half-size less their radius.
+        let q = abs(p - a.xyz) - b.xyz;
+        let d = length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - a.w;
+        stack[top] = vec4f(part_color(h.y), d);
+        top++;
+      }
       case 6 {
         let y = stack[top - 1];
         let x = stack[top - 2];

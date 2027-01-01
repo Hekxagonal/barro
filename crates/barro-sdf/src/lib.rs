@@ -22,7 +22,7 @@ pub use field::Field;
 pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
-pub use ops::{ellipsoid, join, noise, smax, smin, sphere};
+pub use ops::{ellipsoid, join, noise, rounded_box, smax, smin, sphere};
 pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
@@ -109,6 +109,15 @@ pub enum Node {
         center: Vec3,
         /// Half-size along X, Y and Z.
         radii: Vec3,
+        part: PartId,
+    },
+    /// A box along the axes, with round edges and corners.
+    Box {
+        center: Vec3,
+        /// Half-size along X, Y and Z, to the faces.
+        half: Vec3,
+        /// Radius of the edges, at most the smallest of `half`; zero is sharp.
+        round: f32,
         part: PartId,
     },
     /// Two spheres and the cone tangent to both.
@@ -422,6 +431,15 @@ impl Node {
         }
     }
 
+    pub fn rounded_box(center: Vec3, half: Vec3, round: f32, part: PartId) -> Self {
+        Node::Box {
+            center,
+            half,
+            round: round.clamp(0.0, half.min_element()),
+            part,
+        }
+    }
+
     pub fn capsule(a: Vec3, b: Vec3, ra: f32, rb: f32, part: PartId) -> Self {
         Node::Capsule { a, b, ra, rb, part }
     }
@@ -637,6 +655,7 @@ impl Node {
                 Node::Offset { .. }
                 | Node::Sphere { .. }
                 | Node::Ellipsoid { .. }
+                | Node::Box { .. }
                 | Node::Capsule { .. }
                 | Node::Sweep { .. }
                 | Node::Shell { .. } => {}
@@ -650,6 +669,7 @@ impl Node {
         match self {
             Node::Sphere { center, radius, .. } => ball(*center, *radius),
             Node::Ellipsoid { center, radii, .. } => Aabb::from_center_half(*center, *radii),
+            Node::Box { center, half, .. } => Aabb::from_center_half(*center, *half),
             Node::Capsule { a, b, ra, rb, .. } => ball(*a, *ra).union(&ball(*b, *rb)),
             Node::Sweep { points, .. } => points
                 .iter()
@@ -791,6 +811,12 @@ impl Node {
                 radii,
                 part,
             } => Node::ellipsoid(flip(center), *radii, *part),
+            Node::Box {
+                center,
+                half,
+                round,
+                part,
+            } => Node::rounded_box(flip(center), *half, *round, *part),
             Node::Capsule { a, b, ra, rb, part } => {
                 Node::capsule(flip(a), flip(b), *ra, *rb, *part)
             }

@@ -9,6 +9,7 @@ Axes: X right, Y up, Z front (towards the viewer). Units are relative: choose th
 ```
 sphere(at: (0, 1, 0), r: 0.5)
 ellipsoid(at: (0, 1, 0), size[0.4, 0.5, 0.45])        # radii along X, Y, Z
+box(at: (0, 1, 0), size[0.4, 0.5, 0.45], round: 0.05) # half-sizes; `round`, the radius of the edges, is soft when left out and 0 is sharp
 capsule(from: (0, 0, 0), to: (0, 1, 0), radius[0.3, 0.2])
 sweep(spline[(0, 0, 0), (0, 1.2, 0.1), (0, 2, 0)], radius[0.6, 0.7, 0.45])
 sweep(from: torso.top, dir: up, len: 0.4, radius[0.25, 0.2])
@@ -268,7 +269,7 @@ Directions: `up`, `down`, `left`, `right`, `front`, `back`. Points and numbers d
 - `remove(name)` deletes a part nothing uses.
 - A part cannot use itself: give the result a new name.
 - A direction (`up`, `left`, ...) cannot name a part.
-- There is no rotation: an ellipsoid follows the axes; for a slanted limb use `capsule` or `sweep`.
+- There is no rotation: an ellipsoid and a box follow the axes; for a slanted limb use `capsule` or `sweep`.
 - `#` starts a comment.
 - `target display` on its own line: a model only to look at, so `inspect` asks nothing about printing.
 

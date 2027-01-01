@@ -37,6 +37,14 @@ pub fn ellipsoid(p: Vec3A, center: Vec3A, inv_radii: Vec3A, min_radius: f32) -> 
     first.max(-out.min_element())
 }
 
+/// Exact distance to a box along the axes with round edges: `inner` is its
+/// half-size less the radius `round` of the edges.
+#[inline]
+pub fn rounded_box(p: Vec3A, center: Vec3A, inner: Vec3A, round: f32) -> f32 {
+    let q = (p - center).abs() - inner;
+    q.max(Vec3A::ZERO).length() + q.max_element().min(0.0) - round
+}
+
 /// Polynomial smooth minimum: the smooth union of two distances.
 ///
 /// `k` is the width of the blend, in the same units as the distances. With

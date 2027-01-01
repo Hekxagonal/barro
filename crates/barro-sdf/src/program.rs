@@ -201,6 +201,13 @@ enum Op {
         min_radius: f32,
         part: PartId,
     },
+    Box {
+        center: Vec3A,
+        /// Half-size less the radius of the edges.
+        inner: Vec3A,
+        round: f32,
+        part: PartId,
+    },
     Cone {
         cone: Cone,
         part: PartId,
@@ -401,6 +408,9 @@ impl Program {
     /// | 20 | grab | radius, `by` | origin | side | axis |
     /// | 21 | mask of the next brush or relief (takes the top of the stack) | where it starts to fade, 1 / fade | | | |
     /// | 22 | grid | first sample / [`FIELD_BLOCK`], margin | where the sample (0, 0, 0) is, cell | samples along x, y and z, least sample | step of a packed sample: see `Field::packed` |
+    /// | 23 | offset | part it paints or -1, `by` | | | |
+    /// | 24 | keep | | | | |
+    /// | 25 | box | | centre, radius of the edges | half-size less that radius | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         // The boxes of the groups go last in the list, after the triangles.
@@ -429,6 +439,16 @@ impl Program {
                     (r[0], r[1], r[7]) = (2.0, part as f32, min_radius);
                     v3(&mut r, 4, center);
                     v3(&mut r, 8, inv_radii);
+                }
+                Op::Box {
+                    center,
+                    inner,
+                    round,
+                    part,
+                } => {
+                    (r[0], r[1], r[7]) = (25.0, part as f32, round);
+                    v3(&mut r, 4, center);
+                    v3(&mut r, 8, inner);
                 }
                 Op::Cone { cone, part } => {
                     (r[0], r[1]) = (3.0, part as f32);
@@ -748,6 +768,15 @@ impl Program {
                     stack[top] = (ops::ellipsoid(p, center, inv_radii, min_radius), leaf(part));
                     top += 1;
                 }
+                Op::Box {
+                    center,
+                    inner,
+                    round,
+                    part,
+                } => {
+                    stack[top] = (ops::rounded_box(p, center, inner, round), leaf(part));
+                    top += 1;
+                }
                 Op::Cone { cone, part } => {
                     stack[top] = (cone.distance(p), leaf(part));
                     top += 1;
@@ -1043,6 +1072,17 @@ impl Program {
                 min_radius: radii.min_element(),
                 part: *part,
             }),
+            Node::Box {
+                center,
+                half,
+                round,
+                part,
+            } => self.ops.push(Op::Box {
+                center: Vec3A::from(*center),
+                inner: Vec3A::from(*half - Vec3::splat(*round)),
+                round: *round,
+                part: *part,
+            }),
             Node::Capsule { a, b, ra, rb, part } => self.ops.push(Op::Cone {
                 cone: Cone::new(*a, *b, *ra, *rb),
                 part: *part,
@@ -1279,7 +1319,11 @@ fn stretch(node: &Node) -> f32 {
     match node {
         // What a grid reads between its samples is off by a length, which
         // is counted with what the brushes move: see `moved`.
-        Node::Sphere { .. } | Node::Capsule { .. } | Node::Sweep { .. } | Node::Grid { .. } => 1.0,
+        Node::Sphere { .. }
+        | Node::Box { .. }
+        | Node::Capsule { .. }
+        | Node::Sweep { .. }
+        | Node::Grid { .. } => 1.0,
         // The radius of a shell changes from corner to corner, and the field
         // with it: by as much as its steepest edge.
         Node::Shell { triangles, .. } => {

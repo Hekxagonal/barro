@@ -186,6 +186,16 @@ The print checks only make sense for a piece that will be printed, so a scene ca
 - The description of `eval` had 4 characters left under the limit of the client, so its first sentence lost what the scene section of the language already says (redefining and `remove`).
 - The evaluation rounds do not use the line, so they are judged as pieces to print, as before.
 
+### A box, on 2027-01-01
+
+Asked by the owner: every shape was round (`sphere`, `ellipsoid`, `capsule`, `sweep`), so a crate, a book or a gift had no way to be made. `box(at: (0, 1, 0), size[0.4, 0.5, 0.45], round: 0.05)` is a box along the axes with round edges and corners.
+
+- **The form.** `size` is the three half-sizes, from the centre to the faces, because that is what `size` already is for an `ellipsoid`: the two fill the same space, and one is turned into the other by changing a word. `round` is the radius of the edges, from 0, which is sharp, to the smallest of `size`, and the faces stay where `size` puts them whatever it is. Left out it is a fifth of the smallest half-size (`SOFT_EDGE`): soft, as asked. The anchors are those of any part with a box (`top`, `left`, `local`, `surface` and the rest).
+- **The field.** A new instruction, opcode 25: the exact distance to a rounded box (`ops::rounded_box`), in `Program::run` and in `map` of `sdf.wgsl`, with the same numbers (the centre and the radius, then the half-size less the radius). It is a distance, so it needs no shorter step. The table of `Program::bytecode` gained the rows of 23 and 24 (`offset` and `keep`), which were in the code and not in the table.
+- **Where it is documented.** In the core, with the other shapes: one line of the `## Shapes` block of `spec.md`, which is in the description of `eval`. A primitive an agent has to ask `guide` for is a primitive it does not know it has, and the line fits: the test of the 4096 characters passes. The reference has its row, the skill says when to reach for it and what `round` to give.
+- **Checked.** The distance against the faces, the inside, a corner, that it never changes faster than the point, its bounds and its bytecode; the language (the default, 0, the most, a cube from one number, the anchors, five refusals); `examples/gift.barro`, a gift with a lid, a ribbon and a bow, which the tests of the examples mesh at every resolution, smooth and sharp; and in a browser with WebGPU three boxes side by side (sharp, soft, rounded all the way, one of them carved), the same in Exact and in Mesh, with nothing in the console.
+- **Left.** There is no rotation, as for an ellipsoid: a box that leans is not made (a `twist` or a `bend` turns one, at the price of a field that is not a distance). The sharp box is sharp in the export, which places its vertices on the edges, and a little cut in the preview mesh of the viewer, which does not. The gift is not on the project page (`page/update.py` has its own list). No evaluation round was run with it.
+
 ### More sculpting tools
 
 Started on 2026-12-26, from the brushes and modifiers of Blender (its official MCP server has no sculpting tool of its own: modelling there is Python). Three were built, the simple ones first; none has been through an evaluation round yet, so nothing says whether an agent uses them well.

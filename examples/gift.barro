@@ -1,0 +1,12 @@
+# A gift box: a box and its lid, a ribbon both ways and a bow on top.
+# `box` gives the flat faces; everything else is as round as ever.
+base   = box(at: (0, 0.5, 0), size[0.6, 0.5, 0.6], round: 0.05)
+lid    = box(at: (0, 1.06, 0), size[0.66, 0.13, 0.66], round: 0.05)
+across = box(at: (0, 0.6, 0), size[0.69, 0.62, 0.1], round: 0.03)
+along  = box(at: (0, 0.6, 0), size[0.1, 0.62, 0.69], round: 0.03)
+loop   = sweep(spline[(0.05, 1.24, 0), (0.3, 1.5, 0.06), (0.5, 1.36, 0), (0.12, 1.22, 0)], radius[0.05, 0.07, 0.07, 0.05])
+tail   = sweep(spline[(0.05, 1.22, 0.05), (0.3, 1.24, 0.3), (0.45, 1.2, 0.5)], radius[0.05, 0.06, 0.03])
+knot   = sphere(at: (0, 1.26, 0), r: 0.1)
+ribbon = blend(across, along, k: 0.02)
+bow    = blend(mirror_x(loop), mirror_x(tail), knot, k: 0.03)
+gift   = blend(base, lid, k: 0.01) |> blend(ribbon, k: 0.01) |> blend(bow, k: 0.03) |> flat_base()

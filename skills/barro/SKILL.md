@@ -42,7 +42,8 @@ If a change made things worse, `history` with `action: "diff"` shows both versio
 
 - Place parts with anchors (`head.top`, `arm.end`, `body.local(0.5, 0.2, 0.9)`), not with coordinates worked out by hand. When the torso moves, everything follows.
 - One side only, then `mirror_x`. Model the left arm, eye and ear at positive X and mirror them.
-- There is no rotation. A slanted limb is a `capsule` or a `sweep` between two points; an `ellipsoid` always follows the axes.
+- There is no rotation. A slanted limb is a `capsule` or a `sweep` between two points; an `ellipsoid` and a `box` always follow the axes.
+- What has flat faces is a `box`: a crate, a book, a gift, a plinth, a brick, the body of a robot or a car. `size` is its half-sizes, as for an `ellipsoid`, and `round` the radius of its edges: leave it out for a soft toy-like edge, give a small one (`round: 0.02`) for a crisp object, and `round: 0` only when a sharp edge is what is asked, since it prints and looks harder than the rest of the model.
 - `up`, `down`, `left`, `right`, `front` and `back` are directions and cannot name a part. Name sides with a suffix: `leg_front`, `leg_hind`, `ear_l`, `fin_back`.
 - A part cannot use itself. Give every result a new name (`body2 = blend(body, tail)` is wrong if you meant to keep `body`; write `torso`, then `body = blend(torso, tail)`).
 - Keep exactly one final shape that nothing else uses. Join loose ends with `blend`.

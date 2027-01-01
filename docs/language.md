@@ -40,17 +40,19 @@ Some names mean something different from one function to the next. The table say
 ```barro
 ball  = sphere(at: (0, 1, 0), r: 0.5)
 egg   = ellipsoid(at: (1.5, 1, 0), size[0.4, 0.5, 0.45])
+crate = box(at: (-1.5, 1, 0), size[0.4, 0.5, 0.45], round: 0.05)
 bone  = capsule(from: (3, 0.3, 0), to: (3, 1.5, 0), radius[0.3, 0.2])
 tail  = sweep(spline[(4.5, 0.3, 0), (4.5, 1.2, 0.3), (4.5, 2, 0)], radius[0.3, 0.35, 0.15])
 neck  = sweep(from: egg.top, dir: up, len: 0.4, radius[0.2, 0.15])
-all   = blend(ball, egg, bone, tail, neck, k: 0)
+all   = blend(ball, egg, crate, bone, tail, neck, k: 0)
 ```
 
 | Parameter | In | Means |
 | --- | --- | --- |
-| `at` | `sphere`, `ellipsoid` | The centre. The origin when left out. |
+| `at` | `sphere`, `ellipsoid`, `box` | The centre. The origin when left out. |
 | `r` | `sphere` | The radius; it has to be given. |
-| `size[x, y, z]` | `ellipsoid` | The three radii: half the width, half the height, half the depth. An ellipsoid follows the axes; there is no rotation. |
+| `size[x, y, z]` | `ellipsoid`, `box` | The three radii of an ellipsoid, the three half-sizes of a box, from its centre to its faces: half the width, half the height, half the depth, so the two fill the same space. They follow the axes; there is no rotation. It has to be given. |
+| `round` | `box` | The radius of its edges and corners, from 0, a sharp box, to the smallest of `size`, which rounds the thinnest side all the way (a box of three equal sizes is then a sphere). Left out, it is 0.2 of the smallest of `size`. The faces stay where `size` puts them. |
 | `from`, `to` | `capsule` | The centres of its two round ends. |
 | `radius[...]` | `capsule`, `sweep` | The thickness along the way, spread evenly from start to end. One or two values for a capsule, any number for a sweep. A sweep draws a smooth curve through its values that never passes them and keeps its slope up to each end, so a small last value gives a tip that narrows to a point. `radius: 0.2` or `r: 0.2` is one thickness all along. |
 | `spline[...]` | `sweep` | The points the tube passes through, as a smooth curve. |

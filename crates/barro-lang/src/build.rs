@@ -51,7 +51,19 @@ struct Asked {
     zone: Option<Node>,
 }
 
-const SHAPES: &[&str] = &["sphere", "ellipsoid", "capsule", "sweep", "lock", "mesh"];
+const SHAPES: &[&str] = &[
+    "sphere",
+    "ellipsoid",
+    "box",
+    "capsule",
+    "sweep",
+    "lock",
+    "mesh",
+];
+
+/// The edges of a `box` that gives no `round`, as a share of its thinnest
+/// half-size: soft, as everything else here is.
+const SOFT_EDGE: f32 = 0.2;
 /// The name of every operation of the language.
 pub const OPERATIONS: &[&str] = &[
     "blend",
@@ -895,6 +907,44 @@ impl<'a> Builder<'a> {
                 let (center, size) = (center?, size?);
                 Some(Shape {
                     node: Node::ellipsoid(center, size, part),
+                    frame: Frame::of_box(center, size),
+                })
+            }
+            "box" => {
+                const EXAMPLE: &str = "box(at: (0, 1, 0), size[0.4, 0.5, 0.45], round: 0.05)";
+                let center = self.center(&mut args, def);
+                let size =
+                    match self.required(&mut args, "size", "its three half-sizes", EXAMPLE, def) {
+                        Some(value) => self.size(value, def),
+                        None => None,
+                    };
+                let round = args.take("round");
+                self.no_positional(&args, EXAMPLE, def);
+                self.finish(&args, &["at", "size", "round"], def);
+                let (center, size) = (center?, size?);
+                let thinnest = size.min_element();
+                let round = match round {
+                    Some(value) => {
+                        let given = self.number(value, def)?;
+                        if !(0.0..=thinnest * 1.0001).contains(&given) {
+                            self.error(
+                                def,
+                                &value.span,
+                                Diagnostic::error(format!(
+                                    "`round` is the radius of the edges, from 0 to the smallest of `size`, which is {thinnest}, got {given}"
+                                ))
+                                .help(format!(
+                                    "`round: 0` is a sharp box and `round: {thinnest}` rounds its thinnest side all the way; left out, it is {SOFT_EDGE} of that"
+                                )),
+                            );
+                            return None;
+                        }
+                        given
+                    }
+                    None => SOFT_EDGE * thinnest,
+                };
+                Some(Shape {
+                    node: Node::rounded_box(center, size, round, part),
                     frame: Frame::of_box(center, size),
                 })
             }
@@ -3546,7 +3596,8 @@ impl<'a> Builder<'a> {
         radii.into_iter().collect()
     }
 
-    /// `size[rx, ry, rz]`, or one number for the three radii.
+    /// `size[rx, ry, rz]`, or one number for the three: the radii of an
+    /// ellipsoid, the half-sizes of a box.
     fn size(&mut self, expr: &'a Spanned<Expr>, def: usize) -> Option<Vec3> {
         let size = match &expr.node {
             Expr::List(items) if items.len() == 3 => {
@@ -3559,10 +3610,10 @@ impl<'a> Builder<'a> {
                     def,
                     &expr.span,
                     Diagnostic::error(format!(
-                        "`size` has three radii, found {} values",
+                        "`size` has three values, found {}",
                         items.len()
                     ))
-                    .help("write it as size[rx, ry, rz]: half the width, the height and the depth"),
+                    .help("write it as size[x, y, z]: half the width, half the height and half the depth"),
                 );
                 return None;
             }
@@ -3573,7 +3624,7 @@ impl<'a> Builder<'a> {
                     self.error(
                         def,
                         &expr.span,
-                        Diagnostic::error("`size` has three radii, found a shape"),
+                        Diagnostic::error("`size` has three values, found a shape"),
                     );
                     return None;
                 }
@@ -3585,7 +3636,7 @@ impl<'a> Builder<'a> {
         self.error(
             def,
             &expr.span,
-            Diagnostic::error("the three radii of `size` must be greater than zero"),
+            Diagnostic::error("the three values of `size` must be greater than zero"),
         );
         None
     }
