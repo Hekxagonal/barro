@@ -1,5 +1,6 @@
 //! Distance functions of the primitives and the smooth boolean operators.
 
+use crate::Pattern;
 use glam::Vec3A;
 
 /// Exact distance to a sphere.
@@ -142,4 +143,68 @@ pub fn noise(p: Vec3A, seed: u32) -> f32 {
     let x01 = lerp(grad(0, 0, 1), grad(1, 0, 1), t.x);
     let x11 = lerp(grad(0, 1, 1), grad(1, 1, 1), t.x);
     lerp(lerp(x00, x10, t.y), lerp(x01, x11, t.y), t.z)
+}
+
+/// The nearest and the second nearest of the points scattered one per cell of
+/// the lattice, and where the nearest is. `jitter` is how far from the middle
+/// of its cell a point may be: 1 for anywhere in it.
+fn scattered(p: Vec3A, seed: u32, jitter: f32) -> (f32, f32, Vec3A) {
+    let cell = p.floor();
+    let (x, y, z) = (cell.x as i32, cell.y as i32, cell.z as i32);
+    let (mut first, mut second, mut site) = (f32::MAX, f32::MAX, p);
+    for dz in -1..=1 {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let h = hash(x + dx, y + dy, z + dz, seed);
+                let spread = Vec3A::new(
+                    (h & 1023) as f32,
+                    ((h >> 10) & 1023) as f32,
+                    ((h >> 20) & 1023) as f32,
+                ) / 1023.0;
+                let at = cell
+                    + Vec3A::new(dx as f32, dy as f32, dz as f32)
+                    + 0.5
+                    + (spread - 0.5) * jitter;
+                let d = (p - at).length();
+                if d < first {
+                    (second, first, site) = (first, d, at);
+                } else if d < second {
+                    second = d;
+                }
+            }
+        }
+    }
+    (first, second, site)
+}
+
+fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// What a relief adds to the distance at `p`, for a pattern one unit wide
+/// and one high: between -1, the surface one out, and 1, one in. The viewer's
+/// shader computes the very same function.
+pub fn relief(pattern: Pattern, p: Vec3A, along: Vec3A, seed: u32) -> f32 {
+    match pattern {
+        Pattern::Fine => noise(p, seed),
+        Pattern::Stripes => -(std::f32::consts::TAU * p.dot(along)).cos(),
+        // A groove where two plates meet.
+        Pattern::Cells => {
+            let (first, second, _) = scattered(p, seed, 1.0);
+            1.0 - smoothstep(0.0, 0.3, second - first)
+        }
+        // A dome around each point.
+        Pattern::Bumps => {
+            let (first, _, _) = scattered(p, seed, 0.5);
+            let t = (first / 0.42).min(1.0);
+            -(1.0 - t * t) * (1.0 - t * t)
+        }
+        // A plate that rises towards `along` and drops to the next one.
+        Pattern::Scales => {
+            let (first, second, site) = scattered(p, seed, 0.6);
+            let rise = ((p - site).dot(along) + 0.5).clamp(0.0, 1.0);
+            -smoothstep(0.0, 0.25, second - first) * rise
+        }
+    }
 }

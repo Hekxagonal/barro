@@ -1389,7 +1389,7 @@ shell = ellipsoid(at: (-4, 0.6, 0), size[0.9, 0.6, 0.8])
 ",
     );
     let lines: Vec<&str> = sculpting.lines().filter(|l| !l.trim().is_empty()).collect();
-    assert_eq!(lines.len(), 10);
+    assert_eq!(lines.len(), 14);
     for (i, line) in lines.iter().enumerate() {
         script += &format!("s{i} = {line}\n");
     }
@@ -1897,7 +1897,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 11);
+    assert_eq!(scenes.len(), 13);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");
@@ -2663,4 +2663,115 @@ hand = mesh(\"ball.stl\", height: 2, at: (2, 0, 0), only: zone)
         errors[0].message
     );
     assert_eq!(errors[0].part.as_deref(), Some("hand"));
+}
+
+#[test]
+fn a_relief_takes_a_pattern_and_its_direction() {
+    let ball = "ball = sphere(at: (0, 0, 0), r: 1)\n";
+    let plain = program(ball);
+    for pattern in ["cells", "bumps", "stripes", "scales"] {
+        let m = model(&format!(
+            "{ball}skin = noise(ball, pattern: {pattern}, scale: 0.2, amp: 0.03)"
+        ));
+        assert!(m.warnings.is_empty(), "{:?}", m.warnings);
+        let skin = Program::compile(&m.root.unwrap());
+        // The relief is there, and never higher than `amp`.
+        let mut most = 0.0f32;
+        for i in 0..400 {
+            let a = i as f32 * 0.37;
+            let p = Vec3A::new(
+                a.cos() * (a * 0.31).sin(),
+                (a * 0.31).cos(),
+                a.sin() * (a * 0.31).sin(),
+            );
+            let moved = (skin.eval(p) - plain.eval(p)).abs();
+            assert!(moved <= 0.03 + 1e-5, "{pattern}: {moved}");
+            most = most.max(moved);
+        }
+        assert!(most > 0.02, "{pattern}: {most}");
+    }
+    // Inside out, and along a direction.
+    assert!(errors(&format!(
+        "{ball}skin = noise(ball, pattern: bumps, scale: 0.2, amp: -0.03)"
+    ))
+    .is_empty());
+    assert!(errors(&format!(
+        "{ball}skin = noise(ball, pattern: scales, scale: 0.2, amp: 0.03, along: down)"
+    ))
+    .is_empty());
+    let message = |line: &str| {
+        let e = errors(&format!("{ball}skin = {line}"));
+        assert!(!e.is_empty(), "{line} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message("noise(ball, pattern: dots)").contains("cells, bumps, stripes, scales"));
+    assert!(
+        message("noise(ball, pattern: cells, scale: 0.2, amp: 0.08)")
+            .contains("a third of `scale`: at most 0.060")
+    );
+    assert!(message("noise(ball, pattern: cells, along: up)")
+        .contains("`along` is the direction of `stripes` and of `scales`"));
+    assert!(message("noise(ball, scale: 0.2, amp: -0.01)").contains("the relief needs a height"));
+}
+
+#[test]
+fn smooth_softens_one_place_and_says_how_to_fix() {
+    let scene = "head = sphere(at: (0, 0, 0), r: 1)
+snout = sphere(at: (0, 0, 1), r: 0.4)
+face = blend(head, snout, k: 0)\n";
+    let hard = program(scene);
+    let soft = program(&format!(
+        "{scene}soft = smooth(face, at: (0.38, 0, 0.93), r: 0.3)"
+    ));
+    // In the corner where the two balls meet, the smoothed surface is filled.
+    let corner = Vec3A::new(0.41, 0.0, 0.94);
+    assert!(hard.eval(corner) > 0.0 && soft.eval(corner) < hard.eval(corner) - 0.005);
+    // The other side of the snout is as it was, unless it is asked for too.
+    let other = Vec3A::new(-0.41, 0.0, 0.94);
+    assert_eq!(soft.eval(other), hard.eval(other));
+    let both = program(&format!(
+        "{scene}soft = smooth(face, at: (0.38, 0, 0.93), r: 0.3, both_sides)"
+    ));
+    assert!((both.eval(other) - both.eval(corner)).abs() < 1e-5);
+    assert!(both.eval(other) < hard.eval(other) - 0.005);
+    assert!(errors(&format!(
+        "{scene}soft = smooth(face, from: (0.38, 0, 0.93), to: (0, 0.38, 0.93), r: 0.2, by: 0.05)"
+    ))
+    .is_empty());
+
+    let message = |line: &str| {
+        let e = errors(&format!("{scene}soft = {line}"));
+        assert!(!e.is_empty(), "{line} should fail");
+        format!(
+            "{} | {}",
+            e[0].message,
+            e[0].help.clone().unwrap_or_default()
+        )
+    };
+    assert!(message("smooth(face, r: 0.3)").contains("`smooth` needs `at`"));
+    assert!(message("smooth(face, at: (0.38, 0, 0.93))").contains("`smooth` needs `r`"));
+    assert!(
+        message("smooth(face, at: (0.38, 0, 0.93), r: 0.2, by: 0.15)")
+            .contains("at most half of `r`: 0.100")
+    );
+    assert!(message("smooth(face, at: (0, 0, 1.4), r: 0.2, both_sides)")
+        .contains("leave `both_sides` out"));
+    assert!(message("smoth(face, at: (0, 0, 1.4), r: 0.2)").contains("did you mean `smooth`?"));
+    // Five of them one over another are one too many.
+    let mut many = scene.to_string();
+    let mut last = "face".to_string();
+    for i in 0..5 {
+        many += &format!("s{i} = smooth({last}, at: (0.38, 0, 0.93), r: 0.3)\n");
+        last = format!("s{i}");
+    }
+    let e = errors(&many);
+    assert!(
+        e[0].message.contains("more than 4 `smooth`"),
+        "{}",
+        e[0].message
+    );
 }

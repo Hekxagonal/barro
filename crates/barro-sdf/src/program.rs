@@ -5,7 +5,9 @@ use std::sync::Arc;
 use glam::{Vec3, Vec3A};
 
 use crate::fillet::{Curve, Fillet, REACH};
-use crate::{ops, Aabb, Brush, Field, Local, Mask, Node, PartId, Soft, Spot, Warp, LAYER_TOP};
+use crate::{
+    ops, Aabb, Brush, Field, Local, Mask, Node, PartId, Pattern, Soft, Spot, Warp, LAYER_TOP,
+};
 
 /// Deepest stack a program can use. [`Node::depth`] says what a tree needs;
 /// a tree that needs more must be refused before it is compiled.
@@ -13,6 +15,9 @@ pub const MAX_DEPTH: usize = 32;
 
 /// Most deformations that can be nested inside each other, see [`Node::warps`].
 pub const MAX_WARPS: usize = 8;
+
+/// Most smooths that can be one over another, see [`Node::smooths`].
+pub const MAX_SMOOTHS: usize = 4;
 
 /// A program as plain numbers, for an evaluator that is not this one (the
 /// viewer's shader). Every instruction is sixteen numbers: the opcode, the
@@ -312,11 +317,25 @@ enum Op {
         amount: f32,
         normal: Vec3A,
     },
+    /// What follows, up to the matching [`Op::Smoothed`], is averaged
+    /// around the point where it is within `radius` of the stroke from `from`
+    /// along `along`: it runs again at six points `step` away.
+    Smooth {
+        from: Vec3A,
+        along: Vec3A,
+        inv_len2: f32,
+        radius: f32,
+        step: f32,
+    },
+    /// The end of what [`Op::Smooth`] averages.
+    Smoothed,
     /// Adds a fine relief to the top of the stack.
     Noise {
         inv_scale: f32,
         amp: f32,
         seed: u32,
+        pattern: Pattern,
+        along: Vec3A,
     },
 }
 
@@ -374,6 +393,10 @@ impl Program {
             reach: 0.0,
         };
         assert!(root.warps() <= MAX_WARPS, "too many nested deformations");
+        assert!(
+            root.smooths() <= MAX_SMOOTHS,
+            "too many smooths one over another"
+        );
         program.emit(root);
         program.step_scale = (1.0 / stretch(root)).max(0.1);
         program.moved = moved(root);
@@ -401,7 +424,7 @@ impl Program {
     /// | 9, 10, 11 | twist, bend, taper | length, angle or `from` | origin, `to` | side | axis |
     /// | 12, 13 | mirror, pop | | | | |
     /// | 14, 15 | brush (adds to the distance), flatten | radius, amount | first segment, count | first point | normal |
-    /// | 16 | noise | 1 / scale, height | seed | | |
+    /// | 16 | relief | 1 / scale, height | seed, pattern | direction | |
     /// | 17 | blend at a spot | k, 1 if mirrored | point, radius | | |
     /// | 18 | blend with a fillet per point | widest k | first record, count, base, rounding | lower limit and its softness, upper limit and its softness | |
     /// | 19 | shell | first triangle, count | box min | box max | first box of its groups |
@@ -411,6 +434,8 @@ impl Program {
     /// | 23 | offset | part it paints or -1, `by` | | | |
     /// | 24 | keep | | | | |
     /// | 25 | box | | centre, radius of the edges | half-size less that radius | |
+    /// | 26 | smooth: averages what follows up to its end | radius, step | start of the stroke | the stroke, 1 / its length squared | |
+    /// | 27 | end of a smooth | | | | |
     pub fn bytecode(&self) -> Bytecode {
         let mut ops = Vec::with_capacity(self.ops.len() * 16);
         // The boxes of the groups go last in the list, after the triangles.
@@ -541,6 +566,18 @@ impl Program {
                     v3(&mut r, 12, local.y);
                 }
                 Op::Mask { grow, inv_fade } => (r[0], r[2], r[3]) = (21.0, grow, inv_fade),
+                Op::Smooth {
+                    from,
+                    along,
+                    inv_len2,
+                    radius,
+                    step,
+                } => {
+                    (r[0], r[2], r[3], r[11]) = (26.0, radius, step, inv_len2);
+                    v3(&mut r, 4, from);
+                    v3(&mut r, 8, along);
+                }
+                Op::Smoothed => r[0] = 27.0,
                 Op::PushMirror => r[0] = 12.0,
                 Op::Pop => r[0] = 13.0,
                 Op::Brush {
@@ -579,7 +616,19 @@ impl Program {
                     inv_scale,
                     amp,
                     seed,
-                } => (r[0], r[2], r[3], r[4]) = (16.0, inv_scale, amp, seed as f32),
+                    pattern,
+                    along,
+                } => {
+                    (r[0], r[2], r[3], r[4]) = (16.0, inv_scale, amp, seed as f32);
+                    r[5] = match pattern {
+                        Pattern::Fine => 0.0,
+                        Pattern::Cells => 1.0,
+                        Pattern::Bumps => 2.0,
+                        Pattern::Stripes => 3.0,
+                        Pattern::Scales => 4.0,
+                    };
+                    v3(&mut r, 8, along);
+                }
             }
             ops.extend_from_slice(&r);
         }
@@ -749,7 +798,24 @@ impl Program {
         };
         let mut stack = [(f32::MAX, zero); MAX_DEPTH];
         let mut top = 0;
-        for op in &self.ops {
+        // For each open smooth: where it starts in the program, the point it
+        // is at, how much of it there is there and its step; then how many
+        // times what it averages ran, the sum of what it gave, and what it
+        // gave at the point itself.
+        let mut smooths = [(
+            0usize,
+            Vec3A::ZERO,
+            0.0f32,
+            0.0f32,
+            0usize,
+            0.0f32,
+            (0.0f32, zero),
+        ); MAX_SMOOTHS];
+        let mut smoothing = 0;
+        let mut at = 0;
+        while at < self.ops.len() {
+            let op = &self.ops[at];
+            at += 1;
             match *op {
                 Op::Sphere {
                     center,
@@ -941,6 +1007,54 @@ impl Program {
                     let squeeze = (squeeze + grows * rest).min(1.0 - scale);
                     *d = (near + rest * (1.0 - squeeze)).copysign(*d);
                 }
+                Op::Smooth {
+                    from,
+                    along,
+                    inv_len2,
+                    radius,
+                    step,
+                } => {
+                    let pa = p - from;
+                    let t = (pa.dot(along) * inv_len2).clamp(0.0, 1.0);
+                    let t = ((pa - along * t).length() / radius).min(1.0);
+                    let whole = (1.0 - t * t) * (1.0 - t * t);
+                    smooths[smoothing] = (at, p, whole, step, 0, 0.0, (0.0, zero));
+                    smoothing += 1;
+                }
+                Op::Smoothed => {
+                    let s = &mut smooths[smoothing - 1];
+                    let here = stack[top - 1];
+                    // Away from the stroke, what ran once is the answer.
+                    if s.2 <= 0.0 {
+                        smoothing -= 1;
+                        continue;
+                    }
+                    // Too far from the surface for the average to matter: it
+                    // is within a step of this, which cannot change the sign.
+                    if s.4 == 0 && here.0.abs() > far {
+                        stack[top - 1].0 -= s.3.copysign(here.0);
+                        smoothing -= 1;
+                        continue;
+                    }
+                    if s.4 == 0 {
+                        s.6 = here;
+                    }
+                    s.5 += here.0;
+                    s.4 += 1;
+                    if s.4 <= 6 {
+                        let axis = (s.4 - 1) / 2;
+                        let side = if s.4 % 2 == 1 { s.3 } else { -s.3 };
+                        let mut around = s.1;
+                        around[axis] += side;
+                        p = around;
+                        top -= 1;
+                        at = s.0;
+                    } else {
+                        p = s.1;
+                        stack[top - 1] = (s.6 .0 + s.2 * (s.5 / 7.0 - s.6 .0), s.6 .1);
+                        smoothing -= 1;
+                    }
+                }
                 Op::Mask { grow, inv_fade } => {
                     top -= 1;
                     let e = ((stack[top].0 - grow) * inv_fade).clamp(0.0, 1.0);
@@ -1022,11 +1136,13 @@ impl Program {
                     inv_scale,
                     amp,
                     seed,
+                    pattern,
+                    along,
                 } => {
                     let d = &mut stack[top - 1].0;
                     // Too far for the relief to matter, or to change the sign.
                     if d.abs() <= far {
-                        *d += weight * amp * ops::noise(p * inv_scale, seed);
+                        *d += weight * amp * ops::relief(pattern, p * inv_scale, along, seed);
                     } else {
                         *d -= amp.abs().copysign(*d);
                     }
@@ -1292,11 +1408,32 @@ impl Program {
                     normal: (*normal).into(),
                 });
             }
+            Node::Smooth {
+                a,
+                from,
+                to,
+                radius,
+                step,
+            } => {
+                let along = Vec3A::from(*to - *from);
+                let len2 = along.length_squared();
+                self.ops.push(Op::Smooth {
+                    from: (*from).into(),
+                    along,
+                    inv_len2: if len2 > 0.0 { 1.0 / len2 } else { 0.0 },
+                    radius: *radius,
+                    step: *step,
+                });
+                self.emit(a);
+                self.ops.push(Op::Smoothed);
+            }
             Node::Noise {
                 a,
                 scale,
                 amp,
                 seed,
+                pattern,
+                along,
                 within,
             } => {
                 self.emit(a);
@@ -1305,6 +1442,8 @@ impl Program {
                     inv_scale: 1.0 / scale,
                     amp: *amp,
                     seed: *seed,
+                    pattern: *pattern,
+                    along: (*along).into(),
                 });
             }
         }
@@ -1356,6 +1495,7 @@ fn stretch(node: &Node) -> f32 {
         | Node::Offset { a, .. }
         | Node::MirrorX { a }
         | Node::Brush { a, .. }
+        | Node::Smooth { a, .. }
         | Node::Noise { a, .. } => stretch(a),
         Node::Warp {
             a,
@@ -1450,6 +1590,9 @@ fn moved(node: &Node) -> f32 {
             ..
         } => moved(a) + push(*brush, *amount, *radius).abs(),
         Node::Noise { a, amp, .. } => moved(a) + amp.abs(),
+        // The average is within a step of the field, and reads it a step
+        // away.
+        Node::Smooth { a, step, .. } => moved(a) + 2.0 * step,
         Node::Grid { field, .. } => field.slack(),
         _ => 0.0,
     }

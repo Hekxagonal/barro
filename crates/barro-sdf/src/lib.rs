@@ -22,8 +22,8 @@ pub use field::Field;
 pub use fillet::{bond, fillet_fade};
 pub use glam::{Vec3, Vec3A};
 pub use grid::sample_grid;
-pub use ops::{ellipsoid, join, noise, rounded_box, smax, smin, sphere};
-pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_WARPS};
+pub use ops::{ellipsoid, join, noise, relief, rounded_box, smax, smin, sphere};
+pub use program::{Bytecode, Program, Sample, FIELD_BLOCK, MAX_DEPTH, MAX_SMOOTHS, MAX_WARPS};
 
 /// Index of a named part of the scene. Every primitive carries the id of the
 /// part that created it, so the surface can be coloured and inspected by part.
@@ -205,15 +205,46 @@ pub enum Node {
         /// The only place where the brush works, when there is one.
         within: Option<Mask>,
     },
+    /// `a` with what is within `radius` of the stroke from `from` to `to`
+    /// made smoother: the field there is its average over points `step`
+    /// away, which rounds an edge, fills a groove and lowers a lump.
+    Smooth {
+        a: Box<Node>,
+        from: Vec3,
+        to: Vec3,
+        radius: f32,
+        step: f32,
+    },
     /// `a` with a fine relief: bumps about `scale` wide and `amp` high.
     Noise {
         a: Box<Node>,
         scale: f32,
         amp: f32,
         seed: u32,
+        /// What the relief draws, and the direction a pattern with one
+        /// follows.
+        pattern: Pattern,
+        along: Vec3,
         /// The only place where the relief is, when there is one.
         within: Option<Mask>,
     },
+}
+
+/// What a relief draws on a surface. Each is a function of the point in
+/// space, one unit wide: see [`relief`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// Smooth bumps and dips with no order: skin, bark, stone.
+    Fine,
+    /// Plates with a groove between them: a shell, dry mud, a giraffe.
+    Cells,
+    /// Round bumps apart from each other: warts, studs, pores when sunk.
+    Bumps,
+    /// Ridges one after the other along a direction.
+    Stripes,
+    /// Plates that rise towards a direction and end in a step: scales,
+    /// shingles, feathers.
+    Scales,
 }
 
 /// Where a smooth union has its fillet.
@@ -607,14 +638,36 @@ impl Node {
         self
     }
 
+    pub fn smooth(a: Node, from: Vec3, to: Vec3, radius: f32, step: f32) -> Self {
+        Node::Smooth {
+            a: Box::new(a),
+            from,
+            to,
+            radius,
+            step,
+        }
+    }
+
     pub fn noise(a: Node, scale: f32, amp: f32, seed: u32) -> Self {
         Node::Noise {
             a: Box::new(a),
             scale,
             amp,
             seed,
+            pattern: Pattern::Fine,
+            along: Vec3::Y,
             within: None,
         }
+    }
+
+    /// This relief drawing `pattern`, which follows `along` when it has a
+    /// direction.
+    pub fn patterned(mut self, drawn: Pattern, direction: Vec3) -> Self {
+        if let Node::Noise { pattern, along, .. } = &mut self {
+            *pattern = drawn;
+            *along = direction.normalize_or(Vec3::Y);
+        }
+        self
     }
 
     /// Box that contains the whole surface of this node.
@@ -651,6 +704,7 @@ impl Node {
                 | Node::Warp { a, .. }
                 | Node::MirrorX { a }
                 | Node::Brush { a, .. }
+                | Node::Smooth { a, .. }
                 | Node::Noise { a, .. } => pending.push(a),
                 Node::Offset { .. }
                 | Node::Sphere { .. }
@@ -743,8 +797,11 @@ impl Node {
                         if low.cmpgt(high).any() {
                             return a.bounds();
                         }
-                        local
-                            .world_box(corners(min, max).chain(corners(low, high + Vec3A::Y * *by)))
+                        // Only that is boxed again: the box of the whole,
+                        // turned to the pull and back, would grow with
+                        // every grab of a row of them.
+                        a.bounds()
+                            .union(&local.world_box(corners(low, high + Vec3A::Y * *by)))
                     }
                     Warp::Bend { .. } => {
                         // The box bent, sampled finely along the axis.
@@ -794,6 +851,8 @@ impl Node {
                 }
             }
             Node::Noise { a, amp, .. } => a.bounds().expanded(amp.abs()),
+            // An average can only fill what is within a step of the shape.
+            Node::Smooth { a, .. } => a.bounds(),
         }
     }
 
@@ -858,11 +917,13 @@ impl Node {
             Node::Keep { a, b } => Node::keep(a.mirrored_x(), b.mirrored_x()),
             Node::MirrorX { a } => (**a).clone(),
             // A deformation is reflected as a whole, and so is a grid.
-            Node::Warp { .. } | Node::Brush { .. } | Node::Noise { .. } | Node::Grid { .. } => {
-                Node::MirrorX {
-                    a: Box::new(self.clone()),
-                }
-            }
+            Node::Warp { .. }
+            | Node::Brush { .. }
+            | Node::Smooth { .. }
+            | Node::Noise { .. }
+            | Node::Grid { .. } => Node::MirrorX {
+                a: Box::new(self.clone()),
+            },
         }
     }
 
@@ -893,11 +954,34 @@ impl Node {
             Node::Blend { a, b, .. } | Node::Carve { a, b, .. } | Node::Keep { a, b } => {
                 a.warps().max(b.warps())
             }
-            Node::FlatBase { a, .. } | Node::Hollow { a, .. } | Node::Offset { a, .. } => a.warps(),
+            Node::FlatBase { a, .. }
+            | Node::Hollow { a, .. }
+            | Node::Offset { a, .. }
+            | Node::Smooth { a, .. } => a.warps(),
             Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
                 .warps()
                 .max(within.as_ref().map_or(0, |mask| mask.shape.warps())),
             Node::Warp { a, .. } | Node::MirrorX { a } => a.warps() + 1,
+            _ => 0,
+        }
+    }
+
+    /// Smooths one over another. Must not exceed [`MAX_SMOOTHS`]: where
+    /// they all meet, the shape under them is evaluated seven times for each.
+    pub fn smooths(&self) -> usize {
+        match self {
+            Node::Blend { a, b, .. } | Node::Carve { a, b, .. } | Node::Keep { a, b } => {
+                a.smooths().max(b.smooths())
+            }
+            Node::FlatBase { a, .. }
+            | Node::Hollow { a, .. }
+            | Node::Offset { a, .. }
+            | Node::Warp { a, .. }
+            | Node::MirrorX { a } => a.smooths(),
+            Node::Brush { a, within, .. } | Node::Noise { a, within, .. } => a
+                .smooths()
+                .max(within.as_ref().map_or(0, |mask| mask.shape.smooths())),
+            Node::Smooth { a, .. } => a.smooths() + 1,
             _ => 0,
         }
     }
@@ -918,6 +1002,7 @@ impl Node {
             Node::FlatBase { a, .. }
             | Node::Hollow { a, .. }
             | Node::Offset { a, .. }
+            | Node::Smooth { a, .. }
             | Node::Warp { a, .. }
             | Node::MirrorX { a } => a.depth(),
             // The mask is measured while the shape waits on the stack.

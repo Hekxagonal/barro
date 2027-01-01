@@ -8,8 +8,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use barro_sdf::{
-    bond, fillet_fade, Aabb, Brush, Node, PartId, Program, Soft, Spot, Vec3, Vec3A, Warp,
-    GRAB_MOST, MAX_DEPTH, MAX_WARPS, REFERENCE,
+    bond, fillet_fade, Aabb, Brush, Node, PartId, Pattern, Program, Soft, Spot, Vec3, Vec3A, Warp,
+    GRAB_MOST, MAX_DEPTH, MAX_SMOOTHS, MAX_WARPS, REFERENCE,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -82,6 +82,7 @@ pub const OPERATIONS: &[&str] = &[
     "pinch",
     "crease",
     "layer",
+    "smooth",
     "noise",
 ];
 const ANCHORS: &[&str] = &[
@@ -542,6 +543,16 @@ impl<'a> Builder<'a> {
                         "more than {MAX_WARPS} deformations (twist, bend, taper, grab, mirror) inside each other"
                     ))
                     .help("deform the finished shape once instead of each piece on the way"),
+                );
+                value = None;
+            } else if shape.node.smooths() > MAX_SMOOTHS {
+                self.error(
+                    i,
+                    &expr.span,
+                    Diagnostic::error(format!(
+                        "more than {MAX_SMOOTHS} `smooth` one over another (`both_sides` counts as two)"
+                    ))
+                    .help("smooth fewer places, or one wider place with `from` and `to`"),
                 );
                 value = None;
             }
@@ -1321,6 +1332,7 @@ impl<'a> Builder<'a> {
             }
             "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
             "grab" => self.grab(&mut args, expr, def),
+            "smooth" => self.smooth(&mut args, expr, def),
             "inflate" | "flatten" | "pinch" | "crease" | "layer" => {
                 self.brush(&mut args, expr, def)
             }
@@ -3027,21 +3039,139 @@ impl<'a> Builder<'a> {
     }
 
     /// `noise`: a fine relief all over the shape.
+    fn smooth(
+        &mut self,
+        args: &mut Args<'a>,
+        expr: &'a Spanned<Expr>,
+        def: usize,
+    ) -> Option<Shape> {
+        const EXAMPLE: &str = "smooth(head, at: head.local(0, -0.4, 1), r: 0.12)";
+        let function = args.function;
+        let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
+        let (r, by) = (args.take("r"), args.take("by"));
+        let both = args.take_word(BOTH);
+        self.finish(args, &["at", "from", "to", "r", "by"], def);
+        let shape = self.only_shape(args, expr, EXAMPLE, def);
+        let ends = match (at, from, to) {
+            (Some(at), None, None) => self.point(at, def).map(|p| (p, p)),
+            (None, Some(from), Some(to)) => self.point(from, def).zip(self.point(to, def)),
+            _ => {
+                self.error(
+                    def,
+                    &function.span,
+                    Diagnostic::error(
+                        "`smooth` needs `at` (one place) or `from` and `to` (along a line)",
+                    )
+                    .help(format!("example: {EXAMPLE}")),
+                );
+                None
+            }
+        };
+        let radius = match r {
+            Some(value) => self.positive_number(value, "the radius `r` of the smooth", def),
+            None => {
+                self.error(
+                    def,
+                    &function.span,
+                    Diagnostic::error("`smooth` needs `r` (how far from the place it reaches)")
+                        .help(format!("example: {EXAMPLE}")),
+                );
+                None
+            }
+        };
+        let step = match by {
+            Some(value) => self
+                .positive_number(value, "`by`", def)
+                .map(|n| Some((n, value))),
+            None => Some(None),
+        };
+        let (shape, (from, to), radius, step) = (shape?, ends?, radius?, step?);
+        let step = match step {
+            // Wider than this the average reaches past what is smoothed and
+            // eats thin parts nearby.
+            Some((step, value)) if step > 0.5 * radius => {
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error(format!(
+                        "smoothing over {step} is too much for a place {radius} wide"
+                    ))
+                    .help(format!(
+                        "`by` is the size of what gets smoothed away, at most half of `r`: {:.3}; for more, use a larger `r`",
+                        0.5 * radius
+                    )),
+                );
+                return None;
+            }
+            Some((step, _)) => step,
+            None => 0.3 * radius,
+        };
+        if both && from.x.abs().max(to.x.abs()) < 1e-4 * radius {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error(
+                    "`both_sides` repeats a smooth on the other side, and this one is on the middle",
+                )
+                .help("leave `both_sides` out: a smooth on the middle already works on the two sides"),
+            );
+            return None;
+        }
+        let mirrored = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
+        let mut node = Node::smooth(shape.node, from, to, radius, step);
+        if both {
+            node = Node::smooth(node, mirrored(from), mirrored(to), radius, step);
+        }
+        Some(Shape {
+            node,
+            frame: shape.frame,
+        })
+    }
+
     fn noise(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         const EXAMPLE: &str = "noise(rock, scale: 0.1, amp: 0.01)";
         let (scale, amp, seed) = (args.take("scale"), args.take("amp"), args.take("seed"));
+        let (pattern, along) = (args.take("pattern"), args.take("along"));
         let within = args.take("within");
-        self.finish(args, &["scale", "amp", "seed", "within"], def);
+        self.finish(
+            args,
+            &["scale", "amp", "seed", "pattern", "along", "within"],
+            def,
+        );
         let shape = self.only_shape(args, expr, EXAMPLE, def);
         let mask = self.mask(within, def);
+        let pattern = match pattern {
+            Some(value) => self.pattern(value, def),
+            None => Some(Pattern::Fine),
+        };
+        let along = match along {
+            Some(value) => {
+                let direction = self.direction(value, "along", def);
+                if matches!(
+                    pattern,
+                    Some(Pattern::Fine | Pattern::Cells | Pattern::Bumps)
+                ) {
+                    self.error(
+                        def,
+                        &value.span,
+                        Diagnostic::error("`along` is the direction of `stripes` and of `scales`")
+                            .help(
+                                "add `pattern: stripes` or `pattern: scales`, or leave `along` out",
+                            ),
+                    );
+                    None
+                } else {
+                    direction
+                }
+            }
+            None => Some(Vec3::Y),
+        };
         let scale = match scale {
             Some(value) => self.positive_number(value, "`scale`", def).map(Some),
             None => Some(None),
         };
         let amp = match amp {
-            Some(value) => self
-                .positive_number(value, "`amp`", def)
-                .map(|n| Some((n, value))),
+            Some(value) => self.number(value, def).map(|n| Some((n, value))),
             None => Some(None),
         };
         let seed = match seed {
@@ -3049,19 +3179,37 @@ impl<'a> Builder<'a> {
             None => Some(0.0),
         };
         let (shape, scale, amp, seed) = (shape?, scale?, amp?, seed?);
-        let mask = mask?;
+        let (mask, pattern, along) = (mask?, pattern?, along?);
         let scale = scale.unwrap_or(0.06 * shape.frame.bounds.size().max_element());
+        // A pattern has edges, steeper than the bumps of a fine relief.
+        let steepest = if pattern == Pattern::Fine { 0.5 } else { 0.3 };
         let amp = match amp {
-            Some((amp, value)) if amp > 0.5 * scale => {
+            Some((amp, value)) if amp == 0.0 || (amp < 0.0 && pattern == Pattern::Fine) => {
+                self.error(
+                    def,
+                    &value.span,
+                    Diagnostic::error(format!("`amp` is {amp}: the relief needs a height")).help(
+                        "give the height of the relief, such as `amp: 0.01`; with a `pattern`, a negative one turns it inside out",
+                    ),
+                );
+                return None;
+            }
+            Some((amp, value)) if amp.abs() > steepest * scale => {
                 self.error(
                     def,
                     &value.span,
                     Diagnostic::error(format!(
-                        "a relief {amp} high with bumps {scale} wide is too steep"
+                        "a relief {} high with bumps {scale} wide is too steep",
+                        amp.abs()
                     ))
                     .help(format!(
-                        "keep `amp` under half of `scale`: at most {:.3}",
-                        0.5 * scale
+                        "keep `amp` under {} of `scale`: at most {:.3}",
+                        if pattern == Pattern::Fine {
+                            "half"
+                        } else {
+                            "a third"
+                        },
+                        steepest * scale
                     )),
                 );
                 return None;
@@ -3069,7 +3217,8 @@ impl<'a> Builder<'a> {
             Some((amp, _)) => amp,
             None => 0.12 * scale,
         };
-        let node = Node::noise(shape.node, scale, amp, seed.abs().min(65_535.0) as u32);
+        let node = Node::noise(shape.node, scale, amp, seed.abs().min(65_535.0) as u32)
+            .patterned(pattern, along);
         // Outside its mask the relief is gone one bump away.
         let node = match mask {
             Some(mask) => node.within(mask, scale),
@@ -3078,9 +3227,33 @@ impl<'a> Builder<'a> {
         let mut frame = shape.frame;
         frame.bounds = node.bounds();
         for (extreme, (_, d)) in frame.extremes.iter_mut().zip(DIRECTIONS) {
-            *extreme += d * amp;
+            *extreme += d * amp.abs();
         }
         Some(Shape { node, frame })
+    }
+
+    /// What a relief draws: the name after `pattern:`.
+    fn pattern(&mut self, expr: &'a Spanned<Expr>, def: usize) -> Option<Pattern> {
+        let found = match &expr.node {
+            Expr::Ref(name) => match name.as_str() {
+                "fine" => Some(Pattern::Fine),
+                "cells" => Some(Pattern::Cells),
+                "bumps" => Some(Pattern::Bumps),
+                "stripes" => Some(Pattern::Stripes),
+                "scales" => Some(Pattern::Scales),
+                _ => None,
+            },
+            _ => None,
+        };
+        if found.is_none() {
+            self.error(
+                def,
+                &expr.span,
+                Diagnostic::error("`pattern` is one of cells, bumps, stripes, scales")
+                    .help("write it as a name, such as `pattern: cells`"),
+            );
+        }
+        found
     }
 
     /// The single shape a deformation works on.

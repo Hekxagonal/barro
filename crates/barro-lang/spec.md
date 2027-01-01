@@ -78,7 +78,7 @@ figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)    
 
 ## Brushes
 
-`inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part.
+`inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part. `smooth`: softens one place of the joined model, a hard junction or the mark of a brush.
 
 Each takes one shape that exists and gives a new one: give the result a new name.
 
@@ -115,17 +115,30 @@ sides  = layer(plate, at: shell.surface(0.75, 0.6, 0.25), r: 0.21, by: 0.03, bot
 plated = layer(sides, at: shell.surface(0.65, 0.6, -0.55), r: 0.21, by: 0.03, both_sides, within: shell)
 ```
 
+`smooth` softens what is already there: a junction left hard, a groove that came out too sharp, a lump. It works on the joined model, near one place (`at:`) or along a line (`from:`, `to:`):
+
+```
+soft = smooth(face, at: snout.center, r: 0.3)  # round where the snout meets the head
+calm = smooth(soft, from: head.surface(-0.5, 0.4, 0.8), to: head.surface(0, 0.4, 0.8), r: 0.12, by: 0.04)  # fade half of a line
+```
+
+`r` is how far it reaches and `by` the size of what it smooths away: 0.3 of `r` when left out, at most half of `r`. It eats what is thinner than `by` inside its reach (an ear, a finger): keep it off them. What comes after a `smooth` is not smoothed, so a line drawn after it stays sharp. At most 4 one over another, `both_sides` counting as two; each makes the model slower to draw where it reaches, so use it for the few places that need it, not all over.
+
 ## Relief
 
-`noise`: fine relief all over a shape, for skin, bark or stone; `within:` keeps it to one part.
+`noise`: fine relief all over a shape, for skin, bark or stone; with `pattern:`, plates, bumps, stripes or scales. `within:` keeps it to one part.
 
 It takes one shape that exists and gives a new one: give the result a new name.
 
 ```
 noise(rock, scale: 0.1, amp: 0.01)  # fine relief all over: skin, bark, stone
+noise(shell, pattern: cells, scale: 0.15, amp: 0.015)  # plates with a groove between them: a shell, dry mud, a giraffe
+noise(body, pattern: bumps, scale: 0.12, amp: 0.015)  # round bumps apart: warts, studs (amp: -0.01 sinks pores)
+noise(head, pattern: stripes, scale: 0.08, amp: 0.008, along: right)  # ridges one after the other along a direction
+noise(tail, pattern: scales, scale: 0.1, amp: 0.012, along: down)  # plates that rise towards `along` and end in a step: scales, shingles
 ```
 
-`scale` is the size of the bumps and `amp` their height, at most half of `scale`. It comes last, small, and only where the subject calls for it. `within: body` keeps the relief off the other parts of a joined model: it is gone one `scale` outside that part.
+`scale` is the size of one bump, plate or stripe and `amp` its height: at most half of `scale`, a third with a `pattern`. A negative `amp` turns a pattern inside out: ridges between the plates, pits for bumps. `along` is a direction (`up`, `front`, a point): the stripes follow one another along it, and each scale rises towards it. A pattern lives in space, not on the skin: it is even on a rounded mass and stretched where the surface turns away from `along`. Relief comes last, small, and only where the subject calls for it. `within: body` keeps it off the other parts of a joined model: it is gone one `scale` outside that part. For printing, a relief under 0.4 mm does not show.
 
 ## Coils
 

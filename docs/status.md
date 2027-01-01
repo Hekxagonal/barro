@@ -302,6 +302,15 @@ Built on the branch `claude/reference-3d-6e2278` on 2026-12-30, not merged: a me
 - No rotation of parts; an operation for it is not in any phase.
 - Sonnet stops after about two evals even with the skill asking for rounds of detail, and then lists defects it could have fixed. The instructions, the skill and the first clean `inspect` now ask for a review of the shape before export, `export` warns when nobody looked at the revision in the file, and the skill has recipes for fingers, hind legs and faces. The first rounds with it (`review-sonnet`, `review-opus`) iterate and sculpt more. The grades below do not show a better shape for Sonnet, and for Opus the gain is within the noise.
 
+### The last of the sculpting tools
+
+Written on 2027-01-01, on `dev` after 0.4.0. None was asked of an agent yet: no round has used them.
+
+- **A relief with a pattern.** `noise` takes `pattern:` (`cells`, `bumps`, `stripes`, `scales`) and, for the last two, `along:`. Each is a function of the point in space, written once in `ops::relief` and once in `relief` of the shader from the same hash, so a plate is cut by the surface where it passes: even on a rounded mass, uneven in size, stretched where the surface turns away from `along`. `amp` is a third of `scale` at most and a negative one turns the pattern inside out. Exact and mesh were compared in a browser for the four. What is left: whether an agent reaches for them and whether a person likes what comes out (a turtle and a dragon are the requests that asked for it), and a warning in `inspect` for a relief too low to print.
+- **`smooth`.** Near a point or along a line, the field is its average over seven points a step apart, so a hard junction is rounded, a groove is filled and a lump lowered. The program runs the instructions under it again at the six other points, only where the point is within the reach of the smooth and near the surface: `Op::Smooth` and `Op::Smoothed` around them, a jump back in `Program::run` and in `map` of the shader. Four one over another at most (`MAX_SMOOTHS`), `both_sides` being two. A view of a head with two of them took three times as long to draw on the CPU; the viewer was not measured in frames per second. It eats what is thinner than its step.
+- **`hook` was not written.** Its plan asked for a comparison first: a tuft pulled out of a head by six `grab` in a row came out ringed and blunt, in six lines and with warnings, where a short `sweep` that narrows, joined with a wide `k`, gives a clean tip in two. The skill now says so. The comparison found that the box of a shape grew with every `grab` of a row of them, so that the views drew the model small: fixed.
+- `capsule_never_changes_faster_than_distance` failed once in a run of the whole workspace, inside the sampler of `proptest`, and passed alone and in the next whole run. Not looked into.
+
 ## Agent evaluation so far
 
 ### The cut instructions

@@ -229,6 +229,60 @@ fn noise(p: vec3f, seed: u32) -> f32 {
   return mix(mix(x00, x10, t.y), mix(x01, x11, t.y), t.z);
 }
 
+// The nearest and the second nearest of the points scattered one per cell,
+// and where the nearest is, as `scattered` of `barro_sdf`.
+struct Scattered {
+  first: f32,
+  second: f32,
+  site: vec3f,
+}
+
+fn scattered(p: vec3f, seed: u32, jitter: f32) -> Scattered {
+  let lattice = floor(p);
+  let cell = vec3i(lattice);
+  var out = Scattered(3.4e38, 3.4e38, p);
+  for (var dz = -1; dz <= 1; dz++) {
+    for (var dy = -1; dy <= 1; dy++) {
+      for (var dx = -1; dx <= 1; dx++) {
+        let h = hash(cell.x + dx, cell.y + dy, cell.z + dz, seed);
+        let spread = vec3f(f32(h & 1023u), f32((h >> 10u) & 1023u), f32((h >> 20u) & 1023u)) / 1023.0;
+        let at = lattice + vec3f(f32(dx), f32(dy), f32(dz)) + 0.5 + (spread - 0.5) * jitter;
+        let d = length(p - at);
+        if (d < out.first) {
+          out.second = out.first;
+          out.first = d;
+          out.site = at;
+        } else if (d < out.second) {
+          out.second = d;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// What a relief adds to the distance, the same as `barro_sdf::relief`.
+fn relief(pattern: i32, p: vec3f, along: vec3f, seed: u32) -> f32 {
+  if (pattern == 1) {
+    let s = scattered(p, seed, 1.0);
+    return 1.0 - smoothstep(0.0, 0.3, s.second - s.first);
+  }
+  if (pattern == 2) {
+    let s = scattered(p, seed, 0.5);
+    let t = min(s.first / 0.42, 1.0);
+    return -(1.0 - t * t) * (1.0 - t * t);
+  }
+  if (pattern == 3) {
+    return -cos(6.2831855 * dot(p, along));
+  }
+  if (pattern == 4) {
+    let s = scattered(p, seed, 0.6);
+    let rise = clamp(dot(p - s.site, along) + 0.5, 0.0, 1.0);
+    return -smoothstep(0.0, 0.25, s.second - s.first) * rise;
+  }
+  return noise(p, seed);
+}
+
 // Where a warp takes its point from, in the frame of the warp (x across,
 // y along the axis). Returns the point and how much distances scale there.
 fn unwarp(code: i32, q: vec3f, len: f32, s1: f32, to: f32) -> vec4f {
@@ -290,6 +344,15 @@ fn map(start: vec3f, band: f32) -> vec4f {
   var slacks: array<vec3f, 8>;
   // How much of the next brush or relief its mask lets through.
   var weight = 1.0;
+  // For each open smooth: the point it is at and how much of it there is
+  // there; where it starts in the program, its step and how many times what
+  // it averages ran; the colour and the distance at the point itself; and
+  // the sum of the distances.
+  var smooth_at: array<vec4f, 4>;
+  var smooth_run: array<vec3f, 4>;
+  var smooth_first: array<vec4f, 4>;
+  var smooth_sum: array<f32, 4>;
+  var smoothing = 0;
   var top = 0;
   var open = 0;
   var p = start;
@@ -490,6 +553,47 @@ fn map(start: vec3f, band: f32) -> vec4f {
         let squeeze = min(slack.y + slack.z * rest, 1.0 - warps[open].w);
         stack[top - 1].w = (near + rest * (1.0 - squeeze)) * select(1.0, -1.0, d < 0.0);
       }
+      case 26 {
+        let pa = p - a.xyz;
+        let along = clamp(dot(pa, b.xyz) * b.w, 0.0, 1.0);
+        let t = min(length(pa - b.xyz * along) / h.z, 1.0);
+        smooth_at[smoothing] = vec4f(p, (1.0 - t * t) * (1.0 - t * t));
+        smooth_run[smoothing] = vec3f(f32(i), h.w, 0.0);
+        smooth_sum[smoothing] = 0.0;
+        smoothing++;
+      }
+      case 27 {
+        let s = smoothing - 1;
+        let here = stack[top - 1];
+        let ran = i32(smooth_run[s].z);
+        // Away from the stroke, what ran once is the answer; too far from the
+        // surface for the average to matter, it is within a step of this.
+        if (smooth_at[s].w <= 0.0) {
+          smoothing--;
+        } else if (ran == 0 && abs(here.w) > far) {
+          stack[top - 1].w = here.w - smooth_run[s].y * sign(here.w);
+          smoothing--;
+        } else {
+          if (ran == 0) {
+            smooth_first[s] = here;
+          }
+          smooth_sum[s] += here.w;
+          smooth_run[s].z += 1.0;
+          if (ran < 6) {
+            let side = select(-smooth_run[s].y, smooth_run[s].y, ran % 2 == 0);
+            var around = smooth_at[s].xyz;
+            around[ran / 2] += side;
+            p = around;
+            top--;
+            i = i32(smooth_run[s].x);
+          } else {
+            p = smooth_at[s].xyz;
+            let first = smooth_first[s];
+            stack[top - 1] = vec4f(first.xyz, first.w + smooth_at[s].w * (smooth_sum[s] / 7.0 - first.w));
+            smoothing--;
+          }
+        }
+      }
       case 21 {
         top--;
         let e = clamp((stack[top].w - h.z) * h.w, 0.0, 1.0);
@@ -550,7 +654,7 @@ fn map(start: vec3f, band: f32) -> vec4f {
       case 16 {
         let d = stack[top - 1].w;
         if (abs(d) <= far) {
-          stack[top - 1].w = d + weight * h.w * noise(p * h.z, u32(a.x));
+          stack[top - 1].w = d + weight * h.w * relief(i32(a.y), p * h.z, b.xyz, u32(a.x));
         } else {
           stack[top - 1].w = d - abs(h.w) * sign(d);
         }
