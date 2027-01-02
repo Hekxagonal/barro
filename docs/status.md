@@ -14,6 +14,65 @@ Where the work stands against the plan in [planejamento.md](planejamento.md), wh
 
 ## Open items
 
+### What is pending, listed on 2027-01-02
+
+One list of what is left, in the order it would be done. The sections below say more about each. Nothing here is started unless it says so.
+
+**How agents are taught and measured** (from a review of the rounds so far by a session asked to read them as a specialist in how models learn; its judgement, none of it tested)
+
+1. No more recipes added to the skill for each tool. A new tool says which kind it is: a shape the first build needs, a surface, or a correction. The first kind is adopted almost alone; the other two were not, because a session builds once and stops.
+2. Fix the measure before changing more text:
+   - Adoption with Sonnet by its exact id: three sessions for each request, the uses counted in `session.jsonl`, no grades.
+   - Quality with Opus by its exact id: blind pairs, with the tool and without it (as `smooth` was judged).
+   - Sonnet against Opus only in one round when a new generation of models comes out.
+   - A list of requests in two turns, the second asking for a correction, where `grab` and the other corrections have an occasion.
+   - `eval/run.py` has to hand a session a starting script and a second turn for this.
+3. Hints from the server in the answer of `eval`, set off by the state of the scene, with the line to write.
+4. `guide` by kind of work as well (cartoon, realistic, for a game, from a picture, over a mesh, for printing), and those sections leave the skill. When the list no longer fits in 4096 characters, `guide` searches by words.
+5. A check of the shape that measures the rules of style of the skill and lists what breaks them with the name of the part, as `match` does for the outline: nothing thinner than a tenth of the body, each part a third into its neighbour, eyes half inside the head.
+6. Take out the tool that is still not used after that.
+7. No model trained for Barro alone.
+
+**Comparing with pictures**
+
+8. The same requests with words alone, to know what the picture gave.
+9. One or two sheets that must be refused (a photograph, a three-quarter view).
+10. The reference shown on the grading page beside the models of a round run from a picture.
+11. The bands still past 0.04 counted beside the overlap in the report of a round.
+12. `view` with `focus` giving the same region of the reference and of the model side by side.
+13. Later: the inner lines of the reference drawn over the view of the model.
+
+**Tools not built**
+
+14. `inspect` warns about a relief lower than 0.4 mm at the height asked for.
+15. Rotation of a part about a point (a pose; also asked for by the realistic style).
+16. A stronger filter to soften one place of a mesh read from a file, where there is no number to change. Only with such a case at hand: `smooth` was removed on 2027-01-01.
+17. How much a revision changed the silhouette, in `history` (see "Ideas for later").
+18. Left out of the phases and still out: uniform remesh, adaptive octree, the `.sdf` format, a BVH for the shader, the `skeleton` primitive, `meshopt` for the frames, remeshing only the blocks that changed.
+19. Not to be built, they need a mesh or a simulation: Pose, Cloth, Boundary, Multires, Dyntopo, Remesh and Face Sets of Blender. `hook`, `stretch` and `smooth` were built, compared and cut.
+
+**Realistic figures and models for games**
+
+20. For each: a rubric, a short list of requests and a baseline with Opus and a picture, before any tool. The defects the grader names choose the next tool.
+21. Say what "a model for a game" means for Barro.
+
+**The sister project that would animate the models**
+
+22. Not started. Bones stay the output; what Barro could give is where they go, taken from the script.
+23. One experiment of a day or two outside this repository: the rig of one model by an agent with the mesh alone and by one with the mesh and its `.barro`. Nothing enters Barro for it before that result; the one thing Barro would have to export is the part of each vertex.
+
+**Release and housekeeping**
+
+24. A release with what is on `dev` after 0.4.0 (the box, `along[...]`, export by part in the MCP, the small cell, the patterns of a relief), then the local production build. Issues 20 and 21 on GitHub are closed by it.
+25. Left of issue 21: split locks and cut tips were not reproduced; the viewer and `inspect` still stop at 1016 cells.
+26. `capsule_never_changes_faster_than_distance` failed once in a whole run and never again.
+27. A list of requests kept in the repository, and a test mesh that can be kept there.
+28. Whether the recipe of a shell with `layer` gives way to `pattern: cells`.
+29. README, "Rounds compared": ask the owner before updating.
+30. The job that runs the release again on macOS has not been seen running.
+31. Grades the owner has not given: `mesh-opus56`, `sculpt-opus56`, `sculpt-opus56-b`.
+32. A real print (see "Exit criteria").
+
 ### Exit criteria
 
 - **Phase 2, a real print.** The plan asks for a figure modelled by the agent and printed without repair. Nobody has recorded doing it, and the owner has no printer. Four models were put through a slicer instead on 2026-12-23 (see "Four models in a slicer" below): that is a stand-in, not the print. The print, by a printing service or by someone with a printer, stays the condition for 1.0.
