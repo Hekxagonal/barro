@@ -307,8 +307,28 @@ Built on the branch `claude/reference-3d-6e2278` on 2026-12-30, not merged: a me
 Written on 2027-01-01, on `dev` after 0.4.0. None was asked of an agent yet: no round has used them.
 
 - **A relief with a pattern.** `noise` takes `pattern:` (`cells`, `bumps`, `stripes`, `scales`) and, for the last two, `along:`. Each is a function of the point in space, written once in `ops::relief` and once in `relief` of the shader from the same hash, so a plate is cut by the surface where it passes: even on a rounded mass, uneven in size, stretched where the surface turns away from `along`. `amp` is a third of `scale` at most and a negative one turns the pattern inside out. Exact and mesh were compared in a browser for the four. What is left: whether an agent reaches for them and whether a person likes what comes out (a turtle and a dragon are the requests that asked for it), and a warning in `inspect` for a relief too low to print.
-- **`smooth`.** Near a point or along a line, the field is its average over seven points a step apart, so a hard junction is rounded, a groove is filled and a lump lowered. The program runs the instructions under it again at the six other points, only where the point is within the reach of the smooth and near the surface: `Op::Smooth` and `Op::Smoothed` around them, a jump back in `Program::run` and in `map` of the shader. Four one over another at most (`MAX_SMOOTHS`), `both_sides` being two. A view of a head with two of them took three times as long to draw on the CPU; the viewer was not measured in frames per second. It eats what is thinner than its step.
+- **`smooth`** (written, measured and removed: see below). Near a point or along a line, the field is its average over seven points a step apart, so a hard junction is rounded, a groove is filled and a lump lowered. The program runs the instructions under it again at the six other points, only where the point is within the reach of the smooth and near the surface: `Op::Smooth` and `Op::Smoothed` around them, a jump back in `Program::run` and in `map` of the shader. Four one over another at most (`MAX_SMOOTHS`), `both_sides` being two. A view of a head with two of them took three times as long to draw on the CPU; the viewer was not measured in frames per second. It eats what is thinner than its step.
 - **`hook` was not written.** Its plan asked for a comparison first: a tuft pulled out of a head by six `grab` in a row came out ringed and blunt, in six lines and with warnings, where a short `sweep` that narrows, joined with a wide `k`, gives a clean tip in two. The skill now says so. The comparison found that the box of a shape grew with every `grab` of a row of them, so that the views drew the model small: fixed.
+- **What a `smooth` costs, measured on 2027-01-01** on the dragon of `eval-runs/sculpt-opus56-b` (59 parts), with wide smooths that reach over each other, the worst case: none, one (`r: 0.3` at the neck), two (and `r: 0.5` at the middle of the torso), four (and one at each shoulder).
+
+  | Smooths | Four views on the CPU | Export at 60 mm | Exact picture in the viewer (604 by 722, RTX 3050) |
+  | --- | --- | --- | --- |
+  | 0 | 19 s | 9 s | 0.9 s |
+  | 1 | 31 s | 12 s | 1.5 s |
+  | 2 | 71 s | 27 s | 4.5 s |
+  | 4 | 155 s | 70 s | none: the GPU device hung (`DXGI_ERROR_DEVICE_HUNG`) and the page stayed on the mesh, which took 33 s to make |
+
+  Where two reach the same place the shape under them runs 49 times, and 2401 times under four: the cost multiplies, it does not add. Four one over another is more than the viewer can draw; the limit of `MAX_SMOOTHS` is too high as it is, or smooths that meet have to stop multiplying. Not changed yet.
+- **`smooth` against changing the numbers of the scene, graded blind by the owner on 2027-01-01.** Three scenes with a defect put there (a snout joined with a hard line, a mouth drawn too sharp, a lump where a hand meets the arm), each fixed twice: with `smooth`, and by the numbers alone (a wider `k`, a wider and shallower stroke, a smaller ball). Grades from 1 to 5, the two fixes unnamed and in an order that changed from row to row:
+
+  | Defect | With `smooth` | By the numbers |
+  | --- | --- | --- |
+  | snout | 1 ("no change to be seen") | 5 |
+  | mouth | 4 | 5 |
+  | wrist | 2 ("fixed little, the defect still shows") | 5 |
+
+  The numbers won all three. An average over seven points a step apart, with the step held to half the reach, is a weak filter: it softens a groove and hardly moves a junction or a lump. Not tried: a mesh read from a file, where there is no number to change.
+- **`smooth` was taken out the same day**, for the two measures above: weak where it was asked to work, and a cost that multiplies. What is left of that work is the relief with a pattern and the box of a row of grabs. The place where it has no rival, a mesh read from a file with nothing to change by a number, was not tried; it would want a stronger filter than this one, written with that case at hand.
 - `capsule_never_changes_faster_than_distance` failed once in a run of the whole workspace, inside the sampler of `proptest`, and passed alone and in the next whole run. Not looked into.
 
 ## Agent evaluation so far
@@ -757,6 +777,37 @@ The round cost 2.09 USD. No grades yet: the owner has the three pictures.
 - **The session of the girl read her head again with `only`**, on its own (a sphere around the head, `detail: 160`), and cut the hair by that finer piece.
 - **Neither laid its locks on the mesh, and that was the better choice.** Both put an ellipsoid fitted to the head where the head is, wrote `on:` with it, and cut the result by the mesh. Tried afterwards on the scene of the girl, with `on:` changed to the mesh (the whole one, and the piece read with `only`): the locks climb over the ears as lumps and the fringe goes into the eye sockets, since a line laid on a real head follows everything on it. A smooth shape fitted to the skull is the thing to lay hair on; the mesh is what it is cut by. `on:` with the mesh itself is for what hugs the surface where it is smooth: a strap, a seam, a band on a limb. Neither the guide nor the skill says this; the sessions found it alone.
 - The second session gave the mesh `height: 2` of its own choice and `mm: 60`, which is right; the third kept the 1.7 of the figure.
+
+### The patterns of the relief and `smooth`, asked for by three requests
+
+On 2027-01-01, with the engine of `dev` at `65c325f` (`--bin target/review/release`) and Opus 5.6 with the skill, into `eval-runs/sculpt-opus56`: the turtle of the second cartoon list, and its spelled-out dragon twice, from the words alone and with the sheet `dragon-sitting.png`. None names an operation.
+
+| Request | Scripts without error | Evals | Looks | Guides read | Inspects | Exported | Minutes | Tokens written | USD |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the turtle | 3 of 3 | 3 | 6 | 1 | 2 | yes | 1.5 | 4513 | 0.48 |
+| the dragon, words | 5 of 5 | 5 | 8 | 3 | 4 | yes | 4.2 | 12471 | 0.66 |
+| the dragon, words and sheet | 6 of 6 | 6 | 14 | 4 | 5 | yes | 7.3 | 19945 | 1.10 |
+
+The round cost 2.24 USD. No reply was cut. No grades yet: the owner has the three pictures.
+
+- **No session wrote `noise`, with a pattern or without, and none wrote `smooth`.** None read the group `relief`; all three read `brushes`, where `smooth` now is. The round says nothing about either tool.
+- The turtle has its shell as the skill teaches it: six `layer`, one for each plate, and five `crease`. The plates are round with wide gaps, not a pattern that covers the shell. That recipe is what kept the session from the relief.
+- The dragon from words has belly bands from nine `crease`, spikes and a tail around the feet; the one from the sheet has a smooth skin and overlaps of 0.95, 0.91 and 0.94 with the front, right and back of the sheet, the views named as listed.
+
+**Again the same day, after the skill was changed**, into `eval-runs/sculpt-opus56-b`: its step on sculpting now names the pattern for each kind of skin and sends to the group `relief`, a recipe covers a body with scales in one line, and the review names `smooth` for a hard line where two parts meet. Same engine, model and requests.
+
+| Request | Scripts without error | Evals | Looks | Guides read | Inspects | Exported | Minutes | Tokens written | USD |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| the turtle | 4 of 4 | 4 | 7 | 1 | 3 | yes | 1.4 | 4575 | 0.48 |
+| the dragon, words | 3 of 3 | 3 | 6 | 5 | 2 | yes | 4.2 | 11262 | 0.56 |
+| the dragon, words and sheet | 6 of 6 | 6 | 16 | 4 | 5 | yes | 8.9 | 19891 | 1.15 |
+
+It cost 2.19 USD. No reply was cut. No grades yet.
+
+- **The dragon from words used two patterns**, after reading `relief`: `scales` along `down` within the torso (`scale: 0.13, amp: 0.012`) and `stripes` along `up` within a belly plate, in place of the nine `crease` of the first run. Both built at the first try. The scales show on the back and the flanks, under the wings; the stripes read as belly bands.
+- **The dragon from the sheet read `relief` and wrote no relief**: the sheet has a smooth skin, and it kept to it. Overlaps 0.93, 0.92, 0.92.
+- **The turtle did not change**: only `brushes` read, the shell by `layer` again, as the recipe above the new one teaches.
+- **No session wrote `smooth`**, in either run. Nothing in these three had a hard junction to fix, so this says little; it is still unmeasured.
 
 ## Checks at the last update
 

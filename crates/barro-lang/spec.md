@@ -78,7 +78,7 @@ figure = grab(snout, at: body.bottom + front * 0.3, r: 0.4, by: down * 0.12)    
 
 ## Brushes
 
-`inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part. `smooth`: softens one place of the joined model, a hard junction or the mark of a brush.
+`inflate`, `pinch`, `crease`, `layer`, `flatten`: move the surface in one place, for a cheek, a brow, a mouth line, a plate, a flat spot. A dab or a stroke; `both_sides` repeats it, `within:` keeps it inside a part.
 
 Each takes one shape that exists and gives a new one: give the result a new name.
 
@@ -114,15 +114,6 @@ plate  = layer(crown, at: shell.surface(0, 0.6, 0.75), r: 0.21, by: 0.03, within
 sides  = layer(plate, at: shell.surface(0.75, 0.6, 0.25), r: 0.21, by: 0.03, both_sides, within: shell)
 plated = layer(sides, at: shell.surface(0.65, 0.6, -0.55), r: 0.21, by: 0.03, both_sides, within: shell)
 ```
-
-`smooth` softens what is already there: a junction left hard, a groove that came out too sharp, a lump. It works on the joined model, near one place (`at:`) or along a line (`from:`, `to:`):
-
-```
-soft = smooth(face, at: snout.center, r: 0.3)  # round where the snout meets the head
-calm = smooth(soft, from: head.surface(-0.5, 0.4, 0.8), to: head.surface(0, 0.4, 0.8), r: 0.12, by: 0.04)  # fade half of a line
-```
-
-`r` is how far it reaches and `by` the size of what it smooths away: 0.3 of `r` when left out, at most half of `r`. It eats what is thinner than `by` inside its reach (an ear, a finger): keep it off them. What comes after a `smooth` is not smoothed, so a line drawn after it stays sharp. At most 4 one over another, `both_sides` counting as two; each makes the model slower to draw where it reaches, so use it for the few places that need it, not all over.
 
 ## Relief
 

@@ -1441,7 +1441,7 @@ fn the_recipes_of_the_skill_build_without_a_warning() {
         .step_by(2)
         .filter(|block| !block.starts_with("text"))
         .collect();
-    assert_eq!(scripts.len(), 11);
+    assert_eq!(scripts.len(), 12);
     for script in scripts {
         let m = model(script);
         assert_eq!(m.roots.len(), 1, "{script}");
@@ -1897,7 +1897,7 @@ fn the_scenes_of_the_parameter_reference_build_without_a_warning() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(scenes.len(), 13);
+    assert_eq!(scenes.len(), 12);
     for scene in scenes {
         let m = model(scene);
         assert_eq!(m.roots.len(), 1, "{scene}");
@@ -2716,62 +2716,4 @@ fn a_relief_takes_a_pattern_and_its_direction() {
     assert!(message("noise(ball, pattern: cells, along: up)")
         .contains("`along` is the direction of `stripes` and of `scales`"));
     assert!(message("noise(ball, scale: 0.2, amp: -0.01)").contains("the relief needs a height"));
-}
-
-#[test]
-fn smooth_softens_one_place_and_says_how_to_fix() {
-    let scene = "head = sphere(at: (0, 0, 0), r: 1)
-snout = sphere(at: (0, 0, 1), r: 0.4)
-face = blend(head, snout, k: 0)\n";
-    let hard = program(scene);
-    let soft = program(&format!(
-        "{scene}soft = smooth(face, at: (0.38, 0, 0.93), r: 0.3)"
-    ));
-    // In the corner where the two balls meet, the smoothed surface is filled.
-    let corner = Vec3A::new(0.41, 0.0, 0.94);
-    assert!(hard.eval(corner) > 0.0 && soft.eval(corner) < hard.eval(corner) - 0.005);
-    // The other side of the snout is as it was, unless it is asked for too.
-    let other = Vec3A::new(-0.41, 0.0, 0.94);
-    assert_eq!(soft.eval(other), hard.eval(other));
-    let both = program(&format!(
-        "{scene}soft = smooth(face, at: (0.38, 0, 0.93), r: 0.3, both_sides)"
-    ));
-    assert!((both.eval(other) - both.eval(corner)).abs() < 1e-5);
-    assert!(both.eval(other) < hard.eval(other) - 0.005);
-    assert!(errors(&format!(
-        "{scene}soft = smooth(face, from: (0.38, 0, 0.93), to: (0, 0.38, 0.93), r: 0.2, by: 0.05)"
-    ))
-    .is_empty());
-
-    let message = |line: &str| {
-        let e = errors(&format!("{scene}soft = {line}"));
-        assert!(!e.is_empty(), "{line} should fail");
-        format!(
-            "{} | {}",
-            e[0].message,
-            e[0].help.clone().unwrap_or_default()
-        )
-    };
-    assert!(message("smooth(face, r: 0.3)").contains("`smooth` needs `at`"));
-    assert!(message("smooth(face, at: (0.38, 0, 0.93))").contains("`smooth` needs `r`"));
-    assert!(
-        message("smooth(face, at: (0.38, 0, 0.93), r: 0.2, by: 0.15)")
-            .contains("at most half of `r`: 0.100")
-    );
-    assert!(message("smooth(face, at: (0, 0, 1.4), r: 0.2, both_sides)")
-        .contains("leave `both_sides` out"));
-    assert!(message("smoth(face, at: (0, 0, 1.4), r: 0.2)").contains("did you mean `smooth`?"));
-    // Five of them one over another are one too many.
-    let mut many = scene.to_string();
-    let mut last = "face".to_string();
-    for i in 0..5 {
-        many += &format!("s{i} = smooth({last}, at: (0.38, 0, 0.93), r: 0.3)\n");
-        last = format!("s{i}");
-    }
-    let e = errors(&many);
-    assert!(
-        e[0].message.contains("more than 4 `smooth`"),
-        "{}",
-        e[0].message
-    );
 }

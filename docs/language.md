@@ -241,25 +241,6 @@ A stroke fades out at its two ends, over a length of `r` (less on a short stroke
 
 A brush works on one side unless `both_sides` is given. A stroke across the middle is one stroke: give it the points of both sides.
 
-`smooth` softens one place of a shape that is already there: a junction left hard, a groove that came out too sharp, a lump. The surface within `r` of the place becomes the average of what is around each point, which rounds an edge, fills a groove and lowers a bump.
-
-```barro
-head  = sphere(at: (0, 0.5, 0), r: 0.4)
-snout = sphere(at: head.local(0, -0.2, 1.05), r: 0.18)
-face  = blend(head, snout, k: 0.01)
-soft  = smooth(face, at: snout.center, r: 0.32, by: 0.06)
-```
-
-| Parameter | Means |
-| --- | --- |
-| `at` | The place, for a smooth around one point. |
-| `from`, `to` | The two ends of a line, for a smooth along it. |
-| `r` | How far from the place it reaches; it fades to nothing there. |
-| `by` | The size of what is smoothed away. Left out, 0.3 of `r`; at most half of `r`. |
-| `both_sides` | The same on the other side of X. |
-
-What is thinner than `by` inside the reach (an ear, a finger) is eaten: keep the smooth off it. What is sculpted after a `smooth` is not smoothed. At most 4 of them one over another, `both_sides` counting as two. The shape under a smooth is measured seven times where the smooth reaches, so each one makes the model slower to draw and to mesh there.
-
 `noise` is a relief over the whole shape:
 
 ```barro

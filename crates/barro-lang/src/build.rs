@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use barro_sdf::{
     bond, fillet_fade, Aabb, Brush, Node, PartId, Pattern, Program, Soft, Spot, Vec3, Vec3A, Warp,
-    GRAB_MOST, MAX_DEPTH, MAX_SMOOTHS, MAX_WARPS, REFERENCE,
+    GRAB_MOST, MAX_DEPTH, MAX_WARPS, REFERENCE,
 };
 
 use crate::ast::{Arg, BinOp, Definition, Expr, Span, Spanned};
@@ -82,7 +82,6 @@ pub const OPERATIONS: &[&str] = &[
     "pinch",
     "crease",
     "layer",
-    "smooth",
     "noise",
 ];
 const ANCHORS: &[&str] = &[
@@ -543,16 +542,6 @@ impl<'a> Builder<'a> {
                         "more than {MAX_WARPS} deformations (twist, bend, taper, grab, mirror) inside each other"
                     ))
                     .help("deform the finished shape once instead of each piece on the way"),
-                );
-                value = None;
-            } else if shape.node.smooths() > MAX_SMOOTHS {
-                self.error(
-                    i,
-                    &expr.span,
-                    Diagnostic::error(format!(
-                        "more than {MAX_SMOOTHS} `smooth` one over another (`both_sides` counts as two)"
-                    ))
-                    .help("smooth fewer places, or one wider place with `from` and `to`"),
                 );
                 value = None;
             }
@@ -1332,7 +1321,6 @@ impl<'a> Builder<'a> {
             }
             "twist" | "bend" | "taper" => self.warp(&mut args, expr, def),
             "grab" => self.grab(&mut args, expr, def),
-            "smooth" => self.smooth(&mut args, expr, def),
             "inflate" | "flatten" | "pinch" | "crease" | "layer" => {
                 self.brush(&mut args, expr, def)
             }
@@ -3039,95 +3027,6 @@ impl<'a> Builder<'a> {
     }
 
     /// `noise`: a fine relief all over the shape.
-    fn smooth(
-        &mut self,
-        args: &mut Args<'a>,
-        expr: &'a Spanned<Expr>,
-        def: usize,
-    ) -> Option<Shape> {
-        const EXAMPLE: &str = "smooth(head, at: head.local(0, -0.4, 1), r: 0.12)";
-        let function = args.function;
-        let (at, from, to) = (args.take("at"), args.take("from"), args.take("to"));
-        let (r, by) = (args.take("r"), args.take("by"));
-        let both = args.take_word(BOTH);
-        self.finish(args, &["at", "from", "to", "r", "by"], def);
-        let shape = self.only_shape(args, expr, EXAMPLE, def);
-        let ends = match (at, from, to) {
-            (Some(at), None, None) => self.point(at, def).map(|p| (p, p)),
-            (None, Some(from), Some(to)) => self.point(from, def).zip(self.point(to, def)),
-            _ => {
-                self.error(
-                    def,
-                    &function.span,
-                    Diagnostic::error(
-                        "`smooth` needs `at` (one place) or `from` and `to` (along a line)",
-                    )
-                    .help(format!("example: {EXAMPLE}")),
-                );
-                None
-            }
-        };
-        let radius = match r {
-            Some(value) => self.positive_number(value, "the radius `r` of the smooth", def),
-            None => {
-                self.error(
-                    def,
-                    &function.span,
-                    Diagnostic::error("`smooth` needs `r` (how far from the place it reaches)")
-                        .help(format!("example: {EXAMPLE}")),
-                );
-                None
-            }
-        };
-        let step = match by {
-            Some(value) => self
-                .positive_number(value, "`by`", def)
-                .map(|n| Some((n, value))),
-            None => Some(None),
-        };
-        let (shape, (from, to), radius, step) = (shape?, ends?, radius?, step?);
-        let step = match step {
-            // Wider than this the average reaches past what is smoothed and
-            // eats thin parts nearby.
-            Some((step, value)) if step > 0.5 * radius => {
-                self.error(
-                    def,
-                    &value.span,
-                    Diagnostic::error(format!(
-                        "smoothing over {step} is too much for a place {radius} wide"
-                    ))
-                    .help(format!(
-                        "`by` is the size of what gets smoothed away, at most half of `r`: {:.3}; for more, use a larger `r`",
-                        0.5 * radius
-                    )),
-                );
-                return None;
-            }
-            Some((step, _)) => step,
-            None => 0.3 * radius,
-        };
-        if both && from.x.abs().max(to.x.abs()) < 1e-4 * radius {
-            self.error(
-                def,
-                &expr.span,
-                Diagnostic::error(
-                    "`both_sides` repeats a smooth on the other side, and this one is on the middle",
-                )
-                .help("leave `both_sides` out: a smooth on the middle already works on the two sides"),
-            );
-            return None;
-        }
-        let mirrored = |p: Vec3| Vec3::new(-p.x, p.y, p.z);
-        let mut node = Node::smooth(shape.node, from, to, radius, step);
-        if both {
-            node = Node::smooth(node, mirrored(from), mirrored(to), radius, step);
-        }
-        Some(Shape {
-            node,
-            frame: shape.frame,
-        })
-    }
-
     fn noise(&mut self, args: &mut Args<'a>, expr: &'a Spanned<Expr>, def: usize) -> Option<Shape> {
         const EXAMPLE: &str = "noise(rock, scale: 0.1, amp: 0.01)";
         let (scale, amp, seed) = (args.take("scale"), args.take("amp"), args.take("seed"));

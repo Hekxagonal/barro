@@ -458,13 +458,7 @@ fn sculpted() -> Node {
     );
     let rough = Node::noise(brushed, 0.12, 0.01, 7);
     let plated = Node::noise(rough, 0.2, 0.02, 3).patterned(Pattern::Cells, Vec3::Y);
-    let rough = Node::smooth(
-        plated,
-        Vec3::new(-0.2, 0.9, 0.3),
-        Vec3::new(0.3, 0.7, 0.3),
-        0.3,
-        0.03,
-    );
+    let rough = plated;
     let spot = Spot {
         at: Vec3::new(0.0, 0.9, 0.3),
         r: 0.4,
@@ -672,7 +666,7 @@ fn a_safe_step_never_crosses_a_deformed_surface() {
     let program = Program::compile(&sculpted());
     let (scale, moved) = (program.step_scale(), program.moved());
     assert!(scale > 0.0 && scale < 1.0);
-    assert!(moved > 0.15 && moved < 0.32, "{moved}");
+    assert!(moved > 0.15 && moved < 0.25, "{moved}");
     // A grid is off by what it reads between its samples, and what is
     // sculpted on it adds to that.
     let grid = Node::grid(sampled(&lumpy(), 40.0), Vec3::new(0.1, 0.0, -0.2), 0);
@@ -937,7 +931,7 @@ fn bytecode_has_sixteen_numbers_per_instruction() {
     // Every instruction starts with a known opcode, and pushes and pops pair up.
     let mut open = 0i32;
     for op in code.ops.chunks(16) {
-        assert!((1.0..=27.0).contains(&op[0]) && op[0].fract() == 0.0);
+        assert!((1.0..=25.0).contains(&op[0]) && op[0].fract() == 0.0);
         match op[0] as u32 {
             9..=12 => open += 1,
             13 => open -= 1,
@@ -1975,58 +1969,6 @@ fn every_pattern_of_a_relief_is_bounded_repeatable_and_without_steps() {
         relief(Pattern::Cells, Vec3A::new(0.3, 0.4, 0.5), along, 1),
         relief(Pattern::Cells, Vec3A::new(0.3, 0.4, 0.5), along, 2)
     );
-}
-
-#[test]
-fn a_smooth_fills_a_groove_near_its_stroke_and_leaves_the_rest() {
-    let ball = Node::sphere(Vec3::ZERO, 1.0, 0);
-    let grooved = Node::brush(
-        ball,
-        Brush::Crease,
-        vec![Vec3::new(-0.5, 0.0, 0.87), Vec3::new(0.5, 0.0, 0.87)],
-        0.08,
-        0.03,
-        Vec3::Z,
-    );
-    let rough = Program::compile(&grooved);
-    let at = Vec3::new(-0.5, 0.0, 0.87);
-    let soft = Program::compile(&Node::smooth(grooved.clone(), at, at, 0.3, 0.06));
-    assert_eq!(soft.moved(), rough.moved() + 0.12);
-    // The bottom of the groove, on the ball: it is sunk less where smoothed.
-    let bottom = Vec3A::new(-0.5, 0.0, 0.866);
-    assert!(rough.eval(bottom) > 0.02);
-    assert!(soft.eval(bottom) < 0.6 * rough.eval(bottom));
-    // The other end of the groove is out of reach: the very same field.
-    for p in scattered(2000, 1.5) {
-        if (p - Vec3A::from(at)).length() >= 0.3 {
-            assert_eq!(soft.eval(p), rough.eval(p));
-        }
-    }
-    assert_eq!(soft.sample(bottom).part, rough.sample(bottom).part);
-    // Cheaper far away, the same near the surface, never past the truth.
-    for p in scattered(3000, 1.6) {
-        let (near, exact) = (soft.eval_near(p, 0.05), soft.eval(p));
-        assert!(near.abs() <= exact.abs() + 1e-5 && (near < 0.0) == (exact < 0.0));
-        if exact.abs() < 0.05 {
-            assert_eq!(near, exact);
-        }
-    }
-    // One over another, and under a warp: each leaves the point as it found it.
-    let twice = Node::smooth(
-        Node::smooth(grooved.clone(), at, at, 0.3, 0.06).mirrored_x(),
-        at,
-        Vec3::new(0.5, 0.0, 0.87),
-        0.2,
-        0.04,
-    );
-    assert_eq!(twice.smooths(), 2);
-    let twice = Program::compile(&twice);
-    for p in scattered(500, 1.5) {
-        assert!(twice.eval(p).is_finite());
-        if (p - Vec3A::new(0.0, 0.0, 0.87)).length() > 1.2 {
-            assert_eq!(twice.eval(p), rough.eval(Vec3A::new(-p.x, p.y, p.z)));
-        }
-    }
 }
 
 #[test]
